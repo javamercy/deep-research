@@ -1,16 +1,25 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid5
 
 from langsmith import Client
-from langsmith.schemas import Dataset
-from pydantic import BaseModel, Field
+from langsmith.schemas import Dataset, ExampleCreate
+from pydantic import BaseModel
 
 
 class DatasetExample(BaseModel):
     id: str
     inputs: dict
-    outputs: dict = Field(default_factory=dict)
-    metadata: dict = Field(default_factory=dict)
+    reference_outputs: dict | None = None
+    metadata: dict | None = None
+    split: str | list[str] | None = None
+
+
+def _normalize_split(split: str | list[str] | None) -> list[str]:
+    if split is None:
+        return ["base"]
+
+    return [split] if isinstance(split, str) else split
 
 
 def load_examples_from_jsonl(path: Path) -> list[DatasetExample]:
@@ -28,7 +37,11 @@ def load_examples_from_jsonl(path: Path) -> list[DatasetExample]:
 
 
 def ensure_dataset(
-    ls_client: Client, *, dataset_name: str, examples: list[DatasetExample]
+    ls_client: Client,
+    *,
+    dataset_name: str,
+    examples: list[DatasetExample],
+    tag: str | None = None,
 ) -> Dataset:
     dataset = (
         ls_client.read_dataset(dataset_name=dataset_name)
@@ -36,26 +49,53 @@ def ensure_dataset(
         else ls_client.create_dataset(dataset_name=dataset_name)
     )
 
-    existing_examples = {
-        example.id: example for example in ls_client.list_examples(dataset_id=dataset.id)
-    }
+    existing_examples = {example.id: example for example in ls_client.list_examples(dataset.id)}
 
-    additions: list[dict] = []
+    additions: list[ExampleCreate] = []
     for example in examples:
         example_id = uuid5(dataset.id, example.id)
-        payload = example.model_dump(exclude={"id"})
-        current_example = existing_examples.get(example_id)
+        current = existing_examples.get(example_id)
 
-        if current_example is None:
-            additions.append({"id": example_id, **payload})
-        elif (
-            current_example.inputs != example.inputs
-            or (current_example.outputs or {}) != example.outputs
-            or (current_example.metadata or {}) != example.metadata
+        if current is None:
+            additions.append(
+                ExampleCreate(
+                    id=example_id,
+                    inputs=example.inputs,
+                    reference_outputs=example.reference_outputs,
+                    metadata=example.metadata,
+                    split=example.split,
+                )
+            )
+            continue
+
+        current_metadata = dict(current.metadata or {})
+        current_splits = _normalize_split(current_metadata.pop("dataset_split", None))
+        target_splits = _normalize_split(example.split)
+        target_metadata = example.metadata or {}
+
+        if (
+            current.inputs != example.inputs
+            or (current.outputs or None) != (example.reference_outputs or None)
+            or current_metadata != target_metadata
+            or sorted(current_splits) != sorted(target_splits)
         ):
-            ls_client.update_example(example_id=example_id, **payload)
+            ls_client.update_example(
+                dataset_id=dataset.id,
+                example_id=example_id,
+                inputs=example.inputs,
+                outputs=example.reference_outputs,
+                metadata=example.metadata,
+                split=target_splits,
+            )
 
     if additions:
         ls_client.create_examples(dataset_id=dataset.id, examples=additions)
+
+    if tag is not None:
+        ls_client.update_dataset_tag(
+            dataset_id=dataset.id,
+            as_of=datetime.now(UTC),
+            tag=tag,
+        )
 
     return dataset

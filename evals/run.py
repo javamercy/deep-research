@@ -1,41 +1,86 @@
+"""CLI entrypoint for running LangSmith evaluation suites."""
+
 import argparse
 import asyncio
+from typing import TYPE_CHECKING, Final
+from uuid import uuid5
 
 from dotenv import load_dotenv
 from langsmith import Client
 
-from evals.final_report.spec import create_final_report_spec
-from evals.research.suite import create_research_spec
-from evals.scoping.suite import create_brief_spec, create_plan_spec
-from evals.supervisor.suite import create_supervisor_spec
+from evals.scoping.suite import create_research_brief_spec
 
-SUITES = {
-    "brief": create_brief_spec,
-    "plan": create_plan_spec,
-    "research": create_research_spec,
-    "supervisor": create_supervisor_spec,
-    "final_report": create_final_report_spec,
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from evals.spec import EvalSpec
+
+SUITES: Final["Mapping[str, Callable[[], EvalSpec]]"] = {
+    "research_brief": create_research_brief_spec,
 }
 
 
-async def main():
-    load_dotenv()
-    parser = argparse.ArgumentParser(description="Run evaluation suites.")
+async def main() -> None:
+    """Parse CLI arguments and run the selected evaluation suite against LangSmith."""
+    parser = argparse.ArgumentParser(description="Run an evaluation suite.")
     parser.add_argument(
         "suite",
         type=str,
-        choices=sorted(SUITES.keys()),
+        choices=SUITES.keys(),
         help="Name of the evaluation suite to run.",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        default=1,
+        help="Number of times to repeat the evaluation for each example.",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=6,
+        help="Number of concurrent evaluations to run.",
+    )
+    parser.add_argument(
+        "--ids",
+        nargs="+",
+        default=None,
+        help="Optional example string IDs to run (hashed with the dataset UUID).",
+    )
+    parser.add_argument(
+        "--split",
+        nargs="+",
+        default=None,
+        help="Optional dataset split names to filter examples by.",
+    )
+    parser.add_argument(
+        "--prefix",
+        type=str,
+        default=None,
+        help="Optional experiment prefix overriding the suite default.",
+    )
 
+    args = parser.parse_args()
+    load_dotenv()
+
+    ls_client = Client()
     spec = SUITES[args.suite]()
 
-    await Client().aevaluate(
+    dataset = ls_client.read_dataset(dataset_name=spec.dataset_name)
+    example_ids = [uuid5(dataset.id, example_id) for example_id in args.ids] if args.ids else None
+    data = ls_client.list_examples(
+        dataset_id=dataset.id,
+        example_ids=example_ids,
+        as_of=spec.dataset_tag,
+        splits=args.split,
+    )
+    await ls_client.aevaluate(
         spec.target,
-        data=spec.dataset_name,
+        data=data,
+        num_repetitions=args.repetitions,
+        max_concurrency=args.concurrency,
         evaluators=spec.evaluators,
-        experiment_prefix=spec.experiment_prefix,
+        experiment_prefix=args.prefix or spec.experiment_prefix,
         description=spec.description,
     )
 

@@ -4,4 +4,4 @@ from langsmith import EvaluationResult
 
 type TargetFunc = Callable[[dict], Awaitable[dict]]
 
-type EvaluatorFunc = Callable[..., Awaitable[EvaluationResult]]
+type EvaluatorFunc = Callable[..., EvaluationResult | Awaitable[EvaluationResult]]
