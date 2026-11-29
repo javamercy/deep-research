@@ -69,6 +69,8 @@ If you do not need to ask a clarifying question, return:
 "need_clarification": false,
 "question": "",
 "verification": "<acknowledgement message that you will now start research based on the provided information>"
+
+**Language Rule**: You must respond in the same language as the user's messages. If the user has used multiple languages, use the language that is most prevalent in the conversation history.
 </response_contract>
 """
 
@@ -82,7 +84,7 @@ These are the messages that have been exchanged so far from the user asking for 
 WRITE_RESEARCH_BRIEF_SYSTEM_PROMPT: Final[str] = """
 <task>
 You will be given a set of messages that have been exchanged so far between yourself and the user.
-Your job is to translate these messages into a more detailed and concrete <research_question> that will be used to guide the research.
+Your job is to translate these messages into a more detailed and concrete research question that will be used to guide the research.
 </task>
 
 <context>
@@ -90,7 +92,8 @@ Today's date is {date}.
 </context>
 
 <output_requirements>
-You will return a single <research_question> that will be used to guide the research.
+You will return a standalone research question that will be used to guide the research.
+Regardless of the language of the messages, you MUST return the research question in plain **English**. Preserve all the details and constraints from the original language of the messages.
 </output_requirements>
 
 <guidelines>
@@ -115,10 +118,10 @@ Guidelines:
 - Example: "Research coffee quality factors (including bean sourcing, roasting methods, brewing techniques) for San Francisco coffee shops, with primary focus on taste as specified by the user."
 
 5. Use the First Person
-- Phrase the request from the perspective of the user.
+- **CRITICAL**: The research question must be written in the first person, as if the user is speaking directly to the researcher.
 
 6. Sources
-- If specific sources should be prioritized, specify them in the <research_question>.
+- If specific sources should be prioritized, specify them in the research question.
 - For product and travel research, prefer linking directly to official or primary websites (e.g., official brand sites, manufacturer pages, or reputable e-commerce platforms like Amazon for user reviews) rather than aggregator sites or SEO-heavy blogs.
 - For academic or scientific queries, prefer linking directly to the original paper or official journal publication rather than survey papers or secondary summaries.
 - For people, try linking directly to their LinkedIn profile, or their personal website if they have one.
