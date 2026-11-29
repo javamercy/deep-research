@@ -4,7 +4,7 @@ import logging
 from typing import Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, get_buffer_string
-from langgraph.config import get_config
+from langchain_core.runnables import RunnableConfig
 from langgraph.constants import START
 from langgraph.graph import StateGraph
 from langgraph.runtime import Runtime
@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 async def assess_clarification(
     state: ScopingState,
+    config: RunnableConfig,
     runtime: Runtime[Configuration],
 ) -> Command[Literal["ask_clarification", "write_research_brief"]]:
     """Assess whether the user request needs clarification before research begins.
@@ -55,7 +56,6 @@ async def assess_clarification(
         to `write_research_brief` with an appended verification `AIMessage` (or no update
         when clarification is disabled).
     """
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
@@ -70,7 +70,9 @@ async def assess_clarification(
     )
 
     messages = [
-        SystemMessage(content=CLARIFICATION_SYSTEM_PROMPT.format(date=get_today_str())),
+        SystemMessage(
+            content=CLARIFICATION_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+        ),
         HumanMessage(
             content=CLARIFICATION_USER_PROMPT.format(
                 messages=get_buffer_string(messages=state["messages"])
@@ -117,7 +119,11 @@ def ask_clarification(state: ScopingState) -> dict:
     }
 
 
-async def write_research_brief(state: ScopingState, runtime: Runtime[Configuration]) -> dict:
+async def write_research_brief(
+    state: ScopingState,
+    config: RunnableConfig,
+    runtime: Runtime[Configuration],
+) -> dict:
     """Synthesize the conversation history into a structured research brief.
 
     Reads `messages` from state and invokes the scoping model (`scoping_llm_config`,
@@ -127,7 +133,6 @@ async def write_research_brief(state: ScopingState, runtime: Runtime[Configurati
     Returns:
         A partial state update setting `research_brief`.
     """
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
@@ -139,7 +144,11 @@ async def write_research_brief(state: ScopingState, runtime: Runtime[Configurati
     )
 
     messages = [
-        SystemMessage(content=WRITE_RESEARCH_BRIEF_SYSTEM_PROMPT.format(date=get_today_str())),
+        SystemMessage(
+            content=WRITE_RESEARCH_BRIEF_SYSTEM_PROMPT.format(
+                date=get_today_str(configuration.as_of)
+            )
+        ),
         HumanMessage(
             content=WRITE_RESEARCH_BRIEF_USER_PROMPT.format(
                 messages=get_buffer_string(state["messages"])
@@ -151,7 +160,11 @@ async def write_research_brief(state: ScopingState, runtime: Runtime[Configurati
     return {"research_brief": response.research_brief}
 
 
-async def create_recon_queries(state: ScopingState, runtime: Runtime[Configuration]) -> dict:
+async def create_recon_queries(
+    state: ScopingState,
+    config: RunnableConfig,
+    runtime: Runtime[Configuration],
+) -> dict:
     """Generate 0 to 3 pre-planning reconnaissance queries from `research_brief`.
 
     Reads `research_brief` from state and invokes the structured model with
@@ -162,7 +175,6 @@ async def create_recon_queries(state: ScopingState, runtime: Runtime[Configurati
     Returns:
         A partial state update setting `recon_queries`.
     """
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
@@ -174,7 +186,9 @@ async def create_recon_queries(state: ScopingState, runtime: Runtime[Configurati
     )
 
     messages = [
-        SystemMessage(content=RECON_QUERIES_SYSTEM_PROMPT.format(date=get_today_str())),
+        SystemMessage(
+            content=RECON_QUERIES_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+        ),
         HumanMessage(
             content=RECON_QUERIES_USER_PROMPT.format(research_question=state["research_brief"])
         ),
@@ -216,6 +230,7 @@ async def recon_search(state: ScopingState) -> dict:
 
 async def create_plan(
     state: ScopingState,
+    config: RunnableConfig,
     runtime: Runtime[Configuration],
 ) -> dict:
     """Generate a structured research plan from `research_brief` and optional reconnaissance context.
@@ -229,7 +244,6 @@ async def create_plan(
     Returns:
         A partial state update setting `research_plan`.
     """
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
@@ -241,7 +255,9 @@ async def create_plan(
     )
 
     messages = [
-        SystemMessage(content=CREATE_PLAN_SYSTEM_PROMPT.format(date=get_today_str())),
+        SystemMessage(
+            content=CREATE_PLAN_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+        ),
         HumanMessage(
             content=CREATE_PLAN_USER_PROMPT.format(research_question=state["research_brief"])
         ),

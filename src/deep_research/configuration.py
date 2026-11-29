@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from datetime import date
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,7 @@ class LLMModel(StrEnum):
     GLM_5_3_FLASH = (
         "z-ai/glm-5.3-flash:floor"  # effort: low, high, max (default); reasoning mandatory
     )
+    HY4_FLASH = "tencent/hy4-flash:floor"
 
 
 class LLMModelConfig(FrozenBaseModel):
@@ -105,6 +107,7 @@ class Configuration(FrozenBaseModel):
         report_reviewer_llm_config: Model settings for `review_report`.
     """
 
+    as_of: date | None = None
     max_structured_output_retries: int = 3
     allow_clarification: bool = True
     max_concurrent_research_threads: int = 5
