@@ -1,34 +1,112 @@
-from langchain_core.messages import convert_to_messages
+import time
+from typing import TYPE_CHECKING, Any, Final
 
+from langchain_core.callbacks import get_usage_metadata_callback
+from langchain_core.messages import HumanMessage, convert_to_messages
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command, Interrupt
+from pydantic import BaseModel
+
+from deep_research.configuration import Configuration
+from deep_research.schemas import ClarificationAnswer
 from deep_research.workflows.scoping import build_scoping_graph
-from evals.config import create_eval_config
+from evals.config import create_eval_config, create_eval_runtime
+from evals.scoping.user_sim import answer_clarification
+
+if TYPE_CHECKING:
+    from datetime import date
+
+_MAX_CLARIFICATION_TURNS: Final[int] = 3
 
 
-async def brief_target(inputs: dict) -> dict[str, object]:
-    raw_messages = inputs.get("messages")
-    if not raw_messages or not isinstance(raw_messages, list):
-        raise TypeError("Input 'messages' must be a list of message dictionaries.")
+async def run_scoping_e2e(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Run scoping_graph end-to-end with a simulated user on interrupts."""
+    question: str = inputs["question"]
+    user_persona: str = inputs["user_persona"]
+    as_of: date | None = inputs.get("as_of")
 
-    messages = convert_to_messages(raw_messages)
-
+    scoping_graph = build_scoping_graph(checkpointer=InMemorySaver())
     config = create_eval_config()
-    graph = build_scoping_graph(checkpointer=None)
-    result = await graph.nodes["write_research_brief"].ainvoke(
-        {"messages": messages}, config=config
-    )
+    configuration = Configuration(as_of=as_of)
 
-    return {"research_brief": result["research_brief"]}
+    clarification_questions: list[str] = []
+    clarification_answers: list[str] = []
+
+    start = time.perf_counter()
+    with get_usage_metadata_callback() as usage:
+        result: dict[str, Any] = await scoping_graph.ainvoke(
+            {"messages": [HumanMessage(content=question)]},
+            config=config,
+            context=configuration,
+        )
+
+        while "__interrupt__" in result and len(clarification_questions) < _MAX_CLARIFICATION_TURNS:
+            interrupt: Interrupt = result["__interrupt__"][0]
+            clarification_question: str = interrupt.value["question"]
+            clarification_questions.append(clarification_question)
+
+            clarification_answer = await answer_clarification(
+                original_question=question,
+                clarification_question=clarification_question,
+                user_persona=user_persona,
+            )
+            clarification_answers.append(clarification_answer)
+
+            result = await scoping_graph.ainvoke(
+                Command(resume=ClarificationAnswer(answer=clarification_answer)),
+                config=config,
+                context=configuration,
+            )
+
+        duration = round(time.perf_counter() - start, 2)
+        hit_clarification_limit = "__interrupt__" in result
+
+        snapshot = await scoping_graph.aget_state(config)
+        values: dict[str, Any] = snapshot.values
+        plan = values.get("research_plan")
+        serialized_plan = plan.model_dump() if isinstance(plan, BaseModel) else plan
+        serialized_messages = [
+            {"role": message.type, "content": message.content}
+            for message in values.get("messages", [])
+        ]
+
+        return {
+            "clarification_turns": len(clarification_questions),
+            "clarification_questions": clarification_questions,
+            "clarification_answers": clarification_answers,
+            "hit_clarification_limit": hit_clarification_limit,
+            "messages": serialized_messages,
+            "research_brief": values.get("research_brief"),
+            "recon_queries": values.get("recon_queries"),
+            "landscape_context": values.get("landscape_context"),
+            "research_plan": serialized_plan,
+            "usage": dict(usage.usage_metadata),
+            "duration": duration,
+        }
 
 
-async def plan_target(inputs: dict) -> dict[str, object]:
-    research_brief = inputs.get("research_brief")
-    if not research_brief:
-        raise ValueError("Input 'research_brief' is required.")
+async def run_write_research_brief(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Turn example messages into a brief using the example's optional as-of date.
 
-    config = create_eval_config(allow_collaborative_planning=False)
-    graph = build_scoping_graph(checkpointer=None)
-    result = await graph.nodes["create_plan"].ainvoke(
-        {"research_brief": research_brief}, config=config
-    )
+    Returns the generated brief, model usage, and elapsed seconds.
+    """
+    messages = convert_to_messages(inputs["messages"])
+    as_of: date | None = inputs.get("as_of")
 
-    return {"research_plan": result.update["research_plan"]}
+    scoping_graph = build_scoping_graph(checkpointer=InMemorySaver())
+    start = time.perf_counter()
+
+    with get_usage_metadata_callback() as usage:
+        result: dict[str, Any] = await scoping_graph.nodes["write_research_brief"].ainvoke(
+            {"messages": messages},
+            config=create_eval_config(),
+            runtime=create_eval_runtime(as_of=as_of),
+        )
+
+        duration = round(time.perf_counter() - start, 2)
+
+        return {
+            "research_brief": result["research_brief"],
+            "usage": dict(usage.usage_metadata),
+            "duration": duration,
+        }
