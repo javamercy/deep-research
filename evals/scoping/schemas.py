@@ -1,54 +1,31 @@
+from typing import Literal
+
 from pydantic import Field
 
 from deep_research.schemas import FrozenBaseModel
 
 
-class BriefCriteriaEvaluation(FrozenBaseModel):
-    """Individual success criterion evaluation result.
+class SimulatedUserReply(FrozenBaseModel):
+    """Persona-grounded reply to a scoping clarification question."""
 
-    This model represents a single evaluation criterion that should be present
-    in the research brief, along with a detailed assessment of whether it was
-    successfully captured and the reasoning behind that assessment.
-    """
+    answer: str = Field(
+        description="Concise reply (1-3 sentences) answering only what was asked.",
+    )
 
-    criterion: str = Field(
-        description="The specific success criterion being evaluated (e.g., 'Current age is 25', 'Monthly rent below 7k')"
+
+class JudgeVerdict(FrozenBaseModel):
+    """Structured verdict for one research-brief evaluation check."""
+
+    evidence: str = Field(
+        description=(
+            "Short exact quote from the brief that decides the verdict, or 'none' if nothing matches."
+        ),
     )
     reasoning: str = Field(
-        description="Detailed explanation of why this criterion is or isn't captured in the research brief, including specific evidence from the brief"
+        description=(
+            "One or two short, plain sentences explaining why it passed, or failed."
+        ),
     )
-    captured: bool = Field(
-        description="Whether this specific criterion is adequately captured in the research brief (True) or missing/inadequately addressed (False)"
-    )
-
-
-class BriefGroundednessEvaluation(FrozenBaseModel):
-    """Overall research brief groundedness evaluation result.
-
-    This model represents the overall assessment of whether the research brief
-    is adequately grounded in the provided context, along with a detailed
-    explanation of the reasoning behind that assessment.
-    """
-
-    reasoning: str = Field(
-        description="Detailed explanation of whether the research brief is grounded in the provided context, including specific evidence from the brief"
-    )
-    passes: bool = Field(
-        description="Whether the research brief is adequately grounded in the provided context (True) or not (False)"
-    )
-
-
-class PlanAdequacyEvaluation(FrozenBaseModel):
-    """Overall research plan adequacy evaluation result.
-
-    This model represents the overall assessment of whether the research plan
-    is adequate in the evaluated dimensions, along with a detailed explanation
-    of the reasoning behind that assessment.
-    """
-
-    reasoning: str = Field(
-        description="Detailed explanation of why the plan fails or passes in the evaluated dimensions, including the dimensions and evidences from the plan and brief"
-    )
-    passes: bool = Field(
-        description="Whether the plan passes all adequacy dimensions (True) or fails in one or more dimensions (False)"
+    verdict: Literal["pass", "fail"] = Field(
+        description="'pass' if clearly met, 'fail' if missing or broken",
     )

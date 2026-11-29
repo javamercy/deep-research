@@ -1,170 +1,289 @@
-from typing import TYPE_CHECKING
+from __future__ import annotations
 
-from langchain_core.messages import HumanMessage, SystemMessage
+import asyncio
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Final
+
+from langchain_core.messages import (
+    HumanMessage,
+    SystemMessage,
+    convert_to_messages,
+    get_buffer_string,
+)
 from langsmith import EvaluationResult
-from langsmith.schemas import Run
 
-from deep_research.configuration import LLMModelConfig
-from deep_research.formatting import research_plan_to_xml
+from deep_research.configuration import LLMModel, LLMModelConfig
 from deep_research.openrouter import init_openrouter_structured_model
-from deep_research.schemas import ResearchPlan
 from evals.scoping.prompts import (
-    BRIEF_CRITERIA_SYSTEM_PROMPT,
-    BRIEF_CRITERIA_USER_PROMPT,
-    BRIEF_GROUNDEDNESS_SYSTEM_PROMPT,
-    BRIEF_GROUNDEDNESS_USER_PROMPT,
-    PLAN_ADEQUACY_SYSTEM_PROMPT,
-    PLAN_ADEQUACY_USER_PROMPT,
+    RESEARCH_BRIEF_CONSTRAINT_SYSTEM_PROMPT,
+    RESEARCH_BRIEF_CONSTRAINT_USER_PROMPT,
+    RESEARCH_BRIEF_MUST_COVER_SYSTEM_PROMPT,
+    RESEARCH_BRIEF_MUST_COVER_USER_PROMPT,
+    RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_SYSTEM_PROMPT,
+    RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_USER_PROMPT,
 )
-from evals.scoping.schemas import (
-    BriefCriteriaEvaluation,
-    BriefGroundednessEvaluation,
-    PlanAdequacyEvaluation,
-)
-from evals.types import EvaluatorFunc
+from evals.scoping.schemas import JudgeVerdict
 
 if TYPE_CHECKING:
     from langchain_core.language_models import LanguageModelInput
+    from langchain_core.runnables import Runnable
+
+_MIN_RESEARCH_BRIEF_CHARS: Final[int] = 100
+_SHORT_RESEARCH_BRIEF_COMMENT: Final[str] = "Skipped judge: research brief is empty or too short."
+
+_SEMAPHORE: Final[asyncio.Semaphore] = asyncio.Semaphore(20)
 
 
-def create_research_brief_evaluators(judge_config: LLMModelConfig) -> list[EvaluatorFunc]:
-    criteria_judge = init_openrouter_structured_model(
-        llm_config=judge_config, output_schema=BriefCriteriaEvaluation
+@lru_cache(maxsize=1)
+def _get_research_brief_judge() -> Runnable[LanguageModelInput, JudgeVerdict]:
+    return init_openrouter_structured_model(
+        LLMModelConfig(
+            model=LLMModel.GLM_5_3_FLASH,
+            reasoning_effort="high",
+            max_output_tokens=32_000,
+        ),
+        output_schema=JudgeVerdict,
+        max_retries=3,
     )
 
-    groundedness_judge = init_openrouter_structured_model(
-        llm_config=judge_config, output_schema=BriefGroundednessEvaluation
-    )
 
-    async def research_brief_criteria_evaluator(
-        outputs: dict, reference_outputs: dict, run: Run
-    ) -> EvaluationResult:
-        research_brief = outputs.get("research_brief")
-        criteria = reference_outputs.get("criteria")
+async def _judge_research_brief(
+        system_prompt: str,
+        user_prompt: str,
+) -> JudgeVerdict:
+    messages = [
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ]
+    judge = _get_research_brief_judge()
 
-        if not criteria or not isinstance(criteria, list):
-            raise ValueError("Missing or invalid 'criteria' in reference outputs")
+    async with _SEMAPHORE:
+        return await judge.ainvoke(messages)
 
-        if len(criteria) == 0:
-            raise ValueError("Reference outputs must contain at least one criterion.")
 
-        session_id = str(run.metadata.get("thread_id", run.id))
+def _extract_brief(outputs: dict[str, Any]) -> str | None:
+    brief = outputs.get("research_brief")
+    if not isinstance(brief, str) or len(brief.strip()) < _MIN_RESEARCH_BRIEF_CHARS:
+        return None
+    return brief
 
-        batch_messages: list[LanguageModelInput] = [
-            [
-                SystemMessage(content=BRIEF_CRITERIA_SYSTEM_PROMPT),
-                HumanMessage(
-                    content=BRIEF_CRITERIA_USER_PROMPT.format(research_brief=research_brief)
-                ),
-                HumanMessage(
-                    content=f"<criterion_to_evaluate>\n{criterion}\n</criterion_to_evaluate>"
-                ),
-            ]
-            for criterion in criteria
-        ]
 
-        first = await criteria_judge.bind(session_id=session_id).ainvoke(batch_messages[0])
-
-        remaining = await criteria_judge.bind(session_id=session_id).abatch(
-            batch_messages[1:], config={"max_concurrency": 4}
+def research_brief_not_short_and_long(outputs: dict[str, Any]) -> EvaluationResult:
+    research_brief: str | None = outputs.get("research_brief")
+    if not research_brief or len(research_brief.strip()) < _MIN_RESEARCH_BRIEF_CHARS:
+        return EvaluationResult(
+            key="research_brief_not_short_and_long",
+            score=0,
+            comment="Research brief is too short.",
         )
 
-        responses = [first, *remaining]
+    if len(research_brief) > 5000:
+        return EvaluationResult(
+            key="research_brief_not_short_and_long",
+            score=0,
+            comment="Research brief is too long.",
+        )
 
-        individual_evaluations = [
-            BriefCriteriaEvaluation(
-                reasoning=response.reasoning, criterion=criterion, captured=response.captured
+    return EvaluationResult(
+        key="research_brief_not_short_and_long",
+        score=1,
+        comment="Research brief within acceptable length limits.",
+    )
+
+
+def research_brief_no_prompt_or_meta_leak(outputs: dict[str, Any]) -> EvaluationResult:
+    meta_keywords: list[str] = [
+        "<research_question>",
+        "<conversation_history>",
+        "<guidelines>",
+    ]
+    meta_prompts: list[str] = [
+        "You are a research agent",
+        "You are a research assistant",
+        "Here is the research brief",
+        "Here is the research question",
+        "The user wants",
+        "The user is asking",
+    ]
+    research_brief: str = outputs.get("research_brief", "")
+
+    for keyword in meta_keywords:
+        if keyword in research_brief:
+            return EvaluationResult(
+                key="research_brief_no_prompt_or_meta_leak",
+                score=0,
+                comment=f"Research brief contains meta keyword: {keyword}",
             )
-            for criterion, response in zip(criteria, responses, strict=True)
-        ]
 
-        captured_count = sum(evaluation.captured for evaluation in individual_evaluations)
-        total_count = len(individual_evaluations)
-        score = captured_count / total_count
+    for prompt in meta_prompts:
+        if prompt in research_brief:
+            return EvaluationResult(
+                key="research_brief_no_prompt_or_meta_leak",
+                score=0,
+                comment=f"Research brief contains meta prompt: {prompt}",
+            )
 
-        return EvaluationResult(
-            key="research_brief_criteria_evaluation",
-            score=score,
-            comment=f"Captured {captured_count}/{len(criteria)} criteria.",
-            extra={
-                "individual_evaluations": [
-                    {
-                        "criterion": eval_result.criterion,
-                        "captured": eval_result.captured,
-                        "reasoning": eval_result.reasoning,
-                    }
-                    for eval_result in individual_evaluations
-                ]
-            },
-        )
-
-    async def research_brief_groundedness_evaluator(
-        outputs: dict, reference_outputs: dict, run: Run
-    ) -> EvaluationResult:
-        research_brief = outputs.get("research_brief")
-        criteria = reference_outputs.get("criteria")
-
-        if not isinstance(criteria, list):
-            raise TypeError("Reference outputs must contain a list of criteria strings.")
-
-        if len(criteria) == 0:
-            raise ValueError("Reference outputs must contain at least one criterion.")
-
-        session_id = str(run.metadata.get("thread_id", run.id))
-
-        messages = [
-            SystemMessage(content=BRIEF_GROUNDEDNESS_SYSTEM_PROMPT),
-            HumanMessage(
-                content=BRIEF_GROUNDEDNESS_USER_PROMPT.format(research_brief=research_brief)
-            ),
-            HumanMessage(content=f"<criteria_to_evaluate>\n{criteria}\n</criteria_to_evaluate>"),
-        ]
-
-        response = await groundedness_judge.bind(session_id=session_id).ainvoke(messages)
-
-        return EvaluationResult(
-            key="research_brief_groundedness_evaluation",
-            score=float(response.passes),
-            comment=response.reasoning,
-        )
-
-    return [research_brief_criteria_evaluator, research_brief_groundedness_evaluator]
-
-
-def create_research_plan_evaluators(judge_config: LLMModelConfig) -> list[EvaluatorFunc]:
-    adequacy_judge = init_openrouter_structured_model(
-        llm_config=judge_config, output_schema=PlanAdequacyEvaluation
+    return EvaluationResult(
+        key="research_brief_no_prompt_or_meta_leak",
+        score=1,
+        comment="Research brief does not contain prompt or meta information.",
     )
 
-    async def research_plan_adequacy_evaluator(
-        inputs: dict, outputs: dict, run: Run
-    ) -> EvaluationResult:
-        research_plan = outputs.get("research_plan")
-        if not research_plan or not isinstance(research_plan, ResearchPlan):
-            raise ValueError("Missing or invalid 'research_plan' in outputs")
 
-        research_brief = inputs.get("research_brief")
-        if not research_brief:
-            raise ValueError("Missing 'research_brief' in inputs")
+async def research_brief_must_cover(
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Score the fraction of reference `must_cover` items covered by the brief.
 
-        session_id = str(run.metadata.get("thread_id", run.id))
-        formatted_plan = research_plan_to_xml(research_plan)
-
-        messages = [
-            SystemMessage(content=PLAN_ADEQUACY_SYSTEM_PROMPT),
-            HumanMessage(
-                content=PLAN_ADEQUACY_USER_PROMPT.format(
-                    research_brief=research_brief, research_plan=formatted_plan
-                )
-            ),
-        ]
-
-        response = await adequacy_judge.bind(session_id=session_id).ainvoke(messages)
-
+    Each item is judged in its own LLM call. Returns `0` without calling the
+    judge if the brief is missing or shorter than `_MIN_BRIEF_CHARS`, and `1`
+    if `must_cover` is empty.
+    """
+    brief = _extract_brief(outputs)
+    if brief is None:
         return EvaluationResult(
-            key="research_plan_adequacy_evaluation",
-            score=float(response.passes),
-            comment=response.reasoning,
+            key="research_brief_must_cover",
+            score=0,
+            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
         )
 
-    return [research_plan_adequacy_evaluator]
+    items: list[str] = list(reference_outputs.get("must_cover") or [])
+    if not items:
+        return EvaluationResult(
+            key="research_brief_must_cover",
+            score=1,
+            comment="No must_cover items to check.",
+        )
+
+    verdicts = await asyncio.gather(
+        *[
+            _judge_research_brief(
+                RESEARCH_BRIEF_MUST_COVER_SYSTEM_PROMPT,
+                RESEARCH_BRIEF_MUST_COVER_USER_PROMPT.format(
+                    criterion=item,
+                    research_brief=brief,
+                ),
+            )
+            for item in items
+        ],
+    )
+
+    passed = sum(1 for verdict in verdicts if verdict.verdict == "pass")
+    score = passed / len(items)
+    if passed == len(items):
+        comment = f"Passed all {passed}/{len(items)} must_cover items."
+    else:
+        failures = [
+            f"[{verdict.verdict.upper()}] {item} — {verdict.reasoning} (Evidence: {verdict.evidence})"
+            for item, verdict in zip(items, verdicts, strict=True)
+            if verdict.verdict != "pass"
+        ]
+        comment = f"Passed {passed}/{len(items)} must_cover items.\n" + "\n".join(failures)
+
+    return EvaluationResult(
+        key="research_brief_must_cover",
+        score=score,
+        comment=comment,
+    )
+
+
+async def research_brief_constraints(
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Score the fraction of reference constraints and exclusions kept in the brief.
+
+    Checks both `constraints` and `negative_constraints`, one LLM call per rule.
+    Returns `0` without calling the judge if the brief is missing or shorter
+    than `_MIN_BRIEF_CHARS`, and `1` if no rules are listed.
+    """
+    brief = _extract_brief(outputs)
+    if brief is None:
+        return EvaluationResult(
+            key="research_brief_constraints",
+            score=0,
+            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+        )
+
+    rules: list[str] = list(reference_outputs.get("constraints") or []) + list(
+        reference_outputs.get("negative_constraints") or []
+    )
+    if not rules:
+        return EvaluationResult(
+            key="research_brief_constraints",
+            score=1,
+            comment="No constraints to check.",
+        )
+
+    verdicts = await asyncio.gather(
+        *[
+            _judge_research_brief(
+                RESEARCH_BRIEF_CONSTRAINT_SYSTEM_PROMPT,
+                RESEARCH_BRIEF_CONSTRAINT_USER_PROMPT.format(
+                    constraint=rule,
+                    research_brief=brief,
+                ),
+            )
+            for rule in rules
+        ]
+    )
+
+    passed = sum(1 for verdict in verdicts if verdict.verdict == "pass")
+    score = passed / len(rules)
+    if passed == len(rules):
+        comment = f"Passed all {passed}/{len(rules)} constraints."
+    else:
+        failures = [
+            f"[{verdict.verdict.upper()}] {rule} — {verdict.reasoning} (Evidence: {verdict.evidence})"
+            for rule, verdict in zip(rules, verdicts, strict=True)
+            if verdict.verdict != "pass"
+        ]
+        comment = f"Passed {passed}/{len(rules)} constraints.\n" + "\n".join(failures)
+
+    return EvaluationResult(
+        key="research_brief_constraints",
+        score=score,
+        comment=comment,
+    )
+
+
+async def research_brief_no_invented_assumptions(
+        inputs: dict[str, Any],
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Check that the brief does not invent user preferences or fill open dimensions.
+
+    Returns `1` for `pass` and `0` for `fail`, `unknown`, or a brief shorter
+    than `_MIN_BRIEF_CHARS`.
+    """
+    brief = _extract_brief(outputs)
+    if brief is None:
+        return EvaluationResult(
+            key="research_brief_no_invented_assumptions",
+            score=0,
+            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+        )
+
+    conversation = get_buffer_string(convert_to_messages(inputs["messages"]))
+    open_dimensions: list[str] = list(reference_outputs.get("unstated_open_dimensions") or [])
+    unstated_text = (
+        "\n".join(f"- {item}" for item in open_dimensions) if open_dimensions else "None listed"
+    )
+
+    result = await _judge_research_brief(
+        RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_SYSTEM_PROMPT,
+        RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_USER_PROMPT.format(
+            conversation=conversation,
+            unstated_open_dimensions=unstated_text,
+            research_brief=brief,
+        ),
+    )
+
+    score = 1 if result.verdict == "pass" else 0
+    return EvaluationResult(
+        key="research_brief_no_invented_assumptions",
+        score=score,
+        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
+    )
