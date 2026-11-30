@@ -1,3 +1,5 @@
+"""Shared runtime configuration and model defaults for evaluation targets."""
+
 from typing import Any
 from uuid import uuid4
 
@@ -16,6 +18,7 @@ SIMULATED_USER_LLM_CONFIG = LLMModelConfig(
 
 
 def create_eval_config(**values: Any) -> RunnableConfig:
+    """Build a `RunnableConfig` with a fresh `thread_id` and LangSmith trace metadata."""
     thread_id = str(uuid4())
 
     if run_tree := get_current_run_tree():
@@ -25,4 +28,5 @@ def create_eval_config(**values: Any) -> RunnableConfig:
 
 
 def create_eval_runtime(*, store: BaseStore | None = None, **values: Any) -> Runtime[Configuration]:
+    """Build a LangGraph `Runtime[Configuration]` for direct node evaluations."""
     return Runtime(context=Configuration(**values), store=store)

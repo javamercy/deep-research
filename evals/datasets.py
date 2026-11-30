@@ -1,3 +1,5 @@
+"""JSONL dataset loading and in-place LangSmith dataset synchronization."""
+
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid5
@@ -8,6 +10,8 @@ from pydantic import BaseModel
 
 
 class DatasetExample(BaseModel):
+    """Git-versioned evaluation example serialized in dataset JSONL files."""
+
     id: str
     inputs: dict
     reference_outputs: dict | None = None
@@ -23,6 +27,11 @@ def _normalize_split(split: str | list[str] | None) -> list[str]:
 
 
 def load_examples_from_jsonl(path: Path) -> list[DatasetExample]:
+    """Load `DatasetExample` records from a JSONL file.
+
+    Raises:
+        ValueError: If duplicate example `id` values are present in `path`.
+    """
     examples = [
         DatasetExample.model_validate_json(line)
         for line in path.read_text(encoding="utf-8").splitlines()
@@ -43,6 +52,12 @@ def ensure_dataset(
     examples: list[DatasetExample],
     tag: str | None = None,
 ) -> Dataset:
+    """Create or update a LangSmith dataset in place from `examples`.
+
+    Derives deterministic UUIDs via `uuid5(dataset.id, example.id)` and updates
+    only changed examples so prior experiment history stays linked. Optionally
+    advances `tag` to the current timestamp after syncing.
+    """
     dataset = (
         ls_client.read_dataset(dataset_name=dataset_name)
         if ls_client.has_dataset(dataset_name=dataset_name)

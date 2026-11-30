@@ -1,3 +1,5 @@
+"""Shared callable type aliases for evaluation targets and evaluators."""
+
 from collections.abc import Awaitable, Callable
 
 from langsmith import EvaluationResult

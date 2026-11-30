@@ -22,9 +22,7 @@ class JudgeVerdict(FrozenBaseModel):
         ),
     )
     reasoning: str = Field(
-        description=(
-            "One or two short, plain sentences explaining why it passed, or failed."
-        ),
+        description=("One or two short, plain sentences explaining why it passed, or failed."),
     )
     verdict: Literal["pass", "fail"] = Field(
         description="'pass' if clearly met, 'fail' if missing or broken",
