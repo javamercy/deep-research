@@ -1,3 +1,5 @@
+"""Dataset constants, loaders, and LangSmith sync helpers for scoping evals."""
+
 from pathlib import Path
 from typing import Final
 
@@ -12,10 +14,12 @@ SEED_DATASET_PATH = Path(__file__).resolve().parent / "data" / "seed_examples.js
 
 
 def load_seed_examples() -> list[DatasetExample]:
+    """Load the scoping seed dataset examples from disk."""
     return load_examples_from_jsonl(SEED_DATASET_PATH)
 
 
 def ensure_seed_dataset(ls_client: Client, *, tag: str | None = SEED_DATASET_TAG) -> Dataset:
+    """Sync the scoping seed dataset in place to LangSmith."""
     return ensure_dataset(
         ls_client=ls_client,
         dataset_name=SEED_DATASET_NAME,
@@ -25,17 +29,19 @@ def ensure_seed_dataset(ls_client: Client, *, tag: str | None = SEED_DATASET_TAG
 
 
 RESEARCH_BRIEF_DATASET_NAME: Final[str] = "deep-research-scoping-brief"
-RESEARCH_BRIEF_DATASET_TAG: Final[str] = "v1"
+RESEARCH_BRIEF_DATASET_TAG: Final[str] = "v2"
 RESEARCH_BRIEF_DATASET_PATH = Path(__file__).resolve().parent / "data" / "brief_examples.jsonl"
 
 
 def load_research_brief_examples() -> list[DatasetExample]:
+    """Load the frozen `write_research_brief` dataset examples from disk."""
     return load_examples_from_jsonl(RESEARCH_BRIEF_DATASET_PATH)
 
 
 def ensure_research_brief_dataset(
     ls_client: Client, *, tag: str | None = RESEARCH_BRIEF_DATASET_TAG
 ) -> Dataset:
+    """Sync the `write_research_brief` dataset in place to LangSmith."""
     return ensure_dataset(
         ls_client=ls_client,
         dataset_name=RESEARCH_BRIEF_DATASET_NAME,

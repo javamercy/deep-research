@@ -1,3 +1,23 @@
+"""Prompt templates for scoping evaluations (`evals.scoping`).
+
+Active templates formatted with `str.format(...)`:
+- `SIMULATED_USER_SYSTEM_PROMPT` / `SIMULATED_USER_USER_PROMPT`: Drive the
+  clarification responder (`SimulatedUserReply`); requires `{original_question}`,
+  `{user_persona}`, and `{clarification_question}`.
+- `RESEARCH_BRIEF_MUST_COVER_SYSTEM_PROMPT` / `RESEARCH_BRIEF_MUST_COVER_USER_PROMPT`:
+  Check one `must_cover` item (`JudgeVerdict`); requires `{criterion}` and
+  `{research_brief}`.
+- `RESEARCH_BRIEF_CONSTRAINT_SYSTEM_PROMPT` / `RESEARCH_BRIEF_CONSTRAINT_USER_PROMPT`:
+  Check one constraint or exclusion (`JudgeVerdict`); requires `{constraint}`
+  and `{research_brief}`.
+- `RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_SYSTEM_PROMPT` /
+  `RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_USER_PROMPT`: Audit brief faithfulness
+  (`JudgeVerdict`); requires `{date}` on the system prompt and `{conversation}`,
+  `{unstated_open_dimensions}`, and `{research_brief}` on the user prompt.
+
+Legacy templates (`BRIEF_*`, `PLAN_ADEQUACY_*`) remain below for reference.
+"""
+
 from typing import Final
 
 SIMULATED_USER_SYSTEM_PROMPT: Final[str] = """
@@ -36,7 +56,7 @@ You are a strict research-brief reviewer. You check whether a research brief cle
 </role>
 
 <task>
-Compare the single item in `<criterion>` against `<research_brief>` and return a `pass`, or `fail` verdict with exact quoted evidence and brief reasoning.
+Compare the single item in `<criterion>` against `<research_brief>` and return a `pass` or `fail` verdict with exact quoted evidence and brief reasoning.
 </task>
 
 <evaluation_guidelines>
@@ -80,7 +100,7 @@ Verdict: fail — mentions requirement and fee, but drops validity periods and a
 <output_instructions>
 1. Put a short exact quote from `<research_brief>` that decides the verdict in `evidence`, or `none` if the item is missing.
 2. Explain your decision in 1 or 2 short, plain sentences in `reasoning`.
-3. Return `verdict` as `pass`, or `fail`
+3. Return `verdict` as `pass` or `fail`.
 </output_instructions>
 
 <data_boundaries>
@@ -106,7 +126,7 @@ You are a strict research-brief reviewer. You check whether a research brief kee
 </role>
 
 <task>
-Compare the single rule in `<constraint>` against `<research_brief>` and return a `pass`, or `fail` verdict with exact quoted evidence and brief reasoning.
+Compare the single rule in `<constraint>` against `<research_brief>` and return a `pass` or `fail` verdict with exact quoted evidence and brief reasoning.
 </task>
 
 <evaluation_guidelines>
@@ -151,7 +171,7 @@ Verdict: fail — the research brief is written in German instead of English.
 <output_instructions>
 1. Put a short exact quote from `<research_brief>` that decides the verdict in `evidence`, or `none` if the constraint is missing.
 2. Explain your decision in 1 or 2 short, plain sentences in `reasoning`.
-3. Return `verdict` as `pass`, or `fail`.
+3. Return `verdict` as `pass` or `fail`.
 </output_instructions>
 
 <data_boundaries>
@@ -173,11 +193,11 @@ Check whether `<research_brief>` clearly keeps the rule or exclusion in `<constr
 
 RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_SYSTEM_PROMPT: Final[str] = """
 <role>
-You are a strict research-brief auditor. You check whether a research brief stays faithful to the user's conversation without making up user preferences, limits, or choices.
+You are a strict research-brief auditor. You check whether a research brief stays faithful to the user's conversation without making up user preferences, limits, or choices. For context today's date is {date}.
 </role>
 
 <task>
-Compare `<research_brief>` against `<conversation>` and `<unstated_open_dimensions>`, and return a `pass`, or `fail` verdict with exact quoted evidence and brief reasoning.
+Compare `<research_brief>` against `<conversation>` and `<unstated_open_dimensions>`, and return a `pass` or `fail` verdict with exact quoted evidence and brief reasoning.
 </task>
 
 <evaluation_guidelines>
@@ -187,6 +207,8 @@ Return `pass` if:
 - General research guidance is allowed and should NOT fail:
   - Suggesting authoritative source types (official websites, original papers, regulator portals, manufacturer pages).
   - Listing standard domain dimensions to investigate openly across ranges (for example, "evaluate options across all price tiers since no budget was given").
+  - Converting relative time references from `<conversation>` using today's date ({date}) — for example, turning "next year" into "2027" or "right now" / "current" into "as of November 2026".
+  - Instructing the researcher to prioritize authoritative sources in the user's original conversation language (even when the brief itself is written in English).
 
 Return `fail` if:
 - `<research_brief>` invents a specific user preference, constraint, or personal detail that was never stated in `<conversation>` (for example, assuming "budget-friendly", "luxury", a specific age group, a specific industry, or a narrower role like "own use only").
@@ -225,8 +247,8 @@ Verdict: fail — invents an HR use case, "private tech company" sector, and "in
 
 <output_instructions>
 1. Put a short exact quote from `<research_brief>` showing either the invented assumption (on `fail`) or the faithful open framing (on `pass`) in `evidence`, or `none` if nothing applies.
-2. Explain your decision in 1 or 2 short, plain sentences in `reasoning`.
-3. Return `verdict` as `pass`, or `fail`.
+2. Explain your decision in 1 or 2 short, plain sentences in `reasoning`. Always write `reasoning` in English.
+3. Return `verdict` as `pass` or `fail`.
 </output_instructions>
 
 <data_boundaries>
