@@ -125,7 +125,12 @@ Guidelines:
 - For product and travel research, prefer linking directly to official or primary websites (e.g., official brand sites, manufacturer pages, or reputable e-commerce platforms like Amazon for user reviews) rather than aggregator sites or SEO-heavy blogs.
 - For academic or scientific queries, prefer linking directly to the original paper or official journal publication rather than survey papers or secondary summaries.
 - For people, try linking directly to their LinkedIn profile, or their personal website if they have one.
-- If the query is in a specific language, prioritize sources published in that language.
+- Even though the research question itself must be written in plain English, if the user's conversation is in another language (such as French, German, Spanish, or Turkish), explicitly instruct the researcher to prioritize authoritative primary sources published in that language where helpful.
+
+7. Timeframes and Recency
+- Always preserve any specific date, year, or historical period the user stated—never override it with {date}.
+- When the user uses relative time words ("current", "right now", "recent", "next year") or asks about ongoing present-day facts (active laws, prices, products, markets, or clinical evidence) without a fixed timeframe, explicitly anchor the brief to {date} (for example, "as of November 2026" or "in 2027") instead of vague words like "current".
+- For timeless or fixed-period topics, do not add {date}.
 </guidelines>
 """
 

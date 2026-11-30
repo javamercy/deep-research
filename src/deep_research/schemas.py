@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 # =============================================================================
@@ -64,6 +64,14 @@ class ResearchQuestion(FrozenBaseModel):
     research_brief: str = Field(
         description="A research question that will be used to guide the research.",
     )
+
+    @field_validator("research_brief")
+    @classmethod
+    def validate_research_brief(cls, value: str) -> str:
+        """Reject empty or stub briefs shorter than 200 non-whitespace characters."""
+        if len(value.strip()) < 200:
+            raise ValueError("The research brief must be at least 200 characters long.")
+        return value
 
 
 class ReconQueries(FrozenBaseModel):

@@ -51,7 +51,9 @@ class LLMModelConfig(FrozenBaseModel):
     max_output_tokens: int
     temperature: float | None = None
     reasoning_effort: str | None = None
-    ignored_providers: list[str] = Field(default_factory=lambda: ["open-inference", "morph"])
+    ignored_providers: list[str] = Field(
+        default_factory=lambda: ["open-inference", "morph", "wafer"]
+    )
 
 
 def get_session_id(config: RunnableConfig) -> str:
@@ -84,6 +86,8 @@ class Configuration(FrozenBaseModel):
     finally class defaults.
 
     Attributes:
+        as_of: Optional date override used to format prompt dates instead of
+            the current local date.
         max_structured_output_retries: Retry attempts for structured LLM calls.
         allow_clarification: Whether scoping may pause to ask the user a
             clarifying question.
