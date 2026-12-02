@@ -110,3 +110,35 @@ async def run_write_research_brief(inputs: dict[str, Any]) -> dict[str, Any]:
             "usage": dict(usage.usage_metadata),
             "duration": duration,
         }
+
+
+async def run_create_plan(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Generate a plan from a frozen brief and optional landscape context.
+
+    Passes `inputs["research_brief"]`, optional `inputs["landscape_context"]`
+    (defaulting to `""`), and optional `inputs["as_of"]` into the `create_plan`
+    node. Returns the JSON-serialized `research_plan`, model usage, and elapsed
+    seconds.
+    """
+    as_of: date | None = inputs.get("as_of")
+
+    scoping_graph = build_scoping_graph(checkpointer=InMemorySaver())
+    start = time.perf_counter()
+
+    with get_usage_metadata_callback() as usage:
+        result: dict[str, Any] = await scoping_graph.nodes["create_plan"].ainvoke(
+            {
+                "research_brief": inputs["research_brief"],
+                "landscape_context": inputs.get("landscape_context") or "",
+            },
+            config=create_eval_config(),
+            runtime=create_eval_runtime(as_of=as_of),
+        )
+
+        duration = round(time.perf_counter() - start, 2)
+
+        return {
+            "research_plan": result["research_plan"].model_dump(mode="json"),
+            "usage": dict(usage.usage_metadata),
+            "duration": duration,
+        }

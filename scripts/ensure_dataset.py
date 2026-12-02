@@ -7,10 +7,18 @@ LangSmith credentials can come from the environment or a local .env file.
 import argparse
 
 from dotenv import load_dotenv
-from evals.scoping.dataset import ensure_research_brief_dataset, ensure_seed_dataset
+from evals.scoping.dataset import (
+    ensure_research_brief_dataset,
+    ensure_research_plan_dataset,
+    ensure_seed_dataset,
+)
 from langsmith import Client
 
-DATASETS = {"seed": ensure_seed_dataset, "research_brief": ensure_research_brief_dataset}
+DATASETS = {
+    "seed": ensure_seed_dataset,
+    "research_brief": ensure_research_brief_dataset,
+    "research_plan": ensure_research_plan_dataset,
+}
 
 
 def main() -> None:
