@@ -1,6 +1,7 @@
-from typing import Literal
+from collections import deque
+from typing import Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 # =============================================================================
@@ -91,37 +92,110 @@ class ReconQueries(FrozenBaseModel):
     )
 
 
+_MIN_TASK_TEXT_CHARS: Final[int] = 20
+_PLACEHOLDER_VALUES: Final[frozenset[str]] = frozenset({"placeholder", "tbd", "todo", "n/a", "..."})
+
+
 class ResearchTask(FrozenBaseModel):
     """Single investigative task within a research plan.
 
-    Define a distinct, non-overlapping investigation goal with verifiable
-    success criteria and only genuine prerequisite dependencies in `depends_on`.
+    Define a distinct, non-overlapping investigation goal with concise,
+    verifiable plain-prose success criteria and only genuine prerequisite
+    dependencies in `depends_on`.
     """
 
     id: str = Field(
-        description="A unique identifier for the research task. Should be related to the research objective.",
+        description=(
+            "Unique snake_case identifier (lowercase letters, digits, underscores) "
+            "reflecting the task objective."
+        ),
     )
     objective: str = Field(
-        description="A detailed research objective that outlines the goal of the research task.",
+        description=(
+            "Concise investigative goal (2-4 plain sentences) defining what to research, "
+            "key dimensions, and exclusions."
+        ),
     )
     success_criteria: str = Field(
-        description="The criteria that will be used to determine if the research objective was met. Should be verifiable and evidence-based, not necessarily quantitative.",
+        description=(
+            "Concise, verifiable plain-prose evidence criteria (2-4 short sentences; "
+            "no JSON/list wrappers, placeholders, or report-layout instructions)."
+        ),
     )
     depends_on: list[str] = Field(
-        description="A list of task IDs that this task depends on to be completed. Empty list if there are no dependencies.",
+        description=(
+            "Exact IDs of prerequisite tasks in this plan that must finish first, "
+            "or an empty list if this task can run in parallel."
+        ),
     )
     status: Literal["pending", "in_progress", "completed"] = Field(
         default="pending",
-        description="The current status of the research task. Can be 'pending', 'in_progress', or 'completed'.",
+        description="Task status. Must be 'pending' for every task in an initial plan.",
     )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a non-empty task identifier without whitespace."""
+        if not value or any(char.isspace() for char in value):
+            raise ValueError(f"Task id {value!r} must be non-empty and contain no whitespace.")
+        return value
+
+    @field_validator("objective", "success_criteria")
+    @classmethod
+    def validate_task_text(cls, value: str) -> str:
+        """Reject empty, stub, or placeholder task fields."""
+        cleaned = value.strip()
+        if len(cleaned) < _MIN_TASK_TEXT_CHARS or cleaned.casefold() in _PLACEHOLDER_VALUES:
+            raise ValueError(
+                f"Task text must be at least {_MIN_TASK_TEXT_CHARS} non-placeholder characters."
+            )
+        return value
 
 
 class ResearchPlan(FrozenBaseModel):
     """Structured set of investigative tasks decomposing the research question."""
 
     tasks: list[ResearchTask] = Field(
-        description="A list of research tasks that will be executed to achieve the research.",
+        description="Non-empty list of investigative tasks decomposing the research question.",
     )
+
+    @model_validator(mode="after")
+    def validate_plan_dag(self) -> Self:
+        """Ensure the plan is non-empty with unique IDs and an acyclic dependency DAG."""
+        if not self.tasks:
+            raise ValueError("ResearchPlan must contain at least one task.")
+
+        ids = [task.id for task in self.tasks]
+        id_set = set(ids)
+        if len(id_set) != len(ids):
+            raise ValueError("ResearchPlan task IDs must be unique.")
+
+        dependents: dict[str, list[str]] = {task_id: [] for task_id in ids}
+        indegree: dict[str, int] = dict.fromkeys(ids, 0)
+        for task in self.tasks:
+            for dep in task.depends_on:
+                if dep not in id_set:
+                    raise ValueError(f"Task {task.id!r} depends on unknown task {dep!r}.")
+                if dep == task.id:
+                    raise ValueError(f"Task {task.id!r} cannot depend on itself.")
+                dependents[dep].append(task.id)
+                indegree[task.id] += 1
+
+        queue: deque[str] = deque(task_id for task_id, deg in indegree.items() if deg == 0)
+        visited = 0
+        while queue:
+            current = queue.popleft()
+            visited += 1
+            for nxt in dependents[current]:
+                indegree[nxt] -= 1
+                if indegree[nxt] == 0:
+                    queue.append(nxt)
+
+        if visited != len(ids):
+            raise ValueError("ResearchPlan contains a dependency cycle.")
+
+        return self
 
 
 # =============================================================================
