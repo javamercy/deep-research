@@ -8,6 +8,7 @@ import argparse
 
 from dotenv import load_dotenv
 from evals.scoping.dataset import (
+    ensure_recon_queries_dataset,
     ensure_research_brief_dataset,
     ensure_research_plan_dataset,
     ensure_seed_dataset,
@@ -18,6 +19,7 @@ DATASETS = {
     "seed": ensure_seed_dataset,
     "research_brief": ensure_research_brief_dataset,
     "research_plan": ensure_research_plan_dataset,
+    "recon_queries": ensure_recon_queries_dataset,
 }
 
 

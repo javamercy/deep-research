@@ -82,3 +82,29 @@ def ensure_research_plan_dataset(
         examples=load_research_plan_examples(),
         tag=tag,
     )
+
+
+RECON_QUERIES_DATASET_NAME: Final[str] = "deep-research-scoping-recon-queries"
+RECON_QUERIES_DATASET_TAG: Final[str] = "v1"
+RECON_QUERIES_DATASET_PATH: Final[Path] = (
+    Path(__file__).resolve().parent / "data" / "recon_queries_examples.jsonl"
+)
+
+
+def load_recon_queries_examples() -> list[DatasetExample]:
+    """Load the frozen `recon_queries` dataset examples from disk."""
+    return load_examples_from_jsonl(RECON_QUERIES_DATASET_PATH)
+
+
+def ensure_recon_queries_dataset(
+    ls_client: Client,
+    *,
+    tag: str | None = RECON_QUERIES_DATASET_TAG,
+) -> Dataset:
+    """Sync the `recon_queries` dataset in place to LangSmith."""
+    return ensure_dataset(
+        ls_client=ls_client,
+        dataset_name=RECON_QUERIES_DATASET_NAME,
+        examples=load_recon_queries_examples(),
+        tag=tag,
+    )

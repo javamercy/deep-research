@@ -142,3 +142,31 @@ async def run_create_plan(inputs: dict[str, Any]) -> dict[str, Any]:
             "usage": dict(usage.usage_metadata),
             "duration": duration,
         }
+
+
+async def run_create_recon_queries(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Generate 0 to 3 pre-planning recon queries from a frozen research brief.
+
+    Passes `inputs["research_brief"]` and optional `inputs["as_of"]` into the
+    `create_recon_queries` node. Returns `recon_queries`, model usage, and
+    elapsed seconds.
+    """
+    as_of: date | None = inputs.get("as_of")
+
+    scoping_graph = build_scoping_graph(checkpointer=InMemorySaver())
+    start = time.perf_counter()
+
+    with get_usage_metadata_callback() as usage:
+        result: dict[str, Any] = await scoping_graph.nodes["create_recon_queries"].ainvoke(
+            {"research_brief": inputs["research_brief"]},
+            config=create_eval_config(),
+            runtime=create_eval_runtime(as_of=as_of),
+        )
+
+        duration = round(time.perf_counter() - start, 2)
+
+        return {
+            "recon_queries": result["recon_queries"],
+            "usage": dict(usage.usage_metadata),
+            "duration": duration,
+        }
