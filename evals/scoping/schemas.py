@@ -14,16 +14,17 @@ class SimulatedUserReply(FrozenBaseModel):
 
 
 class JudgeVerdict(FrozenBaseModel):
-    """Structured verdict for one research-brief evaluation check."""
+    """Structured binary verdict for one scoping evaluation check."""
 
     evidence: str = Field(
         description=(
-            "Short exact quote from the brief that decides the verdict, or 'none' if nothing matches."
+            "Short exact quote from the evaluated output that decides the verdict, "
+            "or 'none' if nothing matches."
         ),
     )
     reasoning: str = Field(
-        description=("One or two short, plain sentences explaining why it passed, or failed."),
+        description="One or two short, plain sentences explaining why it passed or failed.",
     )
     verdict: Literal["pass", "fail"] = Field(
-        description="'pass' if clearly met, 'fail' if missing or broken",
+        description="'pass' if clearly met, 'fail' if missing or broken.",
     )

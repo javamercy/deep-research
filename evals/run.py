@@ -8,7 +8,7 @@ from uuid import uuid5
 from dotenv import load_dotenv
 from langsmith import Client
 
-from evals.scoping.suite import create_research_brief_spec
+from evals.scoping.suite import create_research_brief_spec, create_research_plan_spec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 SUITES: Final["Mapping[str, Callable[[], EvalSpec]]"] = {
     "research_brief": create_research_brief_spec,
+    "research_plan": create_research_plan_spec,
 }
 
 
