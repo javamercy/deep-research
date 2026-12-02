@@ -111,7 +111,7 @@ def ensure_recon_queries_dataset(
 
 
 CLARIFICATION_DATASET_NAME: Final[str] = "deep-research-scoping-clarification"
-CLARIFICATION_DATASET_TAG: Final[str] = "v1"
+CLARIFICATION_DATASET_TAG: Final[str] = "v2"
 CLARIFICATION_DATASET_PATH: Final[Path] = (
     Path(__file__).resolve().parent / "data" / "clarification_examples.jsonl"
 )
