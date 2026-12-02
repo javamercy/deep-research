@@ -108,3 +108,29 @@ def ensure_recon_queries_dataset(
         examples=load_recon_queries_examples(),
         tag=tag,
     )
+
+
+CLARIFICATION_DATASET_NAME: Final[str] = "deep-research-scoping-clarification"
+CLARIFICATION_DATASET_TAG: Final[str] = "v1"
+CLARIFICATION_DATASET_PATH: Final[Path] = (
+    Path(__file__).resolve().parent / "data" / "clarification_examples.jsonl"
+)
+
+
+def load_clarification_examples() -> list[DatasetExample]:
+    """Load the frozen `assess_clarification` dataset examples from disk."""
+    return load_examples_from_jsonl(CLARIFICATION_DATASET_PATH)
+
+
+def ensure_clarification_dataset(
+    ls_client: Client,
+    *,
+    tag: str | None = CLARIFICATION_DATASET_TAG,
+) -> Dataset:
+    """Sync the `assess_clarification` dataset in place to LangSmith."""
+    return ensure_dataset(
+        ls_client=ls_client,
+        dataset_name=CLARIFICATION_DATASET_NAME,
+        examples=load_clarification_examples(),
+        tag=tag,
+    )

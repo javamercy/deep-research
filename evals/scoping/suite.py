@@ -1,4 +1,6 @@
 from evals.scoping.dataset import (
+    CLARIFICATION_DATASET_NAME,
+    CLARIFICATION_DATASET_TAG,
     RECON_QUERIES_DATASET_NAME,
     RECON_QUERIES_DATASET_TAG,
     RESEARCH_BRIEF_DATASET_NAME,
@@ -7,6 +9,11 @@ from evals.scoping.dataset import (
     RESEARCH_PLAN_DATASET_TAG,
 )
 from evals.scoping.evaluators import (
+    clarification_decision_accuracy,
+    clarification_message_quality,
+    clarification_over_ask_rate,
+    clarification_under_ask_rate,
+    clarification_valid_contract,
     recon_queries_quality,
     recon_queries_skip_decision,
     recon_queries_valid_format,
@@ -22,7 +29,12 @@ from evals.scoping.evaluators import (
     research_plan_task_count_in_range,
     research_plan_valid_structure,
 )
-from evals.scoping.target import run_create_plan, run_create_recon_queries, run_write_research_brief
+from evals.scoping.target import (
+    run_assess_clarification,
+    run_create_plan,
+    run_create_recon_queries,
+    run_write_research_brief,
+)
 from evals.spec import EvalSpec
 
 
@@ -79,4 +91,25 @@ def create_recon_queries_spec() -> EvalSpec:
             recon_queries_quality,
         ],
         experiment_prefix="recon_queries",
+    )
+
+
+def create_clarification_spec() -> EvalSpec:
+    """Build the evaluation spec for the `assess_clarification` scoping node."""
+    return EvalSpec(
+        name="clarification",
+        description="Evaluate clarification routing, message quality, and over/under-asking balance.",
+        dataset_name=CLARIFICATION_DATASET_NAME,
+        dataset_tag=CLARIFICATION_DATASET_TAG,
+        target=run_assess_clarification,
+        evaluators=[
+            clarification_decision_accuracy,
+            clarification_valid_contract,
+            clarification_message_quality,
+        ],
+        summary_evaluators=[
+            clarification_over_ask_rate,
+            clarification_under_ask_rate,
+        ],
+        experiment_prefix="clarification",
     )

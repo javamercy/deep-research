@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from langsmith import Client
 
 from evals.scoping.suite import (
+    create_clarification_spec,
     create_recon_queries_spec,
     create_research_brief_spec,
     create_research_plan_spec,
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from evals.spec import EvalSpec
 
 SUITES: Final["Mapping[str, Callable[[], EvalSpec]]"] = {
+    "clarification": create_clarification_spec,
     "research_brief": create_research_brief_spec,
     "research_plan": create_research_plan_spec,
     "recon_queries": create_recon_queries_spec,
@@ -86,6 +88,7 @@ async def main() -> None:
         num_repetitions=args.repetitions,
         max_concurrency=args.concurrency,
         evaluators=spec.evaluators,
+        summary_evaluators=spec.summary_evaluators or None,
         experiment_prefix=args.prefix or spec.experiment_prefix,
         description=spec.description,
     )

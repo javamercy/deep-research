@@ -1,5 +1,7 @@
+from pydantic import Field
+
 from deep_research.schemas import FrozenBaseModel
-from evals.types import EvaluatorFunc, TargetFunc
+from evals.types import EvaluatorFunc, SummaryEvaluatorFunc, TargetFunc
 
 
 class EvalSpec(FrozenBaseModel):
@@ -11,4 +13,5 @@ class EvalSpec(FrozenBaseModel):
     dataset_tag: str | None = None
     target: TargetFunc
     evaluators: list[EvaluatorFunc]
+    summary_evaluators: list[SummaryEvaluatorFunc] = Field(default_factory=list)
     experiment_prefix: str

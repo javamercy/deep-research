@@ -8,6 +8,7 @@ import argparse
 
 from dotenv import load_dotenv
 from evals.scoping.dataset import (
+    ensure_clarification_dataset,
     ensure_recon_queries_dataset,
     ensure_research_brief_dataset,
     ensure_research_plan_dataset,
@@ -17,6 +18,7 @@ from langsmith import Client
 
 DATASETS = {
     "seed": ensure_seed_dataset,
+    "clarification": ensure_clarification_dataset,
     "research_brief": ensure_research_brief_dataset,
     "research_plan": ensure_research_plan_dataset,
     "recon_queries": ensure_recon_queries_dataset,

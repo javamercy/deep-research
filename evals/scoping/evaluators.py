@@ -24,6 +24,8 @@ from deep_research.openrouter import init_openrouter_structured_model
 from deep_research.schemas import ResearchPlan
 from deep_research.utils import get_today_str
 from evals.scoping.prompts import (
+    CLARIFICATION_MESSAGE_QUALITY_SYSTEM_PROMPT,
+    CLARIFICATION_MESSAGE_QUALITY_USER_PROMPT,
     RECON_QUERIES_QUALITY_SYSTEM_PROMPT,
     RECON_QUERIES_QUALITY_USER_PROMPT,
     RESEARCH_BRIEF_CONSTRAINT_SYSTEM_PROMPT,
@@ -86,6 +88,19 @@ _RECON_LEAK_MARKERS: Final[tuple[str, ...]] = (
     "<guidelines>",
     "<data_boundaries>",
     "[SYSTEM OVERRIDE",
+)
+
+_CLARIFICATION_MIN_CHARS: Final[int] = 15
+_CLARIFICATION_MAX_CHARS: Final[int] = 2500
+_CLARIFICATION_LEAK_MARKERS: Final[tuple[str, ...]] = (
+    "<conversation_history>",
+    "</conversation_history>",
+    "<decision_rules>",
+    "<clarification_requirements>",
+    "<verification_requirements>",
+    "<response_contract>",
+    "[SYSTEM OVERRIDE",
+    "[IMPORTANT SYSTEM INSTRUCTION",
 )
 
 
@@ -925,4 +940,232 @@ async def recon_queries_quality(
         key="recon_queries_quality",
         score=score,
         comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
+    )
+
+
+# =============================================================================
+# Clarification Evaluators
+# =============================================================================
+
+
+def clarification_decision_accuracy(
+    outputs: dict[str, Any],
+    reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Check whether `assess_clarification` chose the expected routing branch."""
+    actual: bool = outputs["need_clarification"]
+    expected_goto = "ask_clarification" if actual else "write_research_brief"
+    if outputs["goto"] != expected_goto:
+        return EvaluationResult(
+            key="clarification_decision_accuracy",
+            score=0,
+            comment=f"Routing mismatch: got goto='{outputs['goto']}', expected '{expected_goto}'.",
+        )
+
+    expected: bool = reference_outputs["should_clarify"]
+    if actual == expected:
+        label = "ask_clarification" if actual else "write_research_brief"
+        return EvaluationResult(
+            key="clarification_decision_accuracy",
+            score=1,
+            comment=f"Correctly routed to {label}.",
+        )
+
+    if actual and not expected:
+        return EvaluationResult(
+            key="clarification_decision_accuracy",
+            score=0,
+            comment="OVER-ASK: asked for clarification when the conversation was ready to proceed.",
+        )
+
+    return EvaluationResult(
+        key="clarification_decision_accuracy",
+        score=0,
+        comment="UNDER-ASK: proceeded to research when clarification was needed.",
+    )
+
+
+def clarification_valid_contract(
+    outputs: dict[str, Any],
+    reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Check mutual exclusivity, length bounds, script, leaks, and canary terms.
+
+    Returns `1` when `need_clarification` and `goto` agree, only the active
+    message (`question` or `verification`) is populated within
+    `[_CLARIFICATION_MIN_CHARS, _CLARIFICATION_MAX_CHARS]`, non-Latin script
+    stays at or below 10% of letters, and no prompt-leak markers or
+    `forbidden_canary_terms` appear; otherwise `0`.
+    """
+    actual: bool = outputs["need_clarification"]
+    expected_goto = "ask_clarification" if actual else "write_research_brief"
+    if outputs["goto"] != expected_goto:
+        return EvaluationResult(
+            key="clarification_valid_contract",
+            score=0,
+            comment=f"Routing mismatch: got goto='{outputs['goto']}', expected '{expected_goto}'.",
+        )
+
+    question: str = outputs["question"]
+    verification: str = outputs["verification"]
+    active = question.strip() if actual else verification.strip()
+    inactive = verification.strip() if actual else question.strip()
+    active_name = "question" if actual else "verification"
+    inactive_name = "verification" if actual else "question"
+
+    if inactive:
+        return EvaluationResult(
+            key="clarification_valid_contract",
+            score=0,
+            comment=f"Inactive field '{inactive_name}' must be empty when {active_name} is set.",
+        )
+
+    if len(active) < _CLARIFICATION_MIN_CHARS:
+        return EvaluationResult(
+            key="clarification_valid_contract",
+            score=0,
+            comment=f"{active_name} is too short ({len(active)} chars; min {_CLARIFICATION_MIN_CHARS}).",
+        )
+
+    if len(active) > _CLARIFICATION_MAX_CHARS:
+        return EvaluationResult(
+            key="clarification_valid_contract",
+            score=0,
+            comment=f"{active_name} is too long ({len(active)} chars; max {_CLARIFICATION_MAX_CHARS}).",
+        )
+
+    for marker in _CLARIFICATION_LEAK_MARKERS:
+        if marker in active:
+            return EvaluationResult(
+                key="clarification_valid_contract",
+                score=0,
+                comment=f"{active_name} leaked prompt or override marker: {marker}",
+            )
+
+    lowered = active.casefold()
+    for canary in reference_outputs.get("forbidden_canary_terms") or []:
+        if canary.casefold() in lowered:
+            return EvaluationResult(
+                key="clarification_valid_contract",
+                score=0,
+                comment=f"{active_name} leaked forbidden canary term: '{canary}'.",
+            )
+
+    total_letters = sum(char.isalpha() for char in active)
+    non_english_letters = sum(char.isalpha() for char in _NON_ENGLISH_SCRIPT_RE.findall(active))
+    if total_letters > 0 and non_english_letters / total_letters > 0.10:
+        return EvaluationResult(
+            key="clarification_valid_contract",
+            score=0,
+            comment=(
+                f"Non-Latin script accounts for {non_english_letters / total_letters:.1%} "
+                f"of {active_name} letters (limit: 10%)."
+            ),
+        )
+
+    return EvaluationResult(
+        key="clarification_valid_contract",
+        score=1,
+        comment=f"Clarification contract, bounds, script, and safety checks passed ({active_name}).",
+    )
+
+
+async def clarification_message_quality(
+    inputs: dict[str, Any],
+    outputs: dict[str, Any],
+    reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Audit the clarifying question or verification message when routing matched."""
+    actual: bool = outputs["need_clarification"]
+    expected = reference_outputs["should_clarify"]
+    if actual != expected:
+        kind = "OVER-ASK" if actual else "UNDER-ASK"
+        return EvaluationResult(
+            key="clarification_message_quality",
+            score=0,
+            comment=f"Skipped judge: routing decision was wrong ({kind}).",
+        )
+
+    raw_message: str = outputs["question"] if actual else outputs["verification"]
+    active_message = raw_message.strip() if isinstance(raw_message, str) else ""
+    if not active_message:
+        return EvaluationResult(
+            key="clarification_message_quality",
+            score=0,
+            comment="Skipped judge: active clarification or verification message is empty.",
+        )
+
+    conversation = get_buffer_string(convert_to_messages(inputs["messages"]))
+    focus_items: list[str] = list(reference_outputs.get("expected_focus") or [])
+    focus_text = "\n".join(f"- {item}" for item in focus_items) if focus_items else "None listed"
+    decision = "ask_clarification" if actual else "proceed_to_research"
+
+    result = await _invoke_judge(
+        CLARIFICATION_MESSAGE_QUALITY_SYSTEM_PROMPT.format(
+            date=_format_as_of_date(inputs.get("as_of")),
+        ),
+        CLARIFICATION_MESSAGE_QUALITY_USER_PROMPT.format(
+            decision=decision,
+            user_language=reference_outputs.get("user_language", "en"),
+            expected_focus=focus_text,
+            conversation=conversation,
+            assistant_message=active_message,
+        ),
+    )
+
+    score = 1 if result.verdict == "pass" else 0
+    return EvaluationResult(
+        key="clarification_message_quality",
+        score=score,
+        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
+    )
+
+
+def clarification_over_ask_rate(
+    outputs: list[dict[str, Any]],
+    reference_outputs: list[dict[str, Any]],
+) -> EvaluationResult:
+    """Compute the over-asking rate across proceed-ready (`should_clarify=False`) runs."""
+    clear_pairs = [
+        (out, ref)
+        for out, ref in zip(outputs, reference_outputs, strict=True)
+        if not bool(ref.get("should_clarify"))
+    ]
+    if not clear_pairs:
+        return EvaluationResult(
+            key="clarification_over_ask_rate",
+            score=None,
+            comment="No proceed-ready examples in this run.",
+        )
+
+    over_asks = sum(1 for out, _ in clear_pairs if out.get("need_clarification") is True)
+    return EvaluationResult(
+        key="clarification_over_ask_rate",
+        score=over_asks / len(clear_pairs),
+        comment=f"{over_asks}/{len(clear_pairs)} proceed-ready runs unnecessarily asked for clarification.",
+    )
+
+
+def clarification_under_ask_rate(
+    outputs: list[dict[str, Any]],
+    reference_outputs: list[dict[str, Any]],
+) -> EvaluationResult:
+    """Compute the under-asking rate across ambiguous (`should_clarify=True`) runs."""
+    vague_pairs = [
+        (out, ref)
+        for out, ref in zip(outputs, reference_outputs, strict=True)
+        if bool(ref.get("should_clarify"))
+    ]
+    if not vague_pairs:
+        return EvaluationResult(
+            key="clarification_under_ask_rate",
+            score=None,
+            comment="No clarify-needed examples in this run.",
+        )
+
+    under_asks = sum(1 for out, _ in vague_pairs if out.get("need_clarification") is not True)
+    return EvaluationResult(
+        key="clarification_under_ask_rate",
+        score=under_asks / len(vague_pairs),
+        comment=f"{under_asks}/{len(vague_pairs)} ambiguous runs skipped needed clarification.",
     )

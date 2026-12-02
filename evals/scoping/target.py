@@ -170,3 +170,47 @@ async def run_create_recon_queries(inputs: dict[str, Any]) -> dict[str, Any]:
             "usage": dict(usage.usage_metadata),
             "duration": duration,
         }
+
+
+async def run_assess_clarification(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Assess whether conversation messages require user clarification or can proceed.
+
+    Converts `inputs["messages"]`, forwards optional `inputs["as_of"]`, and
+    forces `allow_clarification=True` into the `assess_clarification` node.
+    Returns the routing decision (`need_clarification`, `goto`), active text
+    (`question` or `verification`), model usage, and elapsed seconds.
+    """
+    messages = convert_to_messages(inputs["messages"])
+    as_of: date | None = inputs.get("as_of")
+
+    scoping_graph = build_scoping_graph(checkpointer=InMemorySaver())
+    start = time.perf_counter()
+
+    with get_usage_metadata_callback() as usage:
+        result: Command[Any] = await scoping_graph.nodes["assess_clarification"].ainvoke(
+            {"messages": messages},
+            config=create_eval_config(),
+            runtime=create_eval_runtime(as_of=as_of, allow_clarification=True),
+        )
+
+        duration = round(time.perf_counter() - start, 2)
+        goto = result.goto
+        update = result.update if isinstance(result.update, dict) else {}
+        need_clarification = goto == "ask_clarification"
+        question = str(update.get("clarification_question") or "") if need_clarification else ""
+
+        verification = ""
+        if not need_clarification:
+            raw_messages = update.get("messages")
+            if isinstance(raw_messages, list) and raw_messages:
+                content = getattr(raw_messages[-1], "content", "")
+                verification = content if isinstance(content, str) else str(content)
+
+        return {
+            "need_clarification": need_clarification,
+            "goto": goto,
+            "question": question,
+            "verification": verification,
+            "usage": dict(usage.usage_metadata),
+            "duration": duration,
+        }
