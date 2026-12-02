@@ -2,11 +2,15 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid5
 
 from langsmith import Client
 from langsmith.schemas import Dataset, ExampleCreate
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from uuid import UUID
 
 
 class DatasetExample(BaseModel):
@@ -55,7 +59,9 @@ def ensure_dataset(
     """Create or update a LangSmith dataset in place from `examples`.
 
     Derives deterministic UUIDs via `uuid5(dataset.id, example.id)` and updates
-    only changed examples so prior experiment history stays linked. Optionally
+    only changed examples so prior experiment history stays linked. Soft-deletes
+    removed examples (`hard_delete=False`) in the latest version while
+    preserving prior tagged versions and experiment history, and optionally
     advances `tag` to the current timestamp after syncing.
     """
     dataset = (
@@ -66,9 +72,11 @@ def ensure_dataset(
 
     existing_examples = {example.id: example for example in ls_client.list_examples(dataset.id)}
 
+    target_ids: set[UUID] = set()
     additions: list[ExampleCreate] = []
     for example in examples:
         example_id = uuid5(dataset.id, example.id)
+        target_ids.add(example_id)
         current = existing_examples.get(example_id)
 
         if current is None:
@@ -105,6 +113,10 @@ def ensure_dataset(
 
     if additions:
         ls_client.create_examples(dataset_id=dataset.id, examples=additions)
+
+    stale_ids = [example_id for example_id in existing_examples if example_id not in target_ids]
+    if stale_ids:
+        ls_client.delete_examples(example_ids=stale_ids, hard_delete=False)
 
     if tag is not None:
         ls_client.update_dataset_tag(
