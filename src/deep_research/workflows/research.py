@@ -15,7 +15,6 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
-from langgraph.config import get_config
 from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
@@ -51,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 async def conduct_research(
     state: ResearcherState,
+    config: RunnableConfig,
     runtime: Runtime[Configuration],
     *,
     tools: list[BaseTool],
@@ -63,10 +63,12 @@ async def conduct_research(
     the model once `researcher_tool_calls` reaches
     `max_researcher_tool_calls`.
 
-    Otherwise invokes `researcher_llm_config` bound to `tools`, appends the
-    returned `AIMessage` to `researcher_messages` (via the `add_messages`
-    reducer), and routes to `researcher_tools` when tool calls are emitted or
-    `compress_research` when the model stops searching.
+    Otherwise invokes `researcher_llm_config` bound to `tools` using a static
+    system prompt configured with `as_of`, `max_researcher_tool_calls`, and
+    `max_researcher_tool_calls_per_turn`, appends the returned `AIMessage` to
+    `researcher_messages` (via the `add_messages` reducer), and routes to
+    `researcher_tools` when tool calls are emitted or `compress_research` when
+    the model stops searching.
 
     Args:
         tools: Tools bound to the researcher model for gathering evidence.
@@ -75,7 +77,6 @@ async def conduct_research(
         `Command` targeting `"researcher_tools"` or `"compress_research"`,
         updating `researcher_messages` when the model is invoked.
     """
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
@@ -88,7 +89,13 @@ async def conduct_research(
     ).bind_tools(tools)
 
     messages: list[BaseMessage] = [
-        SystemMessage(content=RESEARCHER_SYSTEM_PROMPT.format(date=get_today_str())),
+        SystemMessage(
+            content=RESEARCHER_SYSTEM_PROMPT.format(
+                date=get_today_str(configuration.as_of),
+                max_researcher_tool_calls=configuration.max_researcher_tool_calls,
+                max_researcher_tool_calls_per_turn=configuration.max_researcher_tool_calls_per_turn,
+            )
+        ),
         *state["researcher_messages"],
     ]
     response = await model_with_tools.ainvoke(messages, config=config)
@@ -100,22 +107,31 @@ async def conduct_research(
 
 
 async def researcher_tools(
-    state: ResearcherState, config: RunnableConfig, *, tool_node: ToolNode
+    state: ResearcherState,
+    config: RunnableConfig,
+    runtime: Runtime[Configuration],
+    *,
+    tool_node: ToolNode,
 ) -> dict:
-    """Execute researcher tool calls and update the tool-call counter.
+    """Execute budgeted researcher tool calls and append `<search_budget>` metadata.
 
     Reads `researcher_messages` (requiring the latest message to be an
-    `AIMessage`) and `researcher_tool_calls` from state. Executes the pending
-    calls via `tool_node` and returns the resulting `ToolMessage` updates
-    (appended via `add_messages`) along with the incremented total
-    `researcher_tool_calls` count (plain `int`, no reducer).
+    `AIMessage`) and `researcher_tool_calls` from state. Caps execution per turn
+    to `min(max_researcher_tool_calls_per_turn, remaining_total)` so neither
+    per-turn nor total budgets can be overshot. Excess calls are not executed
+    and instead receive synthetic XML `<skipped>` `ToolMessage` replies to
+    preserve tool-call ID pairing.
+
+    Attaches an append-only `<search_budget>` element to the final
+    `ToolMessage` of the turn and increments `researcher_tool_calls` (plain
+    `int`, no reducer) only by the number of executed calls.
 
     Args:
         tool_node: Preconfigured `ToolNode` that runs the researcher's tools.
 
     Returns:
-        Partial state update containing `tool_node` message outputs and the
-        updated `researcher_tool_calls` total.
+        Partial state update containing `researcher_messages` tool outputs and
+        the updated `researcher_tool_calls` total.
 
     Raises:
         ValueError: If the last message in `researcher_messages` is not an
@@ -125,17 +141,61 @@ async def researcher_tools(
     if not isinstance(last_message, AIMessage):
         raise ValueError("Expected an AIMessage before tool execution")
 
-    result = await tool_node.ainvoke(state, config=config)
+    configuration = Configuration.from_runtime(runtime, config)
+    used_limit = state.get("researcher_tool_calls", 0)
+    remaining_limit = max(0, configuration.max_researcher_tool_calls - used_limit)
+    allowed_limit = max(0, min(configuration.max_researcher_tool_calls_per_turn, remaining_limit))
+
+    allowed_calls = last_message.tool_calls[:allowed_limit]
+    skipped_calls = last_message.tool_calls[allowed_limit:]
+
+    executed_messages: list[ToolMessage] = []
+    if allowed_calls:
+        if skipped_calls:
+            trimmed_message = last_message.model_copy(update={"tool_calls": allowed_calls})
+            tool_state = {
+                **state,
+                "researcher_messages": [*state["researcher_messages"][:-1], trimmed_message],
+            }
+            result = await tool_node.ainvoke(tool_state, config=config)
+        else:
+            result = await tool_node.ainvoke(state, config=config)
+
+        executed_messages = list(result.get("researcher_messages", []))
+
+    skipped_messages = [
+        ToolMessage(
+            content=_format_skipped_tool_call_xml(
+                max_per_turn=configuration.max_researcher_tool_calls_per_turn,
+                max_total=configuration.max_researcher_tool_calls,
+            ),
+            name=skipped_call["name"],
+            tool_call_id=skipped_call["id"],
+        )
+        for skipped_call in skipped_calls
+    ]
+
+    tool_messages = [*executed_messages, *skipped_messages]
+    used_limit += len(allowed_calls)
+    remaining_limit = max(0, configuration.max_researcher_tool_calls - used_limit)
+
+    if tool_messages:
+        tool_messages[-1] = _append_search_budget(
+            tool_messages[-1],
+            used_limit=used_limit,
+            max_limit=configuration.max_researcher_tool_calls,
+            remaining_limit=remaining_limit,
+        )
 
     return {
-        **result,
-        "researcher_tool_calls": (
-            state.get("researcher_tool_calls", 0) + len(last_message.tool_calls)
-        ),
+        "researcher_messages": tool_messages,
+        "researcher_tool_calls": used_limit,
     }
 
 
-async def compress_research(state: ResearcherState, runtime: Runtime[Configuration]) -> dict:
+async def compress_research(
+    state: ResearcherState, config: RunnableConfig, runtime: Runtime[Configuration]
+) -> dict:
     """Compress the researcher conversation into a structured `DraftResearch`.
 
     Reads `researcher_messages` and `research_topic` from state, and requires
@@ -148,7 +208,6 @@ async def compress_research(state: ResearcherState, runtime: Runtime[Configurati
         Partial state update setting `draft_research` (validated via
         `ValidatedLastValue`).
     """
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
@@ -160,7 +219,9 @@ async def compress_research(state: ResearcherState, runtime: Runtime[Configurati
     )
 
     messages = [
-        SystemMessage(content=COMPRESS_SYSTEM_PROMPT.format(date=get_today_str())),
+        SystemMessage(
+            content=COMPRESS_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+        ),
         *state["researcher_messages"],
         HumanMessage(content=COMPRESS_USER_PROMPT.format(research_topic=state["research_topic"])),
     ]
@@ -173,6 +234,7 @@ async def compress_research(state: ResearcherState, runtime: Runtime[Configurati
 
 async def verify_research(
     state: ResearcherState,
+    config: RunnableConfig,
     runtime: Runtime[Configuration],
 ) -> dict:
     """Audit `draft_research` against stored sources and format cited markdown.
@@ -200,7 +262,6 @@ async def verify_research(
     if runtime.store is None:
         raise ValueError("Runtime store is not available.")
 
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
@@ -239,7 +300,11 @@ async def verify_research(
         )
 
         messages = [
-            SystemMessage(content=VERIFY_RESEARCH_SYSTEM_PROMPT.format(date=get_today_str())),
+            SystemMessage(
+                content=VERIFY_RESEARCH_SYSTEM_PROMPT.format(
+                    date=get_today_str(configuration.as_of)
+                )
+            ),
             HumanMessage(
                 content=VERIFY_RESEARCH_USER_PROMPT.format(
                     draft_research=draft_research_to_xml(draft_research),
@@ -337,6 +402,47 @@ def _apply_finding_updates(
             verified_sections.append(section.model_copy(update={"findings": verified_findings}))
 
     return verified_sections
+
+
+def _format_skipped_tool_call_xml(*, max_per_turn: int, max_total: int) -> str:
+    """Format a skipped search notice as XML for `ToolMessage` output."""
+    root = ElementTree.Element("skipped")
+    ElementTree.SubElement(
+        root, "reason"
+    ).text = f"Search skipped: limit is {max_per_turn} per turn and {max_total} total."
+    ElementTree.indent(root, space="  ")
+    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+
+
+def _append_search_budget(
+    message: ToolMessage,
+    *,
+    used_limit: int,
+    max_limit: int,
+    remaining_limit: int,
+) -> ToolMessage:
+    """Attach an append-only `<search_budget>` element to the trailing `ToolMessage`."""
+    attrs = {
+        "used": str(used_limit),
+        "max": str(max_limit),
+        "remaining": str(remaining_limit),
+    }
+    text = message.text
+
+    try:
+        root = ElementTree.fromstring(text)
+        ElementTree.SubElement(root, "search_budget", attrib=attrs)
+        ElementTree.indent(root, space="  ")
+        updated_content = ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    except ElementTree.ParseError:
+        budget_tag = ElementTree.tostring(
+            ElementTree.Element("search_budget", attrib=attrs),
+            encoding="unicode",
+            short_empty_elements=False,
+        )
+        updated_content = f"{text}\n{budget_tag}" if text else budget_tag
+
+    return message.model_copy(update={"content": updated_content})
 
 
 def _extract_source_ids_from_tool_messages(messages: Sequence[str]) -> list[str]:
@@ -449,28 +555,39 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
         Compiled researcher workflow graph.
     """
     tools: list[BaseTool] = [tavily_search]
-
     tool_node = ToolNode(
-        name="tool_node", tools=tools, messages_key="researcher_messages", handle_tool_errors=True
+        name="tool_node",
+        tools=tools,
+        messages_key="researcher_messages",
+        handle_tool_errors=True,
     )
 
     async def conduct_research_node(
         state: ResearcherState,
+        config: RunnableConfig,
         runtime: Runtime[Configuration],
     ) -> Command[Literal["researcher_tools", "compress_research"]]:
-        return await conduct_research(state, runtime, tools=tools)
+        return await conduct_research(state, config, runtime, tools=tools)
 
-    async def researcher_tools_node(state: ResearcherState, config: RunnableConfig) -> dict:
+    async def researcher_tools_node(
+        state: ResearcherState,
+        config: RunnableConfig,
+        runtime: Runtime[Configuration],
+    ) -> dict:
         return await researcher_tools(
             state,
             config,
+            runtime,
             tool_node=tool_node,
         )
 
     # Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.
     # pyrefly: ignore [bad-specialization]
     builder = StateGraph[
-        ResearcherState, Configuration, ResearcherInputState, ResearcherOutputState
+        ResearcherState,
+        Configuration,
+        ResearcherInputState,
+        ResearcherOutputState,
     ](
         ResearcherState,
         context_schema=Configuration,

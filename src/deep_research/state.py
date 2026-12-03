@@ -124,9 +124,10 @@ class ResearcherState(TypedDict):
             `add_messages`.
         research_topic: Topic assigned by the supervisor and passed to
             `compress_research`.
-        researcher_tool_calls: Cumulative count of tool calls dispatched by
-            `researcher_tools`; once it reaches `max_researcher_tool_calls`,
-            `conduct_research` routes directly to `compress_research`.
+        researcher_tool_calls: Cumulative count of executed tool calls from
+            `researcher_tools` (excluding skipped over-budget calls); once it
+            reaches `max_researcher_tool_calls`, `conduct_research` routes
+            directly to `compress_research`.
         draft_research: Structured `DraftResearch` produced by
             `compress_research` with assigned finding IDs, wrapped in
             `ValidatedLastValue` to coerce JSON payloads on edits or

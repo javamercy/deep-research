@@ -95,6 +95,8 @@ class Configuration(FrozenBaseModel):
             supervisor prompt.
         max_supervisor_iterations: Maximum supervisor delegation turns.
         max_researcher_tool_calls: Maximum tool calls allowed per researcher.
+        max_researcher_tool_calls_per_turn: Maximum tool calls executed in a
+            single researcher turn.
         max_report_reviewer_iterations: Maximum writer-reviewer revision cycles.
         max_content_length: Character limit for raw webpage content passed to
             summarization.
@@ -116,7 +118,8 @@ class Configuration(FrozenBaseModel):
     allow_clarification: bool = True
     max_concurrent_research_threads: int = 5
     max_supervisor_iterations: int = 5
-    max_researcher_tool_calls: int = 3
+    max_researcher_tool_calls: int = 5
+    max_researcher_tool_calls_per_turn: int = 2
     max_report_reviewer_iterations: int = 3
     max_content_length: int = 20_000
 
@@ -137,7 +140,7 @@ class Configuration(FrozenBaseModel):
     )
     summarization_llm_config: LLMModelConfig = LLMModelConfig(
         model=LLMModel.DEEPSEEK_V4_1_FLASH,
-        reasoning_effort="high",
+        reasoning_effort="low",
         max_output_tokens=32_000,
     )
     compression_llm_config: LLMModelConfig = LLMModelConfig(
