@@ -8,7 +8,7 @@ interrupts) or store (for source persistence) will fail at runtime.
 """
 
 from deep_research.workflows.deep_research import build_deep_research_graph
-from deep_research.workflows.research import build_researcher_graph
+from deep_research.workflows.researcher import build_researcher_graph
 from deep_research.workflows.scoping import build_scoping_graph
 from deep_research.workflows.supervisor import build_supervisor_graph
 from deep_research.workflows.writer import build_writer_graph

@@ -120,13 +120,12 @@ class ResearcherState(TypedDict):
 
     Attributes:
         researcher_messages: Search and reasoning conversation between
-            `conduct_research` and `researcher_tools`, merged via
-            `add_messages`.
+            `researcher` and `researcher_tools`, merged via `add_messages`.
         research_topic: Topic assigned by the supervisor and passed to
             `compress_research`.
         researcher_tool_calls: Cumulative count of executed tool calls from
             `researcher_tools` (excluding skipped over-budget calls); once it
-            reaches `max_researcher_tool_calls`, `conduct_research` routes
+            reaches `max_researcher_tool_calls`, `researcher` routes
             directly to `compress_research`.
         compressed_research: Structured `CompressedResearch` produced by
             `compress_research` with assigned finding IDs, wrapped in

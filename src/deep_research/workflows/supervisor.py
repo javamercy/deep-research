@@ -32,7 +32,7 @@ from deep_research.tools.supervisor import (
     UpdateResearchTask,
 )
 from deep_research.utils import get_today_str
-from deep_research.workflows.research import build_researcher_graph
+from deep_research.workflows.researcher import build_researcher_graph
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +46,9 @@ class _ResearchTaskInput(TypedDict):
 
 
 async def supervisor(
-    state: SupervisorState,
-    runtime: Runtime[Configuration],
-    tools: Sequence[type[BaseModel]],
+        state: SupervisorState,
+        runtime: Runtime[Configuration],
+        tools: Sequence[type[BaseModel]],
 ) -> Command[Literal["supervisor_tools", "__end__"]]:
     """Plan the next research delegations, plan status updates, or completion.
 
@@ -105,7 +105,7 @@ async def supervisor(
 
 
 async def supervisor_tools(
-    state: SupervisorState, config: RunnableConfig
+        state: SupervisorState, config: RunnableConfig
 ) -> Command[Literal["supervisor", "__end__"]]:
     """Process the supervisor's plan updates, researcher delegations, and completion signal.
 
@@ -205,7 +205,7 @@ async def supervisor_tools(
 
 
 def _apply_task_updates(
-    plan: ResearchPlan, task_updates: Sequence[UpdateResearchTask]
+        plan: ResearchPlan, task_updates: Sequence[UpdateResearchTask]
 ) -> ResearchPlan:
     """Return a copy of `plan` with task statuses updated from `task_updates`.
 
@@ -231,7 +231,7 @@ def _apply_task_updates(
 
 
 def _extract_tool_calls_from_supervisor_message(
-    tool_calls: list[ToolCall],
+        tool_calls: list[ToolCall],
 ) -> tuple[list[ToolCall], list[ToolCall]]:
     """Partition supervisor tool calls into plan updates and research delegations.
 
@@ -278,14 +278,14 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
     researcher_graph = build_researcher_graph(checkpointer=None, store=store)
 
     async def supervisor_node(
-        state: SupervisorState,
-        runtime: Runtime[Configuration],
+            state: SupervisorState,
+            runtime: Runtime[Configuration],
     ) -> Command[Literal["supervisor_tools", "__end__"]]:
         return await supervisor(state, runtime, tools)
 
     async def run_researcher_node(
-        task_input: _ResearchTaskInput,
-        config: RunnableConfig,
+            task_input: _ResearchTaskInput,
+            config: RunnableConfig,
     ) -> dict:
         """Execute a single delegated research task via `researcher_graph`.
 

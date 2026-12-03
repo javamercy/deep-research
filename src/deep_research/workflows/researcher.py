@@ -47,7 +47,7 @@ from deep_research.utils import get_today_str
 logger = logging.getLogger(__name__)
 
 
-async def conduct_research(
+async def researcher(
     state: ResearcherState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
@@ -608,9 +608,9 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
     """Compile the researcher `StateGraph` (`ResearcherInputState` -> `ResearcherOutputState`).
 
     Uses `ResearcherState` internally with `Configuration` as `context_schema`.
-    Fixed edges connect `START -> conduct_research`, `researcher_tools ->
-    conduct_research`, `compress_research -> verify_research`, and
-    `verify_research -> END`, while `conduct_research` handles routing between
+    Fixed edges connect `START -> researcher`, `researcher_tools -> researcher`,
+    `compress_research -> verify_research`, and `verify_research -> END`.
+    The `researcher` node handles routing between
     `"researcher_tools"` (running `tavily_search` in a `ToolNode` with
     `handle_tool_errors=True`) and `"compress_research"`.
 
@@ -635,12 +635,12 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
         handle_tool_errors=True,
     )
 
-    async def conduct_research_node(
+    async def researcher_node(
         state: ResearcherState,
         config: RunnableConfig,
         runtime: Runtime[Configuration],
     ) -> Command[Literal["researcher_tools", "compress_research"]]:
-        return await conduct_research(state, config, runtime, tools=tools)
+        return await researcher(state, config, runtime, tools=tools)
 
     async def researcher_tools_node(
         state: ResearcherState,
@@ -668,13 +668,13 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
         output_schema=ResearcherOutputState,
     )
 
-    builder.add_node("conduct_research", conduct_research_node)
+    builder.add_node("researcher", researcher_node)
     builder.add_node("researcher_tools", researcher_tools_node)
     builder.add_node("compress_research", compress_research)
     builder.add_node("verify_research", verify_research)
 
-    builder.add_edge(START, "conduct_research")
-    builder.add_edge("researcher_tools", "conduct_research")
+    builder.add_edge(START, "researcher")
+    builder.add_edge("researcher_tools", "researcher")
     builder.add_edge("compress_research", "verify_research")
     builder.add_edge("verify_research", END)
 

@@ -103,7 +103,7 @@ class Configuration(FrozenBaseModel):
         scoping_llm_config: Model settings for clarification, brief, and plan
             nodes.
         recon_queries_llm_config: Model settings for `create_recon_queries`.
-        researcher_llm_config: Model settings for `conduct_research`.
+        researcher_llm_config: Model settings for `researcher`.
         summarization_llm_config: Model settings for webpage summarization in
             `tavily_search`.
         compression_llm_config: Model settings for `compress_research`.
