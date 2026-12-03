@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from xml.etree import ElementTree
 
 from deep_research.schemas import (
-    DraftResearch,
+    CompressedResearch,
     FinalReportReview,
     ProcessedSearchResult,
     ResearchPlan,
@@ -132,7 +132,8 @@ def stored_sources_to_xml(sources: Sequence[StoredSource]) -> str:
     untrusted web content in prompts.
 
     Args:
-        sources: Stored source records to format for verification prompts.
+        sources: Stored source records to format for compression and
+            verification prompts.
 
     Returns:
         Indented XML string rooted at `<sources>` using explicit closing tags.
@@ -161,25 +162,24 @@ def stored_sources_to_xml(sources: Sequence[StoredSource]) -> str:
     return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
 
 
-def draft_research_to_xml(research: DraftResearch) -> str:
-    """Serialize a `DraftResearch` into an indented `<draft_research>` XML string.
+def compressed_research_to_xml(research: CompressedResearch) -> str:
+    """Serialize a `CompressedResearch` into an indented `<compressed_research>` XML string.
 
     Preserves section, finding, and `source_ids` order, rendering each finding
-    as `<finding id="...">` with `<statement>` and `<source_ids>`. Omits
-    `queries_and_tool_calls` from the output.
+    as `<finding id="...">` with `<statement>` and `<source_ids>`.
 
     Element text and attributes are XML-escaped by `ElementTree`. Because
-    findings summarize untrusted web sources, callers use `<draft_research>`
+    findings summarize untrusted web sources, callers use `<compressed_research>`
     tags to isolate this content in verification prompts.
 
     Args:
-        research: Compressed research draft with assigned finding IDs.
+        research: Compressed research report with assigned finding IDs.
 
     Returns:
-        Indented XML string rooted at `<draft_research>` using explicit
+        Indented XML string rooted at `<compressed_research>` using explicit
         closing tags.
     """
-    root = ElementTree.Element("draft_research")
+    root = ElementTree.Element("compressed_research")
     sections_element = ElementTree.SubElement(root, "sections")
 
     for section in research.sections:

@@ -291,10 +291,10 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
 
         Invoked per `Send` from `supervisor_tools` with `task_input`, forwarding `config`
         so runtime configuration and `BaseStore` propagate to the subgraph. Falls back to
-        an error string if `compressed_research` is absent from the subgraph output.
+        an error string if `verified_research` is absent from the subgraph output.
 
         Because `compressed_researches` uses `operator.add` and `supervisor_messages` uses
-        `add_messages`, only the single `(research_topic, compressed_research)` tuple and
+        `add_messages`, only the single `(research_topic, verified_research)` tuple and
         matching `ToolMessage` for `task_input["tool_call_id"]` are returned.
 
         Args:
@@ -309,14 +309,12 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
             research_topic=task_input["research_topic"],
         )
         output = await researcher_graph.ainvoke(state, config=config)
-        compressed_research = output.get(
-            "compressed_research", "Error occurred in researcher agent"
-        )
+        verified_research = output.get("verified_research", "Error occurred in researcher agent")
         return {
-            "compressed_researches": [(state["research_topic"], compressed_research)],
+            "compressed_researches": [(state["research_topic"], verified_research)],
             "supervisor_messages": [
                 ToolMessage(
-                    content=compressed_research,
+                    content=verified_research,
                     name=task_input["tool_name"],
                     tool_call_id=task_input["tool_call_id"],
                 )

@@ -1,8 +1,8 @@
 """LangGraph state schemas, reducers, and validated channel aliases for each workflow.
 
-`ValidatedResearchPlan` and `ValidatedDraftResearch` use `ValidatedLastValue`
+`ValidatedResearchPlan` and `ValidatedCompressedResearch` use `ValidatedLastValue`
 so JSON dicts arriving from Studio/HTTP inputs, state edits, or checkpoints are
-coerced into `ResearchPlan` and `DraftResearch` instances before storage.
+coerced into `ResearchPlan` and `CompressedResearch` instances before storage.
 """
 
 import operator
@@ -13,10 +13,10 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph import MessagesState, add_messages
 
 from deep_research.channels import ValidatedLastValue
-from deep_research.schemas import DraftResearch, ResearchPlan
+from deep_research.schemas import CompressedResearch, ResearchPlan
 
 ValidatedResearchPlan = Annotated[ResearchPlan, ValidatedLastValue]
-ValidatedDraftResearch = Annotated[DraftResearch, ValidatedLastValue]
+ValidatedCompressedResearch = Annotated[CompressedResearch, ValidatedLastValue]
 
 
 class AgentInputState(MessagesState):
@@ -128,33 +128,33 @@ class ResearcherState(TypedDict):
             `researcher_tools` (excluding skipped over-budget calls); once it
             reaches `max_researcher_tool_calls`, `conduct_research` routes
             directly to `compress_research`.
-        draft_research: Structured `DraftResearch` produced by
+        compressed_research: Structured `CompressedResearch` produced by
             `compress_research` with assigned finding IDs, wrapped in
             `ValidatedLastValue` to coerce JSON payloads on edits or
             checkpoints.
-        compressed_research: Verified Markdown summary with `[source_id]`
+        verified_research: Verified Markdown summary with `[source_id]`
             citations and a `### Sources` list formatted by `verify_research`.
     """
 
     researcher_messages: Annotated[Sequence[BaseMessage], add_messages]
     research_topic: str
     researcher_tool_calls: int
-    draft_research: ValidatedDraftResearch
-    compressed_research: str
+    compressed_research: ValidatedCompressedResearch
+    verified_research: str
 
 
 class ResearcherOutputState(TypedDict):
-    """Output schema for `researcher_graph`, exposing only `compressed_research`.
+    """Output schema for `researcher_graph`, exposing only `verified_research`.
 
     Isolates internal `researcher_messages`, `researcher_tool_calls`, and
-    `draft_research` from `supervisor_graph`.
+    `compressed_research` from `supervisor_graph`.
 
     Attributes:
-        compressed_research: Verified, citation-formatted Markdown findings
+        verified_research: Verified, citation-formatted Markdown findings
             returned as the `ConductResearch` tool observation.
     """
 
-    compressed_research: str
+    verified_research: str
 
 
 class SupervisorInputState(TypedDict):

@@ -1,3 +1,4 @@
+import re
 from collections import deque
 from typing import Final, Literal, Self
 
@@ -293,6 +294,40 @@ class ProcessedSearchResult(FrozenBaseModel):
 # Research
 # =============================================================================
 
+_SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{8}$")
+_INLINE_CITATION_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|\s)\[\d+(?:\s*[,;-]\s*\d+)*\]|\[[0-9a-fA-F]{8}(?:\s*[,;]\s*[0-9a-fA-F]{8})*\]"
+)
+
+
+def _validate_statement_text(value: str) -> str:
+    """Strip finding text and reject empty statements or inline citation markers."""
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("Finding statement must be non-empty.")
+
+    if _INLINE_CITATION_RE.search(cleaned):
+        raise ValueError(
+            "Finding statement must not include inline citation brackets; use source_ids instead."
+        )
+
+    return cleaned
+
+
+def _normalize_source_ids(source_ids: list[str]) -> list[str]:
+    """Validate non-empty 8-character lowercase hex source IDs and deduplicate preserving order."""
+    if not source_ids:
+        raise ValueError("source_ids must contain at least one valid 8-character hex source ID.")
+
+    normalized: list[str] = []
+    for raw_id in source_ids:
+        cleaned = raw_id.strip().lower()
+        if not _SOURCE_ID_RE.fullmatch(cleaned):
+            raise ValueError(f"Invalid source_id {raw_id!r}; expected an 8-character hex ID.")
+        normalized.append(cleaned)
+
+    return list(dict.fromkeys(normalized))
+
 
 class ResearchFinding(FrozenBaseModel):
     """Discrete, source-backed factual finding without inline citation markers."""
@@ -313,6 +348,18 @@ class ResearchFinding(FrozenBaseModel):
         description="List of 8-character source IDs (from <source id='...'>) that directly substantiate this statement."
     )
 
+    @field_validator("statement")
+    @classmethod
+    def validate_statement(cls, value: str) -> str:
+        """Require a non-empty statement without inline citation brackets."""
+        return _validate_statement_text(value)
+
+    @field_validator("source_ids")
+    @classmethod
+    def validate_source_ids(cls, value: list[str]) -> list[str]:
+        """Require at least one valid 8-character hex source ID and deduplicate."""
+        return _normalize_source_ids(value)
+
 
 class ResearchSection(FrozenBaseModel):
     """Thematic section grouping related evidence-backed research findings."""
@@ -324,31 +371,45 @@ class ResearchSection(FrozenBaseModel):
         description="Comprehensive list of evidence-backed findings under this heading."
     )
 
+    @field_validator("heading")
+    @classmethod
+    def validate_heading(cls, value: str) -> str:
+        """Strip section heading whitespace and reject blank headings."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Section heading must be non-empty.")
+        return cleaned
 
-class DraftResearch(FrozenBaseModel):
-    """Comprehensive, source-attributed draft organizing all gathered research findings.
+    @field_validator("findings")
+    @classmethod
+    def validate_findings(cls, value: list[ResearchFinding]) -> list[ResearchFinding]:
+        """Reject sections with no findings."""
+        if not value:
+            raise ValueError("ResearchSection must contain at least one finding.")
+        return value
 
-    Include every executed search query and group all relevant facts, metrics,
-    quotes, and source IDs from external search results into thematic sections.
+
+class CompressedResearch(FrozenBaseModel):
+    """Comprehensive, source-attributed compressed report organizing all gathered research findings.
+
+    Group all relevant facts, metrics, quotes, and source IDs from external
+    search results into thematic sections.
     """
 
-    queries_and_tool_calls: list[str] = Field(
-        description="List of search queries and external retrieval tool calls executed during the research conversation."
-    )
     sections: list[ResearchSection] = Field(
         description="Thematic sections organizing all relevant research findings and their source IDs."
     )
 
 
 class ResearchFindingUpdate(FrozenBaseModel):
-    """Correction or removal for a single finding in `<draft_research>`.
+    """Correction or removal for a single finding in `<compressed_research>`.
 
     Emit only when a finding requires factual or citation correction
     (`action: "update"`) or lacks support in `<sources>` (`action: "remove"`).
     """
 
     finding_id: str = Field(
-        description="The exact 'id' attribute of the <finding id='...'> in <draft_research> to update or remove."
+        description="The exact 'id' attribute of the <finding id='...'> in <compressed_research> to update or remove."
     )
     action: Literal["update", "remove"] = Field(
         description=(
@@ -369,13 +430,63 @@ class ResearchFindingUpdate(FrozenBaseModel):
         )
     )
 
+    @field_validator("finding_id")
+    @classmethod
+    def validate_finding_id(cls, value: str) -> str:
+        """Require a non-empty finding ID without whitespace."""
+        if not value or any(char.isspace() for char in value):
+            raise ValueError(f"finding_id {value!r} must be non-empty and contain no whitespace.")
+        return value
 
-class VerifiedResearch(FrozenBaseModel):
-    """Audit result listing only the finding updates or removals needed for `<draft_research>`."""
+    @field_validator("statement")
+    @classmethod
+    def validate_statement(cls, value: str | None) -> str | None:
+        """Validate non-null updated statements without inline citation markers."""
+        if value is None:
+            return None
+        return _validate_statement_text(value)
+
+    @field_validator("source_ids")
+    @classmethod
+    def validate_source_ids(cls, value: list[str] | None) -> list[str] | None:
+        """Validate non-null updated source_ids as non-empty 8-character hex IDs."""
+        if value is None:
+            return None
+        return _normalize_source_ids(value)
+
+    @model_validator(mode="after")
+    def validate_update_contract(self) -> Self:
+        """Enforce action/payload consistency for update vs. remove diffs."""
+        if self.action == "remove":
+            if self.statement is not None or self.source_ids is not None:
+                raise ValueError(
+                    "statement and source_ids must both be null when action is 'remove'."
+                )
+        elif self.statement is None and self.source_ids is None:
+            raise ValueError(
+                "At least one of statement or source_ids must be non-null when action is 'update'."
+            )
+        return self
+
+
+class CompressedResearchReview(FrozenBaseModel):
+    """Audit result listing only the finding updates or removals needed for `<compressed_research>`."""
 
     updates: list[ResearchFindingUpdate] = Field(
-        description="List of finding updates or removals. Leave empty if all findings in <draft_research> are already accurate and properly attributed."
+        description="List of finding updates or removals. Leave empty if all findings in <compressed_research> are already accurate and properly attributed."
     )
+
+    @model_validator(mode="after")
+    def validate_unique_finding_ids(self) -> Self:
+        """Reject duplicate updates targeting the same finding_id."""
+        seen: set[str] = set()
+        for update in self.updates:
+            if update.finding_id in seen:
+                raise ValueError(
+                    f"Duplicate update for finding_id {update.finding_id!r}; emit at most one update per finding."
+                )
+            seen.add(update.finding_id)
+        return self
 
 
 # =============================================================================

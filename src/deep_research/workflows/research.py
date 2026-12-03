@@ -11,7 +11,6 @@ from langchain_core.messages import (
     HumanMessage,
     SystemMessage,
     ToolMessage,
-    filter_messages,
 )
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
@@ -23,23 +22,23 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command
 
 from deep_research.configuration import Configuration, get_session_id
-from deep_research.formatting import draft_research_to_xml, stored_sources_to_xml
-from deep_research.memory.sources import get_sources_by_ids
+from deep_research.formatting import compressed_research_to_xml, stored_sources_to_xml
+from deep_research.memory.sources import get_sources_by_ids, normalize_query_key
 from deep_research.openrouter import init_openrouter_model, init_openrouter_structured_model
 from deep_research.prompts.research import (
-    COMPRESS_SYSTEM_PROMPT,
-    COMPRESS_USER_PROMPT,
+    COMPRESS_RESEARCH_SYSTEM_PROMPT,
+    COMPRESS_RESEARCH_USER_PROMPT,
     RESEARCHER_SYSTEM_PROMPT,
     VERIFY_RESEARCH_SYSTEM_PROMPT,
     VERIFY_RESEARCH_USER_PROMPT,
 )
 from deep_research.schemas import (
-    DraftResearch,
+    CompressedResearch,
+    CompressedResearchReview,
     ResearchFinding,
     ResearchFindingUpdate,
     ResearchSection,
     StoredSource,
-    VerifiedResearch,
 )
 from deep_research.state import ResearcherInputState, ResearcherOutputState, ResearcherState
 from deep_research.tools.search import tavily_search
@@ -83,7 +82,7 @@ async def conduct_research(
     if state.get("researcher_tool_calls", 0) >= configuration.max_researcher_tool_calls:
         return Command(goto="compress_research")
 
-    model_with_tools = init_openrouter_model(
+    model = init_openrouter_model(
         llm_config=configuration.researcher_llm_config,
         session_id=session_id,
     ).bind_tools(tools)
@@ -98,7 +97,7 @@ async def conduct_research(
         ),
         *state["researcher_messages"],
     ]
-    response = await model_with_tools.ainvoke(messages, config=config)
+    response = await model.ainvoke(messages, config=config)
 
     return Command(
         goto="researcher_tools" if response.tool_calls else "compress_research",
@@ -194,66 +193,24 @@ async def researcher_tools(
 
 
 async def compress_research(
-    state: ResearcherState, config: RunnableConfig, runtime: Runtime[Configuration]
-) -> dict:
-    """Compress the researcher conversation into a structured `DraftResearch`.
-
-    Reads `researcher_messages` and `research_topic` from state, and requires
-    `configurable.thread_id` in the runnable config for session tagging.
-    Invokes `compression_llm_config` with `DraftResearch` structured output
-    (retried up to `max_structured_output_retries`) and assigns deterministic
-    finding IDs via `_assign_finding_ids`.
-
-    Returns:
-        Partial state update setting `draft_research` (validated via
-        `ValidatedLastValue`).
-    """
-    configuration = Configuration.from_runtime(runtime, config)
-    session_id = get_session_id(config)
-
-    compress_model = init_openrouter_structured_model(
-        configuration.compression_llm_config,
-        output_schema=DraftResearch,
-        session_id=session_id,
-        max_retries=configuration.max_structured_output_retries,
-    )
-
-    messages = [
-        SystemMessage(
-            content=COMPRESS_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
-        ),
-        *state["researcher_messages"],
-        HumanMessage(content=COMPRESS_USER_PROMPT.format(research_topic=state["research_topic"])),
-    ]
-    draft_research = _assign_finding_ids(await compress_model.ainvoke(messages, config=config))
-
-    return {
-        "draft_research": draft_research,
-    }
-
-
-async def verify_research(
     state: ResearcherState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
 ) -> dict:
-    """Audit `draft_research` against stored sources and format cited markdown.
+    """Compress retrieved store sources into a structured `CompressedResearch`.
 
-    Reads `draft_research` and `researcher_messages` from state, and requires
-    `configurable.thread_id` in the runnable config to scope store lookups.
-    Collects source IDs from `tavily_search` `ToolMessage` payloads and draft
-    findings, then loads matching `StoredSource` records via
-    `get_sources_by_ids`.
-
-    When both `draft_research.sections` and `sources_by_id` are non-empty,
-    invokes `research_verifier_llm_config` with `VerifiedResearch` structured
-    output and applies updates via `_apply_finding_updates`. Otherwise skips
-    LLM verification and leaves `sections` empty so ungrounded findings are
-    omitted. Formats the final markdown via `_format_verified_research`, keeping
-    raw `[<source_id>]` hex tags for downstream synthesis.
+    Reads `researcher_messages` and `research_topic` from state, and requires
+    `runtime.store` plus `configurable.thread_id` in the runnable config to load
+    query-scoped `StoredSource` records from the session store. When no retrieved
+    sources exist in the store, short-circuits without invoking the model and
+    returns an empty `CompressedResearch(sections=[])`. Otherwise invokes
+    `compression_llm_config` with `CompressedResearch` structured output
+    (retried up to `max_structured_output_retries`) and assigns deterministic
+    finding IDs via `_assign_finding_ids`.
 
     Returns:
-        Partial state update setting `compressed_research`.
+        Partial state update setting `compressed_research` (validated via
+        `ValidatedLastValue`).
 
     Raises:
         ValueError: If `runtime.store` is `None` or `configurable.thread_id`
@@ -265,37 +222,85 @@ async def verify_research(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
-    draft_research = state["draft_research"]
-
-    tool_messages = [
-        tool_message.text
-        for tool_message in filter_messages(
-            state["researcher_messages"],
-            include_names=["tavily_search"],
-            include_types=[ToolMessage],
-        )
-    ]
-    tool_source_ids = _extract_source_ids_from_tool_messages(tool_messages)
-
-    draft_source_ids = [
-        s_id
-        for section in draft_research.sections
-        for finding in section.findings
-        for s_id in finding.source_ids
-    ]
-
-    sources_by_id = await get_sources_by_ids(
+    sources_by_id = await _load_researcher_sources(
         runtime.store,
         session_id=session_id,
-        source_ids=[*tool_source_ids, *draft_source_ids],
+        messages=state["researcher_messages"],
+    )
+    if not sources_by_id:
+        return {"compressed_research": CompressedResearch(sections=[])}
+
+    model = init_openrouter_structured_model(
+        configuration.compression_llm_config,
+        output_schema=CompressedResearch,
+        session_id=session_id,
+        max_retries=configuration.max_structured_output_retries,
+    )
+
+    messages = [
+        SystemMessage(
+            content=COMPRESS_RESEARCH_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+        ),
+        HumanMessage(
+            content=COMPRESS_RESEARCH_USER_PROMPT.format(
+                research_topic=state["research_topic"],
+                sources=stored_sources_to_xml(list(sources_by_id.values())),
+            )
+        ),
+    ]
+    compressed_research = _assign_finding_ids(await model.ainvoke(messages, config=config))
+
+    return {
+        "compressed_research": compressed_research,
+    }
+
+
+async def verify_research(
+    state: ResearcherState,
+    config: RunnableConfig,
+    runtime: Runtime[Configuration],
+) -> dict:
+    """Audit `compressed_research` against stored sources and format cited markdown.
+
+    Reads `compressed_research` and `researcher_messages` from state, and requires
+    `runtime.store` plus `configurable.thread_id` in the runnable config to
+    scope store lookups. Loads `StoredSource` records from this researcher's
+    retrieved `tavily_search` tool outputs and scopes each source's extractions
+    to this researcher's executed queries.
+
+    When both `compressed_research.sections` and `sources_by_id` are non-empty,
+    invokes `research_verifier_llm_config` with `CompressedResearchReview`
+    structured output and applies updates via `_apply_finding_updates`. Otherwise
+    skips LLM verification and leaves `sections` empty so ungrounded findings
+    are omitted. Formats the final markdown via `_format_verified_research`,
+    keeping raw `[<source_id>]` hex tags for downstream synthesis.
+
+    Returns:
+        Partial state update setting `verified_research`.
+
+    Raises:
+        ValueError: If `runtime.store` is `None` or `configurable.thread_id`
+            is missing.
+    """
+    if runtime.store is None:
+        raise ValueError("Runtime store is not available.")
+
+    configuration = Configuration.from_runtime(runtime, config)
+    session_id = get_session_id(config)
+
+    compressed_research = state["compressed_research"]
+    sources_by_id = await _load_researcher_sources(
+        runtime.store,
+        session_id=session_id,
+        messages=state["researcher_messages"],
     )
 
     verified_sections: list[ResearchSection] = []
-    if draft_research.sections and sources_by_id:
-        verifier_model = init_openrouter_structured_model(
+    if compressed_research.sections and sources_by_id:
+        model = init_openrouter_structured_model(
             configuration.research_verifier_llm_config,
             session_id=session_id,
-            output_schema=VerifiedResearch,
+            output_schema=CompressedResearchReview,
             max_retries=configuration.max_structured_output_retries,
         )
 
@@ -307,72 +312,73 @@ async def verify_research(
             ),
             HumanMessage(
                 content=VERIFY_RESEARCH_USER_PROMPT.format(
-                    draft_research=draft_research_to_xml(draft_research),
+                    compressed_research=compressed_research_to_xml(compressed_research),
                     sources=stored_sources_to_xml(list(sources_by_id.values())),
                 )
             ),
         ]
 
-        verified_research = await verifier_model.ainvoke(messages, config=config)
-        verified_sections = _apply_finding_updates(draft_research, verified_research.updates)
+        review = await model.ainvoke(messages, config=config)
+        verified_sections = _apply_finding_updates(compressed_research, review.updates)
 
-    compressed_research = _format_verified_research(
-        queries_and_tool_calls=draft_research.queries_and_tool_calls,
+    verified_research = _format_verified_research(
         sections=verified_sections,
         sources_by_id=sources_by_id,
     )
 
-    return {"compressed_research": compressed_research}
+    return {"verified_research": verified_research}
 
 
-def _assign_finding_ids(draft_research: DraftResearch) -> DraftResearch:
-    """Assign deterministic 1-based `<section_idx>.<finding_idx>` IDs to findings.
+def _assign_finding_ids(compressed_research: CompressedResearch) -> CompressedResearch:
+    """Assign deterministic 1-based `<section_index>.<finding_index>` IDs to findings.
 
-    Returns a non-mutating copy of `draft_research` preserving section and
+    Returns a non-mutating copy of `compressed_research` preserving section and
     finding order, populating each `ResearchFinding.id` before verification.
     """
-    return draft_research.model_copy(
+    return compressed_research.model_copy(
         update={
             "sections": [
                 section.model_copy(
                     update={
                         "findings": [
-                            finding.model_copy(update={"id": f"{sec_idx}.{find_idx}"})
-                            for find_idx, finding in enumerate(section.findings, start=1)
+                            finding.model_copy(update={"id": f"{section_index}.{finding_index}"})
+                            for finding_index, finding in enumerate(section.findings, start=1)
                         ]
                     }
                 )
-                for sec_idx, section in enumerate(draft_research.sections, start=1)
+                for section_index, section in enumerate(compressed_research.sections, start=1)
             ]
         }
     )
 
 
 def _apply_finding_updates(
-    draft_research: DraftResearch,
+    compressed_research: CompressedResearch,
     finding_updates: Sequence[ResearchFindingUpdate],
 ) -> list[ResearchSection]:
-    """Apply verifier updates and removals to ID-tagged `draft_research` sections.
+    """Apply verifier updates and removals to ID-tagged `compressed_research` sections.
 
     Preserves original section and finding order without mutating
-    `draft_research`. If duplicate updates target the same `finding_id`, the
-    last update wins; updates targeting unknown IDs are logged and ignored.
+    `compressed_research`. If duplicate updates target the same `finding_id`,
+    the last update wins; updates targeting unknown IDs are logged and ignored.
     For `"update"` actions, `None` in `statement` or `source_ids` keeps the
     existing value. Findings with `action == "remove"` and sections left with
     no findings are omitted from the returned list.
     """
     updates_by_id = {update.finding_id: update for update in finding_updates}
-    known_ids = {finding.id for section in draft_research.sections for finding in section.findings}
+    known_ids = {
+        finding.id for section in compressed_research.sections for finding in section.findings
+    }
     unknown_ids = updates_by_id.keys() - known_ids
 
     if unknown_ids:
         logger.warning(
-            "VerifiedResearch referenced unknown finding ids: %s",
+            "CompressedResearchReview referenced unknown finding ids: %s",
             sorted(unknown_ids),
         )
 
     verified_sections: list[ResearchSection] = []
-    for section in draft_research.sections:
+    for section in compressed_research.sections:
         verified_findings: list[ResearchFinding] = []
         for finding in section.findings:
             update = updates_by_id.get(finding.id)
@@ -445,47 +451,109 @@ def _append_search_budget(
     return message.model_copy(update={"content": updated_content})
 
 
-def _extract_source_ids_from_tool_messages(messages: Sequence[str]) -> list[str]:
-    """Extract `<source id="...">` attributes from XML tool-message payloads.
+def _extract_executed_search_records(
+    messages: Sequence[BaseMessage],
+) -> tuple[list[str], list[str]]:
+    """Extract executed `tavily_search` queries and `<source id="...">` IDs.
 
-    Preserves encounter order without deduplicating and skips `<source>`
-    elements with missing or empty `id` attributes. Malformed XML payloads (such
-    as tool error messages) are logged and skipped without raising.
+    Pairs each `AIMessage` `tavily_search` tool call with its matching
+    `ToolMessage`, skips errored tool messages, over-budget `<skipped>` payloads,
+    and non-XML payloads (logged at warning level), and returns
+    `(executed_queries, source_ids)` in encounter order.
     """
-    source_ids = []
+    query_by_call_id: dict[str, str] = {}
+    executed_queries: list[str] = []
+    source_ids: list[str] = []
+
     for message in messages:
-        try:
-            root = ElementTree.fromstring(message)
+        if isinstance(message, AIMessage):
+            for call in message.tool_calls:
+                call_id = call.get("id")
+                if call.get("name") == "tavily_search" and call_id:
+                    query = call.get("args", {}).get("query")
+                    if isinstance(query, str) and (cleaned := query.strip()):
+                        query_by_call_id[call_id] = cleaned
+        elif isinstance(message, ToolMessage) and message.name == "tavily_search":
+            if message.status == "error":
+                logger.warning(
+                    "Skipping errored tavily_search ToolMessage (tool_call_id=%s).",
+                    message.tool_call_id,
+                )
+                continue
+
+            try:
+                root = ElementTree.fromstring(message.text)
+            except ElementTree.ParseError as e:
+                logger.warning("Skipping unparseable tavily_search payload: %s", e)
+                continue
+
+            if root.tag == "skipped":
+                continue
 
             source_ids.extend(
-                [
-                    source_id
-                    for result in root.findall("source")
-                    if (source_id := result.attrib.get("id"))
-                ]
+                source_id
+                for result in root.findall("source")
+                if (source_id := result.attrib.get("id"))
             )
+            if (query := query_by_call_id.get(message.tool_call_id)) is not None:
+                executed_queries.append(query)
 
-        except ElementTree.ParseError as e:
-            logger.exception(f"Error while parsing message: {e}")
+    return executed_queries, source_ids
 
-    return source_ids
+
+async def _load_researcher_sources(
+    store: BaseStore,
+    *,
+    session_id: str,
+    messages: Sequence[BaseMessage],
+) -> dict[str, StoredSource]:
+    """Load `StoredSource` records scoped to this researcher's executed queries.
+
+    Extracts executed queries and `<source id="...">` IDs from `messages`,
+    fetches matching records from `store`, and filters each source's
+    `extractions` to those executed queries (preserving the source as-is if
+    `query_keys` is empty or no extraction matches).
+    """
+    executed_queries, source_ids = _extract_executed_search_records(messages)
+    sources = await get_sources_by_ids(
+        store,
+        session_id=session_id,
+        source_ids=source_ids,
+    )
+
+    query_keys = {normalize_query_key(query) for query in executed_queries}
+    if not query_keys:
+        return sources
+
+    scoped_sources: dict[str, StoredSource] = {}
+    for source_id, source in sources.items():
+        scoped_extractions = {
+            key: extraction for key, extraction in source.extractions.items() if key in query_keys
+        }
+        scoped_sources[source_id] = (
+            source.model_copy(update={"extractions": scoped_extractions})
+            if scoped_extractions
+            else source
+        )
+
+    return scoped_sources
 
 
 def _format_verified_research(
     *,
-    queries_and_tool_calls: Sequence[str],
     sections: Sequence[ResearchSection],
     sources_by_id: Mapping[str, StoredSource],
 ) -> str:
-    """Render verified findings and cited sources as a three-section Markdown report.
+    """Render verified findings and cited sources as a two-section Markdown report.
 
-    Emits `## List of Queries and Tool Calls Made`, `## Fully Comprehensive
-    Findings`, and `### Sources`. Strips whitespace from headings and
-    statements, omits findings with blank statements or no `source_id` present
-    in `sources_by_id`, and omits sections that have no remaining findings.
-    Deduplicates each finding's valid IDs in original order, keeps raw
-    `[<source_id>]` hex brackets inline, and orders `### Sources` entries by
-    first citation appearance across rendered findings.
+    Emits `## Fully Comprehensive Findings` and `### Sources`. Strips
+    whitespace from headings and statements, omits findings with blank
+    statements or no `source_id` present in `sources_by_id`, and omits sections
+    that have no remaining findings. When no verified findings remain, returns
+    `## Fully Comprehensive Findings` with an explicit empty-evidence message
+    and omits `### Sources`. Otherwise deduplicates each finding's valid IDs in
+    original order, keeps raw `[<source_id>]` hex brackets inline, and orders
+    `### Sources` entries by first citation appearance across rendered findings.
     """
     rendered_sections: list[str] = []
     cited_source_ids: dict[str, None] = {}
@@ -516,7 +584,12 @@ def _format_verified_research(
             heading = section.heading.strip()
             rendered_sections.append(f"### {heading}\n\n" + "\n".join(rendered_findings))
 
-    queries_block = "\n".join(f"- {q}" for q in queries_and_tool_calls)
+    if not rendered_sections:
+        return (
+            "## Fully Comprehensive Findings\n\n"
+            "No verified findings were supported by the retrieved sources."
+        )
+
     findings_block = "\n\n".join(rendered_sections)
     sources_block = "\n".join(
         f"- [{s_id}] {sources_by_id[s_id].title}: {sources_by_id[s_id].url}"
@@ -524,7 +597,6 @@ def _format_verified_research(
     )
 
     parts = [
-        f"## List of Queries and Tool Calls Made\n{queries_block}",
         f"## Fully Comprehensive Findings\n\n{findings_block}",
         f"### Sources\n{sources_block}",
     ]
@@ -545,7 +617,8 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
     `checkpointer` may be `None` when invoked as a sub-agent or in LangGraph
     Studio. Although `store` defaults to `None` for Studio/sub-agent wiring, a
     `BaseStore` must be provided at compile time or via the parent runtime so
-    `tavily_search` and `verify_research` can access session sources.
+    `tavily_search`, `compress_research`, and `verify_research` can access
+    session sources.
 
     Args:
         checkpointer: Checkpointer for graph state persistence, or `None`.
