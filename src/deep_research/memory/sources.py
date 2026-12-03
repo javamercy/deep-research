@@ -36,10 +36,10 @@ def sources_namespace(session_id: str) -> tuple[str, str, str]:
 
 
 async def get_source_by_id(
-        store: BaseStore,
-        *,
-        session_id: str,
-        source_id: str,
+    store: BaseStore,
+    *,
+    session_id: str,
+    source_id: str,
 ) -> StoredSource | None:
     """Fetch and validate a stored source by ID within a session.
 
@@ -62,10 +62,10 @@ async def get_source_by_id(
 
 
 async def get_sources_by_ids(
-        store: BaseStore,
-        *,
-        session_id: str,
-        source_ids: Iterable[str],
+    store: BaseStore,
+    *,
+    session_id: str,
+    source_ids: Iterable[str],
 ) -> dict[str, StoredSource]:
     """Fetch multiple stored sources concurrently within a session.
 
@@ -101,13 +101,13 @@ async def get_sources_by_ids(
 
 
 async def append_source_extraction(
-        store: BaseStore,
-        *,
-        session_id: str,
-        source_id: str,
-        url: str,
-        title: str,
-        extraction: SourceExtraction,
+    store: BaseStore,
+    *,
+    session_id: str,
+    source_id: str,
+    url: str,
+    title: str,
+    extraction: SourceExtraction,
 ) -> StoredSource:
     """Save a query extraction on a `StoredSource` without removing earlier ones.
 
