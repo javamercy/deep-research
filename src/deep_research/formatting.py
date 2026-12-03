@@ -15,6 +15,7 @@ from deep_research.schemas import (
     FinalReportReview,
     ProcessedSearchResult,
     ResearchPlan,
+    StoredSource,
     TavilySearchResult,
 )
 
@@ -113,6 +114,48 @@ def processed_search_results_to_xml(sources: list[ProcessedSearchResult]) -> str
 
         if source.key_excerpts is not None:
             ElementTree.SubElement(result_element, "key_excerpts").text = source.key_excerpts
+
+    ElementTree.indent(root, space="  ")
+    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+
+
+def stored_sources_to_xml(sources: Sequence[StoredSource]) -> str:
+    """Serialize `StoredSource` records and their query extractions into `<sources>` XML.
+
+    Preserves source and extraction insertion order. Renders each source as
+    `<source id="...">` with `<url>`, `<title>`, and `<extractions>` containing
+    one `<extraction query="...">` per saved extraction (`<summary>` plus
+    `<key_excerpts>` when not `None`).
+
+    Element text and attributes are XML-escaped by `ElementTree`, with no
+    prompt-injection sanitization; callers rely on `<sources>` tags to isolate
+    untrusted web content in prompts.
+
+    Args:
+        sources: Stored source records to format for verification prompts.
+
+    Returns:
+        Indented XML string rooted at `<sources>` using explicit closing tags.
+    """
+    root = ElementTree.Element("sources")
+
+    for source in sources:
+        source_element = ElementTree.SubElement(root, "source", attrib={"id": source.id})
+        ElementTree.SubElement(source_element, "url").text = source.url
+        ElementTree.SubElement(source_element, "title").text = source.title
+
+        extractions_element = ElementTree.SubElement(source_element, "extractions")
+        for extraction in source.extractions.values():
+            extraction_element = ElementTree.SubElement(
+                extractions_element,
+                "extraction",
+                attrib={"query": extraction.query},
+            )
+            ElementTree.SubElement(extraction_element, "summary").text = extraction.summary
+            if extraction.key_excerpts is not None:
+                ElementTree.SubElement(
+                    extraction_element, "key_excerpts"
+                ).text = extraction.key_excerpts
 
     ElementTree.indent(root, space="  ")
     return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)

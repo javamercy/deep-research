@@ -204,14 +204,22 @@ class ResearchPlan(FrozenBaseModel):
 
 
 class ContentSummary(FrozenBaseModel):
-    """Structured summary and important verbatim excerpts from a retrieved webpage.
+    """Query-focused summary and supporting excerpts extracted from a webpage."""
 
-    Preserve key facts, statistics, dates, entities, and credible quotes
-    needed by downstream research agents.
-    """
-
-    summary: str = Field(description="Concise summary of the webpage content")
-    key_excerpts: str = Field(description="Important quotes and excerpts from the content")
+    summary: str = Field(
+        description=(
+            "Plain-English summary focused on the search query. Start with 1-2 sentences "
+            "saying what the page is, then keep every query-relevant fact, number, date, "
+            "rule, condition, and caveat without dropping key details."
+        )
+    )
+    key_excerpts: str = Field(
+        description=(
+            "3-6 short exact quotes, data lines/tables, or primary-source wording that "
+            "anchor the core claims in summary without repeating full paragraphs (empty "
+            "string if the page has no relevant content)."
+        )
+    )
 
 
 class TavilySearchResult(FrozenBaseModel):
@@ -236,20 +244,42 @@ class TavilySearchResult(FrozenBaseModel):
     raw_content: str | None = None
 
 
-class ProcessedSearchResult(FrozenBaseModel):
-    """Summarized search source persisted in the session store and cited in reports.
+class SourceExtraction(FrozenBaseModel):
+    """One query-focused summary and optional excerpts saved inside a `StoredSource`."""
+
+    query: str
+    summary: str
+    key_excerpts: str | None = None
+
+
+class StoredSource(FrozenBaseModel):
+    """One stored record per URL in the session store, holding extractions by query.
 
     Attributes:
-        id: Deterministic 8-character hex source ID carried over from
-            `TavilySearchResult`.
-        url: Original source URL displayed in formatted bibliographies.
-        title: Page title displayed in formatted bibliographies.
-        summary: Webpage summary produced by `ContentSummary`, falling back to
-            the Tavily snippet when raw content is absent, or an empty string
-            if summarization fails.
-        key_excerpts: Important quotes and excerpts extracted during
-            summarization, or `None` when raw content is absent or
-            summarization fails.
+        id: 8-character hex ID hashed from the normalized URL.
+        url: Original source URL shown in bibliographies.
+        title: Page title shown in bibliographies.
+        extractions: Mapping from normalized query key to `SourceExtraction`,
+            so different queries hitting the same URL keep their own summaries.
+    """
+
+    id: str
+    url: str
+    title: str
+    extractions: dict[str, SourceExtraction]
+
+
+class ProcessedSearchResult(FrozenBaseModel):
+    """Single-query source summary returned by `tavily_search`.
+
+    Attributes:
+        id: 8-character hex source ID carried over from `TavilySearchResult`.
+        url: Original source URL.
+        title: Page title.
+        summary: Query-focused summary, or the Tavily snippet when raw content
+            is missing or summarization fails.
+        key_excerpts: Supporting quotes from summarization, or `None` when using
+            the snippet fallback.
     """
 
     id: str

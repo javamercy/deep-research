@@ -1,5 +1,8 @@
+"""Web search tool with query-focused summaries and per-URL caching."""
+
 import asyncio
 import logging
+from datetime import date
 from typing import Annotated, Literal
 from weakref import WeakValueDictionary
 
@@ -11,35 +14,33 @@ from langgraph.store.base import BaseStore
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import processed_search_results_to_xml
-from deep_research.memory.sources import get_source_by_id, store_source
+from deep_research.memory.sources import (
+    append_source_extraction,
+    get_source_by_id,
+    normalize_query_key,
+)
 from deep_research.openrouter import init_openrouter_structured_model
-from deep_research.schemas import ContentSummary, ProcessedSearchResult, TavilySearchResult
+from deep_research.schemas import (
+    ContentSummary,
+    ProcessedSearchResult,
+    SourceExtraction,
+    TavilySearchResult,
+)
 from deep_research.search.processing import process_search_result
 from deep_research.search.tavily import search_tavily
 
 logger = logging.getLogger(__name__)
 
-_SOURCE_LOCKS: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+_EXTRACTION_LOCKS: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
 
 
-def _get_source_lock(session_id: str, source_id: str) -> asyncio.Lock:
-    """Return the shared `asyncio.Lock` for a `(session_id, source_id)` pair.
-
-    Looks up or creates a lock in the module-level `WeakValueDictionary`, so
-    unused entries are automatically reclaimed once all holders release them.
-
-    Args:
-        session_id: Research session identifier.
-        source_id: Deterministic 8-character hex source identifier.
-
-    Returns:
-        The `asyncio.Lock` coordinating concurrent processing of that source.
-    """
-    key = (session_id, source_id)
-    lock = _SOURCE_LOCKS.get(key)
+def _get_extraction_lock(session_id: str, source_id: str, query_key: str) -> asyncio.Lock:
+    """Return the lock that avoids duplicate summaries for one `(session_id, source_id, query_key)`."""
+    key = (session_id, source_id, query_key)
+    lock = _EXTRACTION_LOCKS.get(key)
     if lock is None:
         lock = asyncio.Lock()
-        _SOURCE_LOCKS[key] = lock
+        _EXTRACTION_LOCKS[key] = lock
 
     return lock
 
@@ -48,43 +49,55 @@ async def _get_or_process_source(
     store: BaseStore,
     result: TavilySearchResult,
     *,
+    query: str,
     session_id: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
     max_content_length: int,
+    as_of: date | None = None,
     config: RunnableConfig | None = None,
 ) -> ProcessedSearchResult:
-    """Return a cached processed source or summarize and persist it under a lock.
+    """Return a cached query summary or summarize the result and save it in `store`.
 
-    Acquires the per-`(session_id, result.id)` lock so concurrent searches for
-    the same URL do not summarize it multiple times. On a cache hit in `store`,
-    returns the stored `ProcessedSearchResult`; otherwise runs
-    `process_search_result`, persists it with `store_source`, and returns it.
-
-    Args:
-        store: LangGraph store holding session sources.
-        result: Raw Tavily search result to fetch or process.
-        session_id: Research session identifier scoping the store and lock.
-        summarization_model: Structured model runnable returning `ContentSummary`.
-        max_content_length: Maximum raw character count sent to the summarizer.
-        config: Optional LangChain runnable configuration forwarded to the model.
-
-    Returns:
-        The cached or newly processed `ProcessedSearchResult`.
+    Locks on `(session_id, result.id, query_key)` so identical concurrent queries
+    do not summarize the same URL twice, while different queries on the same URL
+    run in parallel and merge safely inside `append_source_extraction`.
     """
-    lock = _get_source_lock(session_id, result.id)
+    cleaned_query = query.strip()
+    query_key = normalize_query_key(cleaned_query)
+    lock = _get_extraction_lock(session_id, result.id, query_key)
+
     async with lock:
         existing = await get_source_by_id(store, session_id=session_id, source_id=result.id)
-        if existing is not None:
-            return existing
+        if existing is not None and (cached := existing.extractions.get(query_key)) is not None:
+            return ProcessedSearchResult(
+                id=existing.id,
+                url=existing.url,
+                title=existing.title,
+                summary=cached.summary,
+                key_excerpts=cached.key_excerpts,
+            )
 
-        processed_result = await process_search_result(
+        processed = await process_search_result(
             result,
+            query=cleaned_query,
             summarization_model=summarization_model,
             max_content_length=max_content_length,
+            as_of=as_of,
             config=config,
         )
-        await store_source(store, processed_result, session_id=session_id)
-        return processed_result
+        await append_source_extraction(
+            store,
+            session_id=session_id,
+            source_id=processed.id,
+            url=processed.url,
+            title=processed.title,
+            extraction=SourceExtraction(
+                query=cleaned_query,
+                summary=processed.summary,
+                key_excerpts=processed.key_excerpts,
+            ),
+        )
+        return processed
 
 
 @tool(parse_docstring=True)
@@ -94,7 +107,7 @@ async def tavily_search(
     max_results: Annotated[int, InjectedToolArg] = 5,
     topic: Annotated[Literal["general", "news", "finance"], InjectedToolArg] = "general",
 ) -> str:
-    """Search the web and return summarized sources with citation IDs.
+    """Search the web and return query-focused source summaries with citation IDs.
 
     Use one focused search query per call—start broad for initial exploration
     and follow up with narrower queries to fill specific gaps. Each result is
@@ -108,7 +121,7 @@ async def tavily_search(
         topic: Injected Tavily topic category; hidden from the model.
 
     Returns:
-        XML `<sources>` string containing deduplicated `ProcessedSearchResult` entries.
+        XML `<sources>` string with one `ProcessedSearchResult` per search hit.
 
     Raises:
         ValueError: If `runtime.store` is `None`, `thread_id` is missing from config,
@@ -139,9 +152,11 @@ async def tavily_search(
             _get_or_process_source(
                 runtime.store,
                 search_result,
+                query=query,
                 session_id=session_id,
                 summarization_model=summarization_model,
                 max_content_length=configuration.max_content_length,
+                as_of=configuration.as_of,
                 config=runtime.config,
             )
             for search_result in search_results

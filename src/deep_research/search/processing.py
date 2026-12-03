@@ -1,4 +1,7 @@
+"""Query-focused webpage summarization and snippet fallback for search results."""
+
 import logging
+from datetime import date
 
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -17,45 +20,61 @@ logger = logging.getLogger(__name__)
 async def process_search_result(
     search_result: TavilySearchResult,
     *,
+    query: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
     config: RunnableConfig | None = None,
     max_content_length: int = 20_000,
+    as_of: date | None = None,
 ) -> ProcessedSearchResult:
-    """Summarize a search result's raw webpage content or fall back to its snippet.
+    """Summarize a search result for a query, or fall back to its Tavily snippet.
 
-    When `search_result.raw_content` is non-empty, truncates it to
-    `max_content_length` characters (appending `"..."` if truncated) and invokes
-    `summarization_model` to produce a `ContentSummary`. If summarization fails,
-    the exception is logged and swallowed, returning an empty `summary` and
-    `key_excerpts=None`. When `raw_content` is missing or empty, falls back to
-    `search_result.content` with `key_excerpts=None`.
+    When `search_result.raw_content` is present, sends it to `summarization_model`
+    with `query`. If `raw_content` is longer than `max_content_length`, truncates
+    it and also includes `search_result.content` as `<tavily_snippet>` so relevant
+    text past the cutoff is not lost. When `raw_content` is missing or the model
+    call fails, logs a warning on error and returns `search_result.content` with
+    `key_excerpts=None`.
 
     Args:
         search_result: Raw Tavily result to process.
+        query: Search query used to focus the summary.
         summarization_model: Structured model runnable returning `ContentSummary`.
         config: Optional LangChain runnable configuration forwarded to the model.
         max_content_length: Maximum raw character count sent to the summarizer.
+        as_of: Optional date override for prompt date formatting.
 
     Returns:
         `ProcessedSearchResult` preserving `id`, `title`, and `url`.
     """
-    summary = ""
-    key_excerpts = None
+    summary = search_result.content
+    key_excerpts: str | None = None
+
     if search_result.raw_content:
         webpage_content = search_result.raw_content
+        snippet: str | None = None
         if len(webpage_content) > max_content_length:
             webpage_content = webpage_content[:max_content_length] + "..."
+            snippet = search_result.content or None
 
         try:
             content_summary = await _summarize_webpage_content(
-                webpage_content, config=config, summarization_model=summarization_model
+                webpage_content,
+                query=query,
+                title=search_result.title,
+                url=search_result.url,
+                summarization_model=summarization_model,
+                snippet=snippet,
+                config=config,
+                as_of=as_of,
             )
             summary = content_summary.summary
-            key_excerpts = content_summary.key_excerpts
+            key_excerpts = content_summary.key_excerpts or None
         except Exception as e:
-            logger.error(f"Error summarizing content for URL {search_result.url}: {e}")
-    else:
-        summary = search_result.content
+            logger.warning(
+                "Error summarizing content for URL %s; falling back to snippet: %s",
+                search_result.url,
+                e,
+            )
 
     return ProcessedSearchResult(
         id=search_result.id,
@@ -69,21 +88,26 @@ async def process_search_result(
 async def _summarize_webpage_content(
     webpage_content: str,
     *,
+    query: str,
+    title: str,
+    url: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
+    snippet: str | None = None,
     config: RunnableConfig | None = None,
+    as_of: date | None = None,
 ) -> ContentSummary:
-    """Invoke `summarization_model` with webpage summarization prompts.
-
-    Args:
-        webpage_content: Webpage text (already truncated by caller if needed).
-        summarization_model: Structured model runnable returning `ContentSummary`.
-        config: Optional LangChain runnable configuration forwarded to the model.
-
-    Returns:
-        Structured `ContentSummary` extracted from the webpage text.
-    """
+    """Call `summarization_model` with the query-focused webpage prompts."""
+    snippet_section = f"\n<tavily_snippet>\n{snippet}\n</tavily_snippet>\n" if snippet else ""
     messages = [
-        SystemMessage(content=SUMMARIZE_WEBPAGE_SYSTEM_PROMPT.format(date=get_today_str())),
-        HumanMessage(content=SUMMARIZE_WEBPAGE_USER_PROMPT.format(webpage_content=webpage_content)),
+        SystemMessage(content=SUMMARIZE_WEBPAGE_SYSTEM_PROMPT.format(date=get_today_str(as_of))),
+        HumanMessage(
+            content=SUMMARIZE_WEBPAGE_USER_PROMPT.format(
+                query=query,
+                title=title,
+                url=url,
+                snippet_section=snippet_section,
+                webpage_content=webpage_content,
+            )
+        ),
     ]
     return await summarization_model.ainvoke(messages, config=config)

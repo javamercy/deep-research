@@ -23,7 +23,7 @@ from deep_research.prompts.writer import (
     REVIEW_FINAL_REPORT_SYSTEM_PROMPT,
     REVIEW_FINAL_REPORT_USER_PROMPT,
 )
-from deep_research.schemas import FinalReportIssue, FinalReportReview, ProcessedSearchResult
+from deep_research.schemas import FinalReportIssue, FinalReportReview, StoredSource
 from deep_research.state import WriterInputState, WriterOutputState, WriterState
 from deep_research.utils import get_today_str
 
@@ -234,7 +234,7 @@ def _extract_source_ids_from_report(report: str) -> list[str]:
 
 
 def _format_report_citations(
-    report: str, report_source_ids: list[str], sources_by_id: dict[str, ProcessedSearchResult]
+    report: str, report_source_ids: list[str], sources_by_id: dict[str, StoredSource]
 ) -> str:
     """Replace inline `[source_id]` tags with sequential `[n]` markers and append sources.
 

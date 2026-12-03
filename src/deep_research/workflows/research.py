@@ -24,7 +24,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command
 
 from deep_research.configuration import Configuration, get_session_id
-from deep_research.formatting import draft_research_to_xml, processed_search_results_to_xml
+from deep_research.formatting import draft_research_to_xml, stored_sources_to_xml
 from deep_research.memory.sources import get_sources_by_ids
 from deep_research.openrouter import init_openrouter_model, init_openrouter_structured_model
 from deep_research.prompts.research import (
@@ -36,10 +36,10 @@ from deep_research.prompts.research import (
 )
 from deep_research.schemas import (
     DraftResearch,
-    ProcessedSearchResult,
     ResearchFinding,
     ResearchFindingUpdate,
     ResearchSection,
+    StoredSource,
     VerifiedResearch,
 )
 from deep_research.state import ResearcherInputState, ResearcherOutputState, ResearcherState
@@ -180,7 +180,7 @@ async def verify_research(
     Reads `draft_research` and `researcher_messages` from state, and requires
     `configurable.thread_id` in the runnable config to scope store lookups.
     Collects source IDs from `tavily_search` `ToolMessage` payloads and draft
-    findings, then loads matching `ProcessedSearchResult` records via
+    findings, then loads matching `StoredSource` records via
     `get_sources_by_ids`.
 
     When both `draft_research.sections` and `sources_by_id` are non-empty,
@@ -243,7 +243,7 @@ async def verify_research(
             HumanMessage(
                 content=VERIFY_RESEARCH_USER_PROMPT.format(
                     draft_research=draft_research_to_xml(draft_research),
-                    sources=processed_search_results_to_xml(list(sources_by_id.values())),
+                    sources=stored_sources_to_xml(list(sources_by_id.values())),
                 )
             ),
         ]
@@ -369,7 +369,7 @@ def _format_verified_research(
     *,
     queries_and_tool_calls: Sequence[str],
     sections: Sequence[ResearchSection],
-    sources_by_id: Mapping[str, ProcessedSearchResult],
+    sources_by_id: Mapping[str, StoredSource],
 ) -> str:
     """Render verified findings and cited sources as a three-section Markdown report.
 
