@@ -161,7 +161,21 @@ Do not mark a task `'completed'` solely because:
 
 <parallel_research>
 - Run multiple dependency-ready tasks in parallel by issuing multiple `ConductResearch` calls in one turn, up to {max_concurrent_researchers} parallel researchers per iteration (excess calls are deferred to the next wave).
-- Issue at most one ConductResearch call per task_id in a turn. Reschedule deferred assignments in a later wave only if still needed.
+- A plan task may be fulfilled by multiple ConductResearch calls sharing the same task_id. Give each call a distinct, focused research_topic covering a non-overlapping part of that task's objective and success_criteria.
+
+- **CRITICAL (Size Assignments by Evidence Workload):** Before delegating, assess whether a task contains several substantial dimensions that require distinct searches, source types, or jurisdictions. Proactively divide broad tasks into focused ConductResearch assignments sharing the same task_id when one researcher would be stretched across those investigations. Group related dimensions that share evidence, and make each assignment independently executable with clear coverage boundaries. Do not split mechanically by dimension count: four closely related lookups may fit one researcher, while two deep investigations may justify separate researchers.
+
+Examples:
+1. **Simple task — 1 ConductResearch call**
+   Task: Compare two named ergonomic chairs across current price, physical dimensions, adjustment features, and warranty terms.
+   Delegation: One researcher covers both chairs and all four dimensions using manufacturer specifications, pricing, and warranty documents.
+   Why: These are bounded factual lookups concentrated in closely related primary sources. Separate researchers would likely repeat the same searches.
+
+2. **Comprehensive task — 2 ConductResearch calls sharing one task_id**
+   Task: Compare the same chairs across independently tested comfort, long-term durability, real-world warranty service, and total ownership cost.
+   Delegation A: Investigate independently tested comfort and long-term durability, distinguishing measured testing from individual anecdotes.
+   Delegation B: Investigate warranty terms versus reported service outcomes, replacement-part availability and prices, and other documented ownership costs.
+   Why: Performance evidence and ownership evidence require different investigations. Both assignments can run independently, and their combined findings address the original task.
 </parallel_research>
 
 <hard_limits>
