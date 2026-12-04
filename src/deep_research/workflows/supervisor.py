@@ -1,10 +1,10 @@
-"""Supervisor workflow for coordinating research delegation and plan progress."""
+"""Supervisor workflow for coordinating research delegation, replanning, and plan progress."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal, TypedDict
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_config
 from langgraph.constants import START
@@ -12,13 +12,13 @@ from langgraph.graph import StateGraph
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command, Send
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import research_plan_to_xml
 from deep_research.openrouter import init_openrouter_model
 from deep_research.prompts.supervisor import SUPERVISOR_SYSTEM_PROMPT, SUPERVISOR_USER_PROMPT
-from deep_research.schemas import ResearchPlan
+from deep_research.schemas import ResearchPlan, ResearchTask
 from deep_research.state import (
     ResearcherInputState,
     SupervisorInputState,
@@ -29,18 +29,25 @@ from deep_research.tools.supervisor import (
     ConductResearch,
     ResearchComplete,
     UpdateResearchPlan,
-    UpdateResearchTask,
 )
 from deep_research.utils import get_today_str
 from deep_research.workflows.researcher import build_researcher_graph
 
 logger = logging.getLogger(__name__)
 
+_TERMINAL_STATUSES = frozenset({"completed", "cancelled"})
+
+
+class _PlanMutationError(ValueError):
+    """Recoverable plan mutation or guardrail error returned to the supervisor model."""
+
 
 class _ResearchTaskInput(TypedDict):
     """Per-task payload sent from `supervisor_tools` to `run_researcher` via `Send`."""
 
+    task_id: str
     research_topic: str
+    prerequisite_context: str
     tool_call_id: str
     tool_name: str
 
@@ -50,13 +57,14 @@ async def supervisor(
     runtime: Runtime[Configuration],
     tools: Sequence[type[BaseModel]],
 ) -> Command[Literal["supervisor_tools", "__end__"]]:
-    """Plan the next research delegations, plan status updates, or completion.
+    """Plan the next research delegations, plan mutations, or completion.
 
-    Reads `supervisor_iterations`, `research_plan`, and `supervisor_messages` from state,
-    and requires `configurable.thread_id` for session tracking. Immediately terminates to
-    `__end__` when `supervisor_iterations` reaches `max_supervisor_iterations`. Otherwise
-    invokes the `supervisor_llm_config` model with `tools` bound and appends the response
-    via the `add_messages` reducer on `supervisor_messages`.
+    Reads `supervisor_iterations`, `research_brief`, `research_plan`, and
+    `supervisor_messages` from state, and requires `configurable.thread_id` for session
+    tracking. Immediately terminates to `__end__` when `supervisor_iterations` reaches
+    `max_supervisor_iterations`. Otherwise invokes the `supervisor_llm_config` model with
+    `tools` bound and appends the response via the `add_messages` reducer on
+    `supervisor_messages`.
 
     Args:
         tools: Pydantic tool schemas bound to the supervisor model.
@@ -82,11 +90,13 @@ async def supervisor(
             content=SUPERVISOR_SYSTEM_PROMPT.format(
                 date=get_today_str(configuration.as_of),
                 max_concurrent_researchers=configuration.max_concurrent_researchers,
-                max_researcher_iterations=configuration.max_supervisor_iterations,
+                max_supervisor_iterations=configuration.max_supervisor_iterations,
+                max_added_plan_tasks=configuration.max_added_plan_tasks,
             )
         ),
         HumanMessage(
             content=SUPERVISOR_USER_PROMPT.format(
+                research_brief=state["research_brief"],
                 research_plan=research_plan_to_xml(state["research_plan"]),
             )
         ),
@@ -108,36 +118,29 @@ async def supervisor_tools(
     state: SupervisorState,
     runtime: Runtime[Configuration],
 ) -> Command[Literal["supervisor", "__end__"]]:
-    """Process the supervisor's plan updates, researcher delegations, and completion signal.
+    """Process plan mutations, bounded dependency-gated delegations, and completion.
 
     Reads the trailing `AIMessage` from `supervisor_messages`, `supervisor_iterations`,
-    and the current `research_plan` from state. When the trailing `AIMessage` contains no
-    tool calls, routes to `__end__` if `max_supervisor_iterations` has been reached or
-    appends a corrective `HumanMessage` prompting the supervisor to invoke a tool and
-    routes back to `supervisor`.
+    `added_plan_tasks`, and `research_plan` from state. When the trailing `AIMessage`
+    contains no tool calls, ends the graph at `max_supervisor_iterations` or appends a
+    corrective `HumanMessage` prompting the supervisor to invoke a tool.
 
-    Otherwise applies any `UpdateResearchPlan` task status updates first and records their
-    `ToolMessage` acknowledgements, plus error `ToolMessage` replies for unrecognized tool
-    names. Unless `ResearchComplete` was also called, enforces
-    `configuration.max_concurrent_researchers` by dispatching at most that many
-    `ConductResearch` calls to `run_researcher` via `Send` and returning deferred
-    `ToolMessage` replies for excess calls so the supervisor can schedule them in a later
-    wave.
-
-    Because `supervisor_messages` uses `add_messages`, only the newly created messages are
-    returned, while `research_plan` replaces the prior plan.
+    Otherwise validates and applies `UpdateResearchPlan` sparse-diff mutations first
+    (returning `status="error"` `ToolMessage` feedback on invalid diffs, terminal edits,
+    cycles, or addition-budget violations) and emits error `ToolMessage` replies for
+    unknown tools. Unless `ResearchComplete` was called, validates `ConductResearch`
+    targets (active task, satisfied `depends_on` prerequisites), caps fan-out to
+    `configuration.max_concurrent_researchers` (deferring excess calls with `ToolMessage`
+    notices), auto-promotes dispatched `pending` tasks to `in_progress`, and dispatches
+    allowed tasks via `Send`.
 
     Returns:
-        A `Command` routing to `__end__` when `ResearchComplete` is present (skipping any
-        `ConductResearch` calls) or when a zero-tool-call turn hits the iteration cap, to
-        a bounded list of `Send("run_researcher", ...)` tasks with `research_plan` and
-        `supervisor_messages` when allowed `ConductResearch` calls are present, or back to
-        `supervisor` with feedback/acknowledgement messages.
+        A `Command` routing to `__end__`, to a list of `Send("run_researcher", ...)`
+        tasks, or back to `supervisor`, carrying updated `research_plan`,
+        `added_plan_tasks`, and newly created `supervisor_messages`.
 
     Raises:
         ValueError: If the trailing message in `supervisor_messages` is not an `AIMessage`.
-        Exception: Logs and re-raises any error during tool-call parsing or task-update
-            validation.
     """
     last_message = state["supervisor_messages"][-1]
     if not isinstance(last_message, AIMessage):
@@ -146,9 +149,10 @@ async def supervisor_tools(
     config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     tool_calls = last_message.tool_calls
+    current_iteration = state.get("supervisor_iterations", 0)
 
     if not tool_calls:
-        if state.get("supervisor_iterations", 0) >= configuration.max_supervisor_iterations:
+        if current_iteration >= configuration.max_supervisor_iterations:
             logger.warning(
                 "Supervisor returned no tool calls at max_supervisor_iterations=%d; ending.",
                 configuration.max_supervisor_iterations,
@@ -165,147 +169,398 @@ async def supervisor_tools(
                     HumanMessage(
                         content=(
                             "No tool calls were issued. Continue by calling `ConductResearch` "
-                            "to investigate remaining gaps, `UpdateResearchPlan` to update task "
-                            "statuses, or `ResearchComplete` if the research plan is fully "
-                            "addressed."
+                            "to investigate remaining gaps, `UpdateResearchPlan` to update or "
+                            "revise the plan, or `ResearchComplete` if the research plan is "
+                            "fully addressed."
                         )
                     )
                 ]
             },
         )
 
-    research_complete = any(call["name"] == "ResearchComplete" for call in tool_calls)
-    tool_messages: list[ToolMessage] = []
+    update_plan_calls, conduct_research_calls, unknown_calls, research_complete = (
+        _partition_tool_calls(tool_calls)
+    )
 
-    try:
-        update_plan_calls = [
-            tool_call for tool_call in tool_calls if tool_call["name"] == "UpdateResearchPlan"
-        ]
-        conduct_research_calls = [
-            tool_call for tool_call in tool_calls if tool_call["name"] == "ConductResearch"
-        ]
-        unknown_calls = [
-            tool_call
-            for tool_call in tool_calls
-            if tool_call["name"]
-            not in {"UpdateResearchPlan", "ConductResearch", "ResearchComplete"}
-        ]
+    research_plan, added_plan_tasks, tool_messages = _process_plan_updates(
+        state["research_plan"],
+        update_plan_calls,
+        added_so_far=state.get("added_plan_tasks", 0),
+        max_added_tasks=max(0, configuration.max_added_plan_tasks),
+        is_final_iteration=current_iteration >= configuration.max_supervisor_iterations,
+    )
 
-        all_updates: list[UpdateResearchTask] = []
-        for tool_call in update_plan_calls:
-            all_updates.extend(
-                UpdateResearchTask.model_validate(raw) for raw in tool_call["args"]["tasks"]
+    for tool_call in unknown_calls:
+        logger.warning("Supervisor called unknown tool: %s", tool_call["name"])
+        tool_messages.append(
+            ToolMessage(
+                content=(
+                    f"Unknown tool '{tool_call['name']}'. Use only `ConductResearch`, "
+                    "`UpdateResearchPlan`, or `ResearchComplete`."
+                ),
+                name=tool_call["name"],
+                tool_call_id=tool_call["id"] or "",
+                status="error",
             )
-            tool_messages.append(
-                ToolMessage(
-                    content=f"Updated {len(tool_call['args']['tasks'])} tasks in research plan",
-                    name=tool_call["name"],  # UpdateResearchPlan
-                    tool_call_id=tool_call["id"] or "",
-                )
-            )
+        )
 
-        for tool_call in unknown_calls:
-            logger.warning("Supervisor called unknown tool: %s", tool_call["name"])
-            tool_messages.append(
-                ToolMessage(
-                    content=(
-                        f"Unknown tool '{tool_call['name']}'. Use only `ConductResearch`, "
-                        "`UpdateResearchPlan`, or `ResearchComplete`."
-                    ),
-                    name=tool_call["name"],
-                    tool_call_id=tool_call["id"] or "",
-                    status="error",
-                )
-            )
+    if research_complete:
+        return Command(
+            goto="__end__",
+            update={
+                "research_plan": research_plan,
+                "added_plan_tasks": added_plan_tasks,
+            },
+        )
 
-        research_plan = _apply_task_updates(state["research_plan"], all_updates)
+    if conduct_research_calls:
+        research_plan, sends, delegation_messages = _prepare_research_delegations(
+            research_plan,
+            conduct_research_calls,
+            max_concurrent=max(0, configuration.max_concurrent_researchers),
+        )
+        tool_messages.extend(delegation_messages)
 
-        if research_complete:
+        if sends:
             return Command(
-                goto="__end__",
-                update={"research_plan": research_plan},
+                goto=sends,
+                update={
+                    "research_plan": research_plan,
+                    "added_plan_tasks": added_plan_tasks,
+                    "supervisor_messages": tool_messages,
+                },
             )
-
-        if conduct_research_calls:
-            max_concurrent = max(0, configuration.max_concurrent_researchers)
-            allowed_conduct_calls = conduct_research_calls[:max_concurrent]
-            deferred_conduct_calls = conduct_research_calls[max_concurrent:]
-
-            if deferred_conduct_calls:
-                logger.warning(
-                    "Deferred %d ConductResearch call(s) exceeding max_concurrent_researchers=%d.",
-                    len(deferred_conduct_calls),
-                    max_concurrent,
-                )
-                for tool_call in deferred_conduct_calls:
-                    tool_messages.append(
-                        ToolMessage(
-                            content=(
-                                f"Deferred: concurrency limit is {max_concurrent} parallel "
-                                "researchers per iteration. Schedule this research assignment "
-                                "in the next wave if still needed."
-                            ),
-                            name=tool_call["name"],
-                            tool_call_id=tool_call["id"] or "",
-                        )
-                    )
-
-            if allowed_conduct_calls:
-                sends = [
-                    Send(
-                        "run_researcher",
-                        _ResearchTaskInput(
-                            research_topic=tool_call["args"]["research_topic"],
-                            tool_call_id=tool_call["id"] or "",
-                            tool_name=tool_call["name"],
-                        ),
-                    )
-                    for tool_call in allowed_conduct_calls
-                ]
-                return Command(
-                    goto=sends,
-                    update={
-                        "research_plan": research_plan,
-                        "supervisor_messages": tool_messages,
-                    },
-                )
-
-    except Exception as e:
-        logger.error(f"Error during supervisor tool execution {e}")
-        raise
 
     return Command(
         goto="supervisor",
         update={
             "research_plan": research_plan,
+            "added_plan_tasks": added_plan_tasks,
             "supervisor_messages": tool_messages,
         },
     )
 
 
-def _apply_task_updates(
-    plan: ResearchPlan, task_updates: Sequence[UpdateResearchTask]
-) -> ResearchPlan:
-    """Return a copy of `plan` with task statuses updated from `task_updates`.
+def _partition_tool_calls(
+    tool_calls: Sequence[ToolCall],
+) -> tuple[list[ToolCall], list[ToolCall], list[ToolCall], bool]:
+    """Partition tool calls into plan updates, delegations, unknown calls, and completion."""
+    update_plan_calls: list[ToolCall] = []
+    conduct_research_calls: list[ToolCall] = []
+    unknown_calls: list[ToolCall] = []
+    research_complete = False
 
-    If multiple updates target the same `task_id`, the last one wins. Unknown task IDs
-    are logged as a warning and ignored; task ordering and all other fields are preserved.
-    """
-    status_by_id = {update.task_id: update.status for update in task_updates}
-    unknown_ids = status_by_id.keys() - {task.id for task in plan.tasks}
+    for tool_call in tool_calls:
+        name = tool_call["name"]
+        if name == "UpdateResearchPlan":
+            update_plan_calls.append(tool_call)
+        elif name == "ConductResearch":
+            conduct_research_calls.append(tool_call)
+        elif name == "ResearchComplete":
+            research_complete = True
+        else:
+            unknown_calls.append(tool_call)
 
+    return update_plan_calls, conduct_research_calls, unknown_calls, research_complete
+
+
+def _validate_status_dependencies(plan: ResearchPlan) -> None:
+    """Enforce status consistency across `depends_on` edges after a plan mutation."""
+    tasks_by_id: Mapping[str, ResearchTask] = {task.id: task for task in plan.tasks}
+
+    for task in plan.tasks:
+        if task.status == "completed":
+            unfinished = [
+                dep_id for dep_id in task.depends_on if tasks_by_id[dep_id].status != "completed"
+            ]
+            if unfinished:
+                raise _PlanMutationError(
+                    f"Cannot mark task {task.id!r} as 'completed' while prerequisite(s) "
+                    f"{unfinished} are not 'completed'."
+                )
+
+        if task.status != "cancelled":
+            cancelled_deps = [
+                dep_id for dep_id in task.depends_on if tasks_by_id[dep_id].status == "cancelled"
+            ]
+            if cancelled_deps:
+                raise _PlanMutationError(
+                    f"Active task {task.id!r} still depends on cancelled task(s) "
+                    f"{cancelled_deps}. Update its `depends_on` list or cancel it too."
+                )
+
+
+def _apply_plan_mutation(
+    plan: ResearchPlan,
+    mutation: UpdateResearchPlan,
+    *,
+    added_so_far: int,
+    max_added_tasks: int,
+    is_final_iteration: bool,
+) -> tuple[ResearchPlan, int]:
+    """Return a validated copy of `plan` with `mutation` applied atomically."""
+    if mutation.additions:
+        if is_final_iteration:
+            raise _PlanMutationError(
+                "Adding new plan tasks is disallowed on the final supervisor iteration."
+            )
+        if added_so_far + len(mutation.additions) > max_added_tasks:
+            remaining = max(0, max_added_tasks - added_so_far)
+            raise _PlanMutationError(
+                f"Cannot add {len(mutation.additions)} task(s): remaining addition budget is "
+                f"{remaining} of {max_added_tasks}."
+            )
+
+    existing_ids = {task.id for task in plan.tasks}
+    updates_by_id = {update.task_id: update for update in mutation.updates}
+
+    unknown_ids = sorted(updates_by_id.keys() - existing_ids)
     if unknown_ids:
-        logger.warning("UpdateResearchPlan referenced unknown task ids: %s", sorted(unknown_ids))
+        raise _PlanMutationError(
+            f"UpdateResearchPlan referenced unknown task_id(s): {unknown_ids}."
+        )
 
-    return plan.model_copy(
+    duplicate_add_ids = sorted(
+        addition.id for addition in mutation.additions if addition.id in existing_ids
+    )
+    if duplicate_add_ids:
+        raise _PlanMutationError(f"Cannot add task(s) with existing id(s): {duplicate_add_ids}.")
+
+    updated_tasks: list[ResearchTask] = []
+    for task in plan.tasks:
+        patch = updates_by_id.get(task.id)
+        if patch is None:
+            updated_tasks.append(task)
+            continue
+
+        if task.status in _TERMINAL_STATUSES:
+            raise _PlanMutationError(f"Task {task.id!r} is '{task.status}' and cannot be modified.")
+
+        patch_fields = {
+            field: value
+            for field, value in (
+                ("status", patch.status),
+                ("objective", patch.objective),
+                ("success_criteria", patch.success_criteria),
+                ("depends_on", patch.depends_on),
+            )
+            if value is not None
+        }
+        updated_tasks.append(task.model_copy(update=patch_fields))
+
+    for addition in mutation.additions:
+        updated_tasks.append(
+            ResearchTask(
+                id=addition.id,
+                objective=addition.objective,
+                success_criteria=addition.success_criteria,
+                depends_on=addition.depends_on,
+                status="pending",
+            )
+        )
+
+    try:
+        candidate_plan = ResearchPlan(tasks=updated_tasks)
+    except ValidationError as exc:
+        raise _PlanMutationError(str(exc)) from exc
+
+    _validate_status_dependencies(candidate_plan)
+    return candidate_plan, added_so_far + len(mutation.additions)
+
+
+def _process_plan_updates(
+    plan: ResearchPlan,
+    update_calls: Sequence[ToolCall],
+    *,
+    added_so_far: int,
+    max_added_tasks: int,
+    is_final_iteration: bool,
+) -> tuple[ResearchPlan, int, list[ToolMessage]]:
+    """Validate and apply `UpdateResearchPlan` tool calls atomically per call."""
+    current_plan = plan
+    current_added = added_so_far
+    tool_messages: list[ToolMessage] = []
+
+    for tool_call in update_calls:
+        call_id = tool_call["id"] or ""
+        try:
+            mutation = UpdateResearchPlan.model_validate(tool_call["args"])
+            current_plan, current_added = _apply_plan_mutation(
+                current_plan,
+                mutation,
+                added_so_far=current_added,
+                max_added_tasks=max_added_tasks,
+                is_final_iteration=is_final_iteration,
+            )
+        except (ValidationError, _PlanMutationError) as exc:
+            logger.warning("Rejected invalid UpdateResearchPlan call: %s", exc)
+            tool_messages.append(
+                ToolMessage(
+                    content=f"Invalid UpdateResearchPlan call: {exc}",
+                    name=tool_call["name"],
+                    tool_call_id=call_id,
+                    status="error",
+                )
+            )
+            continue
+
+        parts: list[str] = []
+        if mutation.updates:
+            parts.append(f"updated {len(mutation.updates)} task(s)")
+        if mutation.additions:
+            remaining = max(0, max_added_tasks - current_added)
+            parts.append(
+                f"added {len(mutation.additions)} task(s) ({remaining}/{max_added_tasks} additions remaining)"
+            )
+        summary = "Applied research plan changes: " + ", ".join(parts) + "."
+        tool_messages.append(
+            ToolMessage(
+                content=summary,
+                name=tool_call["name"],
+                tool_call_id=call_id,
+            )
+        )
+
+    return current_plan, current_added, tool_messages
+
+
+def _prepare_research_delegations(
+    plan: ResearchPlan,
+    conduct_calls: Sequence[ToolCall],
+    *,
+    max_concurrent: int,
+) -> tuple[ResearchPlan, list[Send], list[ToolMessage]]:
+    """Validate target tasks and dependencies, enforce concurrency, and build `Send` tasks."""
+    tasks_by_id = {task.id: task for task in plan.tasks}
+    active_ids = [task.id for task in plan.tasks if task.status not in _TERMINAL_STATUSES]
+
+    sends: list[Send] = []
+    tool_messages: list[ToolMessage] = []
+    dispatched_task_ids: set[str] = set()
+
+    for tool_call in conduct_calls:
+        call_id = tool_call["id"] or ""
+        try:
+            delegation = ConductResearch.model_validate(tool_call["args"])
+        except ValidationError as exc:
+            logger.warning("Rejected invalid ConductResearch call: %s", exc)
+            tool_messages.append(
+                ToolMessage(
+                    content=f"Invalid ConductResearch call: {exc}",
+                    name=tool_call["name"],
+                    tool_call_id=call_id,
+                    status="error",
+                )
+            )
+            continue
+
+        target_task = tasks_by_id.get(delegation.task_id)
+        if target_task is None:
+            tool_messages.append(
+                ToolMessage(
+                    content=(
+                        f"Unknown task_id {delegation.task_id!r}. Active plan tasks: {active_ids}."
+                    ),
+                    name=tool_call["name"],
+                    tool_call_id=call_id,
+                    status="error",
+                )
+            )
+            continue
+
+        if target_task.status in _TERMINAL_STATUSES:
+            tool_messages.append(
+                ToolMessage(
+                    content=(
+                        f"Task {delegation.task_id!r} is '{target_task.status}' and cannot be "
+                        "researched."
+                    ),
+                    name=tool_call["name"],
+                    tool_call_id=call_id,
+                    status="error",
+                )
+            )
+            continue
+
+        unfinished_deps = [
+            dep_id for dep_id in target_task.depends_on if tasks_by_id[dep_id].status != "completed"
+        ]
+        if unfinished_deps:
+            tool_messages.append(
+                ToolMessage(
+                    content=(
+                        f"Cannot start task {delegation.task_id!r}: prerequisite task(s) "
+                        f"{unfinished_deps} are not 'completed'."
+                    ),
+                    name=tool_call["name"],
+                    tool_call_id=call_id,
+                    status="error",
+                )
+            )
+            continue
+
+        if len(sends) >= max_concurrent:
+            logger.warning(
+                "Deferred ConductResearch call for task %r exceeding max_concurrent_researchers=%d.",
+                delegation.task_id,
+                max_concurrent,
+            )
+            tool_messages.append(
+                ToolMessage(
+                    content=(
+                        f"Deferred task {delegation.task_id!r}: concurrency limit is "
+                        f"{max_concurrent} parallel researchers per iteration. Schedule this "
+                        "assignment in the next wave if still needed."
+                    ),
+                    name=tool_call["name"],
+                    tool_call_id=call_id,
+                )
+            )
+            continue
+
+        dispatched_task_ids.add(delegation.task_id)
+        sends.append(
+            Send(
+                "run_researcher",
+                _ResearchTaskInput(
+                    task_id=delegation.task_id,
+                    research_topic=delegation.research_topic,
+                    prerequisite_context=delegation.prerequisite_context,
+                    tool_call_id=call_id,
+                    tool_name=tool_call["name"],
+                ),
+            )
+        )
+
+    if not dispatched_task_ids:
+        return plan, sends, tool_messages
+
+    updated_plan = plan.model_copy(
         update={
             "tasks": [
-                task.model_copy(update={"status": status_by_id[task.id]})
-                if task.id in status_by_id
+                task.model_copy(update={"status": "in_progress"})
+                if task.id in dispatched_task_ids and task.status == "pending"
                 else task
                 for task in plan.tasks
             ]
         }
+    )
+    return updated_plan, sends, tool_messages
+
+
+def _format_researcher_message(research_topic: str, prerequisite_context: str) -> str:
+    """Build the initial researcher `HumanMessage`, appending bridged prerequisite context if set."""
+    cleaned_context = prerequisite_context.strip()
+    if not cleaned_context:
+        return research_topic
+
+    return (
+        f"<research_topic>\n{research_topic}\n</research_topic>\n\n"
+        f"<prerequisite_context>\n"
+        f"Verified background from completed prerequisite tasks (use this to target your "
+        f"searches immediately; still cite retrieved sources for any facts you report):\n"
+        f"{cleaned_context}\n"
+        f"</prerequisite_context>"
     )
 
 
@@ -318,7 +573,8 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
     node and binds `ConductResearch`, `UpdateResearchPlan`, and `ResearchComplete` to
     `supervisor`. Fixed edges connect `START` to `supervisor` and `run_researcher` back
     to `supervisor`; `supervisor` and `supervisor_tools` drive dynamic routing (including
-    bounded `Send` fan-out to `run_researcher`) and termination via `Command`.
+    bounded, dependency-gated `Send` fan-out to `run_researcher`) and termination via
+    `Command`.
 
     Args:
         checkpointer: Checkpointer for state persistence, or `None` when supplied by the
@@ -364,8 +620,11 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
             A partial state update appending the result to `compressed_researches` and
             its `ToolMessage` observation to `supervisor_messages`.
         """
+        message = _format_researcher_message(
+            task_input["research_topic"], task_input["prerequisite_context"]
+        )
         state = ResearcherInputState(
-            researcher_messages=[HumanMessage(content=task_input["research_topic"])],
+            researcher_messages=[HumanMessage(content=message)],
             research_topic=task_input["research_topic"],
         )
         output = await researcher_graph.ainvoke(state, config=config)
@@ -374,7 +633,7 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
             "compressed_researches": [(state["research_topic"], verified_research)],
             "supervisor_messages": [
                 ToolMessage(
-                    content=verified_research,
+                    content=f"Task `{task_input['task_id']}` findings:\n\n{verified_research}",
                     name=task_input["tool_name"],
                     tool_call_id=task_input["tool_call_id"],
                 )

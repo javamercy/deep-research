@@ -95,6 +95,39 @@ class ReconQueries(FrozenBaseModel):
 
 _MIN_TASK_TEXT_CHARS: Final[int] = 20
 _PLACEHOLDER_VALUES: Final[frozenset[str]] = frozenset({"placeholder", "tbd", "todo", "n/a", "..."})
+TASK_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]*$")
+TaskStatus = Literal["pending", "in_progress", "completed", "cancelled"]
+
+
+def validate_task_text(value: str) -> str:
+    """Reject empty, stub, or placeholder task text."""
+    cleaned = value.strip()
+    if len(cleaned) < _MIN_TASK_TEXT_CHARS or cleaned.casefold() in _PLACEHOLDER_VALUES:
+        raise ValueError(
+            f"Task text must be at least {_MIN_TASK_TEXT_CHARS} non-placeholder characters."
+        )
+    return value
+
+
+def validate_snake_case_task_id(value: str) -> str:
+    """Strip whitespace and require a valid `snake_case` task identifier."""
+    cleaned = value.strip()
+    if not TASK_ID_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"Task id {value!r} must be snake_case (lowercase letters, digits, underscores, starting with a letter)."
+        )
+    return cleaned
+
+
+def normalize_depends_on(depends_on: list[str]) -> list[str]:
+    """Validate prerequisite task IDs and deduplicate while preserving order."""
+    normalized: list[str] = []
+    for dep in depends_on:
+        cleaned = dep.strip()
+        if not cleaned or any(char.isspace() for char in cleaned):
+            raise ValueError(f"Dependency task id {dep!r} must be non-empty without whitespace.")
+        normalized.append(cleaned)
+    return list(dict.fromkeys(normalized))
 
 
 class ResearchTask(FrozenBaseModel):
@@ -129,7 +162,7 @@ class ResearchTask(FrozenBaseModel):
             "or an empty list if this task can run in parallel."
         ),
     )
-    status: Literal["pending", "in_progress", "completed"] = Field(
+    status: TaskStatus = Field(
         default="pending",
         description="Task status. Must be 'pending' for every task in an initial plan.",
     )
@@ -144,14 +177,15 @@ class ResearchTask(FrozenBaseModel):
 
     @field_validator("objective", "success_criteria")
     @classmethod
-    def validate_task_text(cls, value: str) -> str:
+    def validate_text_fields(cls, value: str) -> str:
         """Reject empty, stub, or placeholder task fields."""
-        cleaned = value.strip()
-        if len(cleaned) < _MIN_TASK_TEXT_CHARS or cleaned.casefold() in _PLACEHOLDER_VALUES:
-            raise ValueError(
-                f"Task text must be at least {_MIN_TASK_TEXT_CHARS} non-placeholder characters."
-            )
-        return value
+        return validate_task_text(value)
+
+    @field_validator("depends_on")
+    @classmethod
+    def validate_depends_on(cls, value: list[str]) -> list[str]:
+        """Require non-empty whitespace-free prerequisite IDs without duplicates."""
+        return normalize_depends_on(value)
 
 
 class ResearchPlan(FrozenBaseModel):

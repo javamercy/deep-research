@@ -95,6 +95,8 @@ class Configuration(FrozenBaseModel):
             dispatched per supervisor iteration (advertised in the prompt and
             enforced in `supervisor_tools`).
         max_supervisor_iterations: Maximum supervisor delegation turns.
+        max_added_plan_tasks: Maximum emergent tasks added via
+            `UpdateResearchPlan.additions` per supervisor run.
         max_researcher_tool_calls: Maximum tool calls allowed per researcher.
         max_researcher_tool_calls_per_turn: Maximum tool calls executed in a
             single researcher turn.
@@ -119,6 +121,7 @@ class Configuration(FrozenBaseModel):
     allow_clarification: bool = True
     max_concurrent_researchers: int = 5
     max_supervisor_iterations: int = 5
+    max_added_plan_tasks: int = 2
     max_researcher_tool_calls: int = 5
     max_researcher_tool_calls_per_turn: int = 2
     max_report_reviewer_iterations: int = 3

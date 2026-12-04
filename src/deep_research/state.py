@@ -33,7 +33,7 @@ class AgentState(MessagesState):
 
     Attributes:
         research_brief: Detailed research question produced by `scoping_graph`
-            and read by `writer_graph`.
+            and read by `supervisor_graph` and `writer_graph`.
         research_plan: Structured research plan produced during scoping and
             updated during supervision; uses `ValidatedLastValue` to coerce
             JSON payloads into `ResearchPlan`.
@@ -91,7 +91,8 @@ class ScopingOutputState(MessagesState):
     verification acknowledgement propagate back to `AgentState`.
 
     Attributes:
-        research_brief: Concrete research question consumed by `writer_graph`.
+        research_brief: Concrete research question consumed by
+            `supervisor_graph` and `writer_graph`.
         research_plan: Generated `ResearchPlan` coerced via
             `ValidatedLastValue` for `supervisor_graph`.
     """
@@ -179,14 +180,16 @@ class SupervisorState(TypedDict):
             `supervisor_tools`, merged via `add_messages`.
         research_brief: Detailed research question carried from
             `SupervisorInputState`.
-        research_plan: Active `ResearchPlan` updated in place by
-            `UpdateResearchPlan` tool calls and coerced via
-            `ValidatedLastValue`.
+        research_plan: Active `ResearchPlan` mutated in place via
+            `UpdateResearchPlan` sparse diffs (status updates, revisions,
+            additions, cancellations) and coerced via `ValidatedLastValue`.
         compressed_researches: `(research_topic, compressed_research)` pairs
             returned by `ConductResearch` subgraphs, accumulated with
             `operator.add` across iterations.
         supervisor_iterations: Number of `supervisor` turns executed; stops the
             loop when `max_supervisor_iterations` is reached.
+        added_plan_tasks: Cumulative count of emergent tasks added via
+            `UpdateResearchPlan.additions`; enforces `max_added_plan_tasks`.
     """
 
     supervisor_messages: Annotated[Sequence[BaseMessage], add_messages]
@@ -194,14 +197,16 @@ class SupervisorState(TypedDict):
     research_plan: ValidatedResearchPlan
     compressed_researches: Annotated[list[tuple[str, str]], operator.add]
     supervisor_iterations: int
+    added_plan_tasks: int
 
 
 class SupervisorOutputState(TypedDict):
     """Output schema emitted by `supervisor_graph` after `ResearchComplete` or max iterations.
 
     Attributes:
-        research_plan: Final `ResearchPlan` with updated task statuses, coerced
-            via `ValidatedLastValue`.
+        research_plan: Final `ResearchPlan` reflecting all status updates,
+            revisions, additions, and cancellations, coerced via
+            `ValidatedLastValue`.
         compressed_researches: Accumulated `(research_topic,
             compressed_research)` pairs annotated with `operator.add` to match
             the additive reducer on `SupervisorState` and `AgentState`.
