@@ -1,7 +1,7 @@
 """Researcher sub-agent workflow for iterative web search, compression, and verification."""
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Literal
 from xml.etree import ElementTree
 
@@ -260,7 +260,7 @@ async def verify_research(
     config: RunnableConfig,
     runtime: Runtime[Configuration],
 ) -> dict:
-    """Audit `compressed_research` against stored sources and format cited markdown.
+    """Audit compressed findings and return structured sections with source records.
 
     Reads `compressed_research` and `researcher_messages` from state, and requires
     `runtime.store` plus `configurable.thread_id` in the runnable config to
@@ -271,12 +271,12 @@ async def verify_research(
     When both `compressed_research.sections` and `sources_by_id` are non-empty,
     invokes `research_verifier_llm_config` with `CompressedResearchReview`
     structured output and applies updates via `_apply_finding_updates`. Otherwise
-    skips LLM verification and leaves `sections` empty so ungrounded findings
-    are omitted. Formats the final markdown via `_format_verified_research`,
-    keeping raw `[<source_id>]` hex tags for downstream synthesis.
+    skips LLM verification and returns empty `verified_sections`. Returns the
+    loaded source records alongside the sections; the supervisor handoff
+    validates source IDs and renders Markdown for each consumer.
 
     Returns:
-        Partial state update setting `verified_research`.
+        Partial state update setting `verified_sections` and `sources_by_id`.
 
     Raises:
         ValueError: If `runtime.store` is `None` or `configurable.thread_id`
@@ -321,12 +321,10 @@ async def verify_research(
         review = await model.ainvoke(messages, config=config)
         verified_sections = _apply_finding_updates(compressed_research, review.updates)
 
-    verified_research = _format_verified_research(
-        sections=verified_sections,
-        sources_by_id=sources_by_id,
-    )
-
-    return {"verified_research": verified_research}
+    return {
+        "verified_sections": verified_sections,
+        "sources_by_id": sources_by_id,
+    }
 
 
 def _assign_finding_ids(compressed_research: CompressedResearch) -> CompressedResearch:
@@ -539,77 +537,14 @@ async def _load_researcher_sources(
     return scoped_sources
 
 
-def _format_verified_research(
-    *,
-    sections: Sequence[ResearchSection],
-    sources_by_id: Mapping[str, StoredSource],
-) -> str:
-    """Render verified findings and cited sources as a two-section Markdown report.
-
-    Emits `## Fully Comprehensive Findings` and `### Sources`. Strips
-    whitespace from headings and statements, omits findings with blank
-    statements or no `source_id` present in `sources_by_id`, and omits sections
-    that have no remaining findings. When no verified findings remain, returns
-    `## Fully Comprehensive Findings` with an explicit empty-evidence message
-    and omits `### Sources`. Otherwise deduplicates each finding's valid IDs in
-    original order, keeps raw `[<source_id>]` hex brackets inline, and orders
-    `### Sources` entries by first citation appearance across rendered findings.
-    """
-    rendered_sections: list[str] = []
-    cited_source_ids: dict[str, None] = {}
-
-    for section in sections:
-        rendered_findings: list[str] = []
-        for finding in section.findings:
-            statement = finding.statement.strip()
-            if not statement:
-                continue
-
-            valid_ids = list(
-                dict.fromkeys(s_id for s_id in finding.source_ids if s_id in sources_by_id)
-            )
-            if not valid_ids:
-                continue
-
-            markers: list[str] = []
-            for s_id in valid_ids:
-                if s_id not in cited_source_ids:
-                    cited_source_ids[s_id] = None
-
-                markers.append(f"[{s_id}]")
-
-            rendered_findings.append(f"- {statement} {''.join(markers)}")
-
-        if rendered_findings:
-            heading = section.heading.strip()
-            rendered_sections.append(f"### {heading}\n\n" + "\n".join(rendered_findings))
-
-    if not rendered_sections:
-        return (
-            "## Fully Comprehensive Findings\n\n"
-            "No verified findings were supported by the retrieved sources."
-        )
-
-    findings_block = "\n\n".join(rendered_sections)
-    sources_block = "\n".join(
-        f"- [{s_id}] {sources_by_id[s_id].title}: {sources_by_id[s_id].url}"
-        for s_id in cited_source_ids
-    )
-
-    parts = [
-        f"## Fully Comprehensive Findings\n\n{findings_block}",
-        f"### Sources\n{sources_block}",
-    ]
-
-    return "\n\n".join(parts)
-
-
 def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None = None):
     """Compile the researcher `StateGraph` (`ResearcherInputState` -> `ResearcherOutputState`).
 
     Uses `ResearcherState` internally with `Configuration` as `context_schema`.
     Fixed edges connect `START -> researcher`, `researcher_tools -> researcher`,
     `compress_research -> verify_research`, and `verify_research -> END`.
+    Outputs `verified_sections` and `sources_by_id` for rendering at the
+    supervisor handoff.
     The `researcher` node handles routing between
     `"researcher_tools"` (running `tavily_search` in a `ToolNode` with
     `handle_tool_errors=True`) and `"compress_research"`.

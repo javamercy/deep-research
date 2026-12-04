@@ -206,9 +206,9 @@ class Configuration(FrozenBaseModel):
 
     @classmethod
     def from_runtime(
-            cls,
-            runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
-            config: RunnableConfig | None = None,
+        cls,
+        runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
+        config: RunnableConfig | None = None,
     ) -> Configuration:
         """Resolve `Configuration` from runtime context or `RunnableConfig`.
 

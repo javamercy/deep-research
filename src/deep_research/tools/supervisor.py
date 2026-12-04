@@ -219,11 +219,11 @@ class AddResearchTask(FrozenBaseModel):
 class UpdateResearchPlan(FrozenBaseModel):
     """Mutate `<research_plan>` through task updates and emergent additions.
 
-   Include only tasks that need changes in `updates`, providing every field
-   within each update entry and using null for unchanged mutation fields.
-   Use `additions` for new investigative tasks. Related changes in one call
-   succeed or fail together. Treat changes as applied only after confirmation.
-   """
+    Include only tasks that need changes in `updates`, providing every field
+    within each update entry and using null for unchanged mutation fields.
+    Use `additions` for new investigative tasks. Related changes in one call
+    succeed or fail together. Treat changes as applied only after confirmation.
+    """
 
     updates: list[UpdateResearchTask] = Field(
         default_factory=list,

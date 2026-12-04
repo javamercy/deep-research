@@ -13,7 +13,7 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph import MessagesState, add_messages
 
 from deep_research.channels import ValidatedLastValue
-from deep_research.schemas import CompressedResearch, ResearchPlan
+from deep_research.schemas import CompressedResearch, ResearchPlan, ResearchSection, StoredSource
 
 ValidatedResearchPlan = Annotated[ResearchPlan, ValidatedLastValue]
 ValidatedCompressedResearch = Annotated[CompressedResearch, ValidatedLastValue]
@@ -132,29 +132,37 @@ class ResearcherState(TypedDict):
             `compress_research` with assigned finding IDs, wrapped in
             `ValidatedLastValue` to coerce JSON payloads on edits or
             checkpoints.
-        verified_research: Verified Markdown summary with `[source_id]`
-            citations and a `### Sources` list formatted by `verify_research`.
+        verified_sections: Structured findings after verifier updates and
+            removals, rendered at the supervisor handoff.
+        sources_by_id: Retrieved `StoredSource` records keyed by source ID,
+            scoped to this researcher's executed queries and used to validate
+            citations and render the writer's bibliography at the handoff.
     """
 
     researcher_messages: Annotated[Sequence[BaseMessage], add_messages]
     research_topic: str
     researcher_tool_calls: int
     compressed_research: ValidatedCompressedResearch
-    verified_research: str
+    verified_sections: list[ResearchSection]
+    sources_by_id: dict[str, StoredSource]
 
 
 class ResearcherOutputState(TypedDict):
-    """Output schema for `researcher_graph`, exposing only `verified_research`.
+    """Expose verified sections and source records for downstream rendering.
 
     Isolates internal `researcher_messages`, `researcher_tool_calls`, and
     `compressed_research` from `supervisor_graph`.
 
     Attributes:
-        verified_research: Verified, citation-formatted Markdown findings
-            returned as the `ConductResearch` tool observation.
+        verified_sections: Structured findings after verifier updates and
+            removals. The supervisor handoff renders them without citation
+            markers for supervision and with citations for the writer.
+        sources_by_id: Query-scoped source records keyed by source ID, used
+            for citation validation and the writer's bibliography.
     """
 
-    verified_research: str
+    verified_sections: list[ResearchSection]
+    sources_by_id: dict[str, StoredSource]
 
 
 class SupervisorInputState(TypedDict):

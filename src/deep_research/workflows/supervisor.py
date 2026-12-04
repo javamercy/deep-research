@@ -18,7 +18,7 @@ from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import research_plan_to_xml
 from deep_research.openrouter import init_openrouter_model
 from deep_research.prompts.supervisor import SUPERVISOR_SYSTEM_PROMPT, SUPERVISOR_USER_PROMPT
-from deep_research.schemas import ResearchPlan, ResearchTask
+from deep_research.schemas import ResearchPlan, ResearchSection, ResearchTask, StoredSource
 from deep_research.state import (
     ResearcherInputState,
     SupervisorInputState,
@@ -564,6 +564,82 @@ def _format_researcher_message(research_topic: str, prerequisite_context: str) -
     )
 
 
+def _format_verified_research(
+    *,
+    sections: Sequence[ResearchSection],
+    sources_by_id: Mapping[str, StoredSource],
+    include_citations: bool = True,
+    include_sources: bool = True,
+) -> str:
+    """Render verified findings with optional inline citations and bibliography.
+
+    Omit findings with blank statements or no source IDs present in
+    `sources_by_id`, and omit sections with no remaining findings. These
+    checks apply regardless of the rendering flags.
+
+    Preserve section and finding order, strip heading and statement whitespace,
+    and deduplicate each finding's valid source IDs. Order bibliography entries
+    by first source-ID appearance in the findings, even when inline citations
+    are disabled. When no findings remain, return an empty-evidence message
+    without a bibliography. The two rendering flags are independent and both
+    default to true.
+
+    Args:
+        include_citations: Append inline `[source_id]` markers to findings.
+        include_sources: Append the `### Sources` bibliography.
+    """
+    rendered_sections: list[str] = []
+    cited_source_ids: dict[str, None] = {}
+
+    for section in sections:
+        rendered_findings: list[str] = []
+
+        for finding in section.findings:
+            statement = finding.statement.strip()
+            if not statement:
+                continue
+
+            valid_ids = list(
+                dict.fromkeys(
+                    source_id for source_id in finding.source_ids if source_id in sources_by_id
+                )
+            )
+            if not valid_ids:
+                continue
+
+            for source_id in valid_ids:
+                cited_source_ids.setdefault(source_id, None)
+
+            citation_suffix: str = ""
+            if include_citations:
+                markers = "".join(f"[{source_id}]" for source_id in valid_ids)
+                citation_suffix = f" {markers}"
+
+            rendered_findings.append(f"- {statement}{citation_suffix}")
+
+        if rendered_findings:
+            heading = section.heading.strip()
+            rendered_sections.append(f"### {heading}\n\n" + "\n".join(rendered_findings))
+
+    if not rendered_sections:
+        return (
+            "## Fully Comprehensive Findings\n\n"
+            "No verified findings were supported by the retrieved sources."
+        )
+
+    findings_block = "\n\n".join(rendered_sections)
+    parts = [f"## Fully Comprehensive Findings\n\n{findings_block}"]
+
+    if include_sources:
+        sources_block = "\n".join(
+            f"- [{source_id}] {sources_by_id[source_id].title}: {sources_by_id[source_id].url}"
+            for source_id in cited_source_ids
+        )
+        parts.append(f"### Sources\n{sources_block}")
+
+    return "\n\n".join(parts)
+
+
 def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None = None):
     """Build and compile the supervisor workflow graph.
 
@@ -606,19 +682,21 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
         """Execute a single delegated research task via `researcher_graph`.
 
         Invoked per `Send` from `supervisor_tools` with `task_input`, forwarding `config`
-        so runtime configuration and `BaseStore` propagate to the subgraph. Falls back to
-        an error string if `verified_research` is absent from the subgraph output.
+        so runtime configuration and `BaseStore` propagate to the subgraph. Requires
+        `verified_sections` and `sources_by_id` in the subgraph output. Renders the
+        same findings with inline citations and a bibliography for the writer, and
+        without either for the supervisor's task-prefixed observation.
 
         Because `compressed_researches` uses `operator.add` and `supervisor_messages` uses
-        `add_messages`, only the single `(research_topic, verified_research)` tuple and
+        `add_messages`, only the single `(research_topic, writer_research)` tuple and
         matching `ToolMessage` for `task_input["tool_call_id"]` are returned.
 
         Args:
             task_input: Per-task delegation payload from `supervisor_tools`.
 
         Returns:
-            A partial state update appending the result to `compressed_researches` and
-            its `ToolMessage` observation to `supervisor_messages`.
+            A partial state update appending cited Markdown to `compressed_researches`
+            and the citation-free `ToolMessage` observation to `supervisor_messages`.
         """
         message = _format_researcher_message(
             task_input["research_topic"], task_input["prerequisite_context"]
@@ -627,13 +705,25 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
             researcher_messages=[HumanMessage(content=message)],
             research_topic=task_input["research_topic"],
         )
+
         output = await researcher_graph.ainvoke(state, config=config)
-        verified_research = output.get("verified_research", "Error occurred in researcher agent")
+
+        writer_research = _format_verified_research(
+            sections=output["verified_sections"],
+            sources_by_id=output["sources_by_id"],
+        )
+        supervisor_findings = _format_verified_research(
+            sections=output["verified_sections"],
+            sources_by_id=output["sources_by_id"],
+            include_citations=False,
+            include_sources=False,
+        )
+
         return {
-            "compressed_researches": [(state["research_topic"], verified_research)],
+            "compressed_researches": [(state["research_topic"], writer_research)],
             "supervisor_messages": [
                 ToolMessage(
-                    content=f"Task `{task_input['task_id']}` findings:\n\n{verified_research}",
+                    content=f"## Task `{task_input['task_id']}`\n\n{supervisor_findings}",
                     name=task_input["tool_name"],
                     tool_call_id=task_input["tool_call_id"],
                 )
@@ -641,12 +731,15 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
         }
 
     # pyrefly: ignore [bad-specialization]
-    builder = StateGraph(
+    builder = StateGraph[
+        SupervisorState,
+        Configuration,
+        SupervisorInputState,
+        SupervisorOutputState,
+    ](
         SupervisorState,
         context_schema=Configuration,
-        # pyrefly: ignore [bad-argument-type]
         input_schema=SupervisorInputState,
-        # pyrefly: ignore [bad-argument-type]
         output_schema=SupervisorOutputState,
     )
 
