@@ -74,33 +74,46 @@ class ResearchComplete(FrozenBaseModel):
 
 
 class UpdateResearchTask(FrozenBaseModel):
-    """Sparse-diff patch for a single existing non-terminal task in `<research_plan>`.
+    """Patch one existing non-terminal task in `<research_plan>`.
 
-    Include only the fields that need to change (`status`, `objective`,
-    `success_criteria`, or `depends_on`). Completed and canceled tasks cannot
-    be modified.
+    Provide every field. Use null for unchanged mutation fields, and set at
+    least one of status, objective, success_criteria, or depends_on to a
+    non-null value. Completed and canceled tasks cannot be modified.
     """
 
-    task_id: str = Field(description="Exact ID of the existing task in <research_plan> to update.")
+    task_id: str = Field(
+        description="Exact ID of the existing non-terminal task in <research_plan>."
+    )
     status: TaskStatus | None = Field(
-        default=None,
-        description="Optional new status: 'pending', 'in_progress', 'completed', or 'cancelled'.",
+        description=(
+            "New status: 'pending', 'in_progress', 'completed', or 'cancelled'. "
+            "Set null to preserve the current status."
+        )
     )
     objective: str | None = Field(
-        default=None,
-        description="Optional revised investigative objective incorporating new discoveries.",
+        description=(
+            "Revised investigative objective incorporating new discoveries. "
+            "Set null to preserve the current objective."
+        ),
     )
     success_criteria: str | None = Field(
-        default=None,
-        description="Optional revised verifiable plain-prose success criteria.",
+        description=(
+            "Revised verifiable plain-prose success criteria. "
+            "Set null to preserve the current success criteria."
+        ),
     )
     depends_on: list[str] | None = Field(
-        default=None,
-        description="Optional replacement list of prerequisite task IDs (for example, after removing a cancelled dependency).",
+        description=(
+            "Replacement prerequisite task IDs. Set null to preserve the current "
+            "dependencies, or [] to remove every prerequisite."
+        ),
     )
     reason: str | None = Field(
-        default=None,
-        description="Concise justification grounded in findings or <research_brief>; required when cancelling or revising objective, success_criteria, or depends_on.",
+        description=(
+            "Non-blank justification grounded in findings or <research_brief> "
+            "when cancelling or revising objective, success_criteria, or depends_on. "
+            "For other status-only changes, this may be null."
+        ),
     )
 
     @field_validator("task_id")
@@ -204,12 +217,13 @@ class AddResearchTask(FrozenBaseModel):
 
 
 class UpdateResearchPlan(FrozenBaseModel):
-    """Mutate `<research_plan>` via sparse updates and emergent task additions.
+    """Mutate `<research_plan>` through task updates and emergent additions.
 
-    Use `updates` to change task statuses or revise pending/in-progress task
-    definitions, and `additions` to append newly needed tasks. Do not treat any
-    mutation as applied until confirmed by the tool observation.
-    """
+   Include only tasks that need changes in `updates`, providing every field
+   within each update entry and using null for unchanged mutation fields.
+   Use `additions` for new investigative tasks. Related changes in one call
+   succeed or fail together. Treat changes as applied only after confirmation.
+   """
 
     updates: list[UpdateResearchTask] = Field(
         default_factory=list,
