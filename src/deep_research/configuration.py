@@ -149,12 +149,12 @@ class Configuration(FrozenBaseModel):
     )
     compression_llm_config: LLMModelConfig = LLMModelConfig(
         model=LLMModel.DEEPSEEK_V4_1_FLASH,
-        reasoning_effort="high",
+        reasoning_effort="low",
         max_output_tokens=64_000,
     )
     research_verifier_llm_config: LLMModelConfig = LLMModelConfig(
         model=LLMModel.DEEPSEEK_V4_1_FLASH,
-        reasoning_effort="high",
+        reasoning_effort="low",
         max_output_tokens=64_000,
     )
     supervisor_llm_config: LLMModelConfig = LLMModelConfig(
@@ -206,9 +206,9 @@ class Configuration(FrozenBaseModel):
 
     @classmethod
     def from_runtime(
-        cls,
-        runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
-        config: RunnableConfig | None = None,
+            cls,
+            runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
+            config: RunnableConfig | None = None,
     ) -> Configuration:
         """Resolve `Configuration` from runtime context or `RunnableConfig`.
 

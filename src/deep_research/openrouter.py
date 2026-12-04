@@ -22,7 +22,9 @@ def init_openrouter_model(
     `openrouter_provider` with `ignored_providers` excluded and
     `require_parameters=True`, sets `reasoning={"effort": ...}` only when
     `reasoning_effort` is not `None`, disables internal client retries
-    (`max_retries=0`), and forwards `session_id` only when provided.
+    (`max_retries=0`), and forwards `session_id` only when provided. Enables
+    response streaming with a 60-second network inactivity timeout;
+    `invoke` and `ainvoke` still return the complete response.
 
     Args:
         llm_config: Per-role model and provider configuration.
@@ -40,10 +42,16 @@ def init_openrouter_model(
         model=llm_config.model.value,
         temperature=llm_config.temperature,
         max_completion_tokens=llm_config.max_output_tokens,
-        openrouter_provider={"ignore": llm_config.ignored_providers, "require_parameters": True},
+        openrouter_provider={
+            "ignore": llm_config.ignored_providers,
+            "require_parameters": True,
+            "allow_fallbacks": True,
+        },
         reasoning=reasoning,
+        streaming=True,
         max_retries=0,
         **session_kwargs,
+        request_timeout=60_000,
     )
 
 
