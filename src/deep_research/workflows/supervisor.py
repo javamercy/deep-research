@@ -2,9 +2,9 @@
 
 import logging
 from collections.abc import Sequence
-from typing import Literal, TypedDict, cast
+from typing import Literal, TypedDict
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_config
 from langgraph.constants import START
@@ -46,9 +46,9 @@ class _ResearchTaskInput(TypedDict):
 
 
 async def supervisor(
-        state: SupervisorState,
-        runtime: Runtime[Configuration],
-        tools: Sequence[type[BaseModel]],
+    state: SupervisorState,
+    runtime: Runtime[Configuration],
+    tools: Sequence[type[BaseModel]],
 ) -> Command[Literal["supervisor_tools", "__end__"]]:
     """Plan the next research delegations, plan status updates, or completion.
 
@@ -80,8 +80,8 @@ async def supervisor(
     messages = [
         SystemMessage(
             content=SUPERVISOR_SYSTEM_PROMPT.format(
-                date=get_today_str(),
-                max_concurrent_research_threads=configuration.max_concurrent_research_threads,
+                date=get_today_str(configuration.as_of),
+                max_concurrent_researchers=configuration.max_concurrent_researchers,
                 max_researcher_iterations=configuration.max_supervisor_iterations,
             )
         ),
@@ -105,44 +105,91 @@ async def supervisor(
 
 
 async def supervisor_tools(
-        state: SupervisorState, config: RunnableConfig
+    state: SupervisorState,
+    runtime: Runtime[Configuration],
 ) -> Command[Literal["supervisor", "__end__"]]:
     """Process the supervisor's plan updates, researcher delegations, and completion signal.
 
-    Reads the trailing `AIMessage` from `supervisor_messages` and the current
-    `research_plan` from state. Applies any `UpdateResearchPlan` task status updates first
-    and records their `ToolMessage` acknowledgements. Unless `ResearchComplete` was also
-    called, dispatches each `ConductResearch` call to `run_researcher` via `Send`
-    (`max_concurrent_research_threads` is not enforced).
+    Reads the trailing `AIMessage` from `supervisor_messages`, `supervisor_iterations`,
+    and the current `research_plan` from state. When the trailing `AIMessage` contains no
+    tool calls, routes to `__end__` if `max_supervisor_iterations` has been reached or
+    appends a corrective `HumanMessage` prompting the supervisor to invoke a tool and
+    routes back to `supervisor`.
 
-    Because `supervisor_messages` uses `add_messages`, only the new `ToolMessage` entries
-    are returned, while `research_plan` replaces the prior plan.
+    Otherwise applies any `UpdateResearchPlan` task status updates first and records their
+    `ToolMessage` acknowledgements, plus error `ToolMessage` replies for unrecognized tool
+    names. Unless `ResearchComplete` was also called, enforces
+    `configuration.max_concurrent_researchers` by dispatching at most that many
+    `ConductResearch` calls to `run_researcher` via `Send` and returning deferred
+    `ToolMessage` replies for excess calls so the supervisor can schedule them in a later
+    wave.
+
+    Because `supervisor_messages` uses `add_messages`, only the newly created messages are
+    returned, while `research_plan` replaces the prior plan.
 
     Returns:
-        A `Command` routing to `__end__` with updated `research_plan` when
-        `ResearchComplete` is present (skipping any `ConductResearch` calls), to a list of
-        `Send("run_researcher", ...)` tasks with `research_plan` and `supervisor_messages`
-        when `ConductResearch` calls are present, or back to `supervisor` with
-        `research_plan` and `supervisor_messages`.
+        A `Command` routing to `__end__` when `ResearchComplete` is present (skipping any
+        `ConductResearch` calls) or when a zero-tool-call turn hits the iteration cap, to
+        a bounded list of `Send("run_researcher", ...)` tasks with `research_plan` and
+        `supervisor_messages` when allowed `ConductResearch` calls are present, or back to
+        `supervisor` with feedback/acknowledgement messages.
 
     Raises:
+        ValueError: If the trailing message in `supervisor_messages` is not an `AIMessage`.
         Exception: Logs and re-raises any error during tool-call parsing or task-update
             validation.
     """
-    # TODO: Exception handling for tool execution failures, including logging and fallback strategies
+    last_message = state["supervisor_messages"][-1]
+    if not isinstance(last_message, AIMessage):
+        raise ValueError("Expected an AIMessage before supervisor tool execution.")
 
-    supervisor_messages = state["supervisor_messages"]
-    last_message = cast("AIMessage", supervisor_messages[-1])
-
+    config = get_config()
+    configuration = Configuration.from_runtime(runtime, config)
     tool_calls = last_message.tool_calls
-    research_complete = any(call["name"] == "ResearchComplete" for call in tool_calls)
 
+    if not tool_calls:
+        if state.get("supervisor_iterations", 0) >= configuration.max_supervisor_iterations:
+            logger.warning(
+                "Supervisor returned no tool calls at max_supervisor_iterations=%d; ending.",
+                configuration.max_supervisor_iterations,
+            )
+            return Command(goto="__end__")
+
+        logger.warning(
+            "Supervisor returned no tool calls; prompting to invoke a tool or ResearchComplete."
+        )
+        return Command(
+            goto="supervisor",
+            update={
+                "supervisor_messages": [
+                    HumanMessage(
+                        content=(
+                            "No tool calls were issued. Continue by calling `ConductResearch` "
+                            "to investigate remaining gaps, `UpdateResearchPlan` to update task "
+                            "statuses, or `ResearchComplete` if the research plan is fully "
+                            "addressed."
+                        )
+                    )
+                ]
+            },
+        )
+
+    research_complete = any(call["name"] == "ResearchComplete" for call in tool_calls)
     tool_messages: list[ToolMessage] = []
 
     try:
-        update_plan_calls, conduct_research_calls = _extract_tool_calls_from_supervisor_message(
-            tool_calls
-        )
+        update_plan_calls = [
+            tool_call for tool_call in tool_calls if tool_call["name"] == "UpdateResearchPlan"
+        ]
+        conduct_research_calls = [
+            tool_call for tool_call in tool_calls if tool_call["name"] == "ConductResearch"
+        ]
+        unknown_calls = [
+            tool_call
+            for tool_call in tool_calls
+            if tool_call["name"]
+            not in {"UpdateResearchPlan", "ConductResearch", "ResearchComplete"}
+        ]
 
         all_updates: list[UpdateResearchTask] = []
         for tool_call in update_plan_calls:
@@ -153,7 +200,21 @@ async def supervisor_tools(
                 ToolMessage(
                     content=f"Updated {len(tool_call['args']['tasks'])} tasks in research plan",
                     name=tool_call["name"],  # UpdateResearchPlan
-                    tool_call_id=tool_call["id"],
+                    tool_call_id=tool_call["id"] or "",
+                )
+            )
+
+        for tool_call in unknown_calls:
+            logger.warning("Supervisor called unknown tool: %s", tool_call["name"])
+            tool_messages.append(
+                ToolMessage(
+                    content=(
+                        f"Unknown tool '{tool_call['name']}'. Use only `ConductResearch`, "
+                        "`UpdateResearchPlan`, or `ResearchComplete`."
+                    ),
+                    name=tool_call["name"],
+                    tool_call_id=tool_call["id"] or "",
+                    status="error",
                 )
             )
 
@@ -166,34 +227,52 @@ async def supervisor_tools(
             )
 
         if conduct_research_calls:
-            sends = [
-                Send(
-                    "run_researcher",
-                    _ResearchTaskInput(
-                        research_topic=tool_call["args"]["research_topic"],
-                        tool_call_id=tool_call["id"] or "",
-                        tool_name=tool_call["name"],
-                    ),
+            max_concurrent = max(0, configuration.max_concurrent_researchers)
+            allowed_conduct_calls = conduct_research_calls[:max_concurrent]
+            deferred_conduct_calls = conduct_research_calls[max_concurrent:]
+
+            if deferred_conduct_calls:
+                logger.warning(
+                    "Deferred %d ConductResearch call(s) exceeding max_concurrent_researchers=%d.",
+                    len(deferred_conduct_calls),
+                    max_concurrent,
                 )
-                for tool_call in conduct_research_calls
-            ]
-            return Command(
-                goto=sends,
-                update={
-                    "research_plan": research_plan,
-                    "supervisor_messages": tool_messages,
-                },
-            )
+                for tool_call in deferred_conduct_calls:
+                    tool_messages.append(
+                        ToolMessage(
+                            content=(
+                                f"Deferred: concurrency limit is {max_concurrent} parallel "
+                                "researchers per iteration. Schedule this research assignment "
+                                "in the next wave if still needed."
+                            ),
+                            name=tool_call["name"],
+                            tool_call_id=tool_call["id"] or "",
+                        )
+                    )
+
+            if allowed_conduct_calls:
+                sends = [
+                    Send(
+                        "run_researcher",
+                        _ResearchTaskInput(
+                            research_topic=tool_call["args"]["research_topic"],
+                            tool_call_id=tool_call["id"] or "",
+                            tool_name=tool_call["name"],
+                        ),
+                    )
+                    for tool_call in allowed_conduct_calls
+                ]
+                return Command(
+                    goto=sends,
+                    update={
+                        "research_plan": research_plan,
+                        "supervisor_messages": tool_messages,
+                    },
+                )
 
     except Exception as e:
         logger.error(f"Error during supervisor tool execution {e}")
         raise
-
-    if research_complete:
-        return Command(
-            goto="__end__",
-            update={"research_plan": research_plan},
-        )
 
     return Command(
         goto="supervisor",
@@ -205,7 +284,7 @@ async def supervisor_tools(
 
 
 def _apply_task_updates(
-        plan: ResearchPlan, task_updates: Sequence[UpdateResearchTask]
+    plan: ResearchPlan, task_updates: Sequence[UpdateResearchTask]
 ) -> ResearchPlan:
     """Return a copy of `plan` with task statuses updated from `task_updates`.
 
@@ -230,25 +309,6 @@ def _apply_task_updates(
     )
 
 
-def _extract_tool_calls_from_supervisor_message(
-        tool_calls: list[ToolCall],
-) -> tuple[list[ToolCall], list[ToolCall]]:
-    """Partition supervisor tool calls into plan updates and research delegations.
-
-    Preserves relative order within each list and ignores other tool calls such as
-    `ResearchComplete`, returning `(update_plan_calls, conduct_research_calls)`.
-    """
-    update_plan_calls = [
-        tool_call for tool_call in tool_calls if tool_call["name"] == "UpdateResearchPlan"
-    ]
-
-    conduct_research_calls = [
-        tool_call for tool_call in tool_calls if tool_call["name"] == "ConductResearch"
-    ]
-
-    return update_plan_calls, conduct_research_calls
-
-
 def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None = None):
     """Build and compile the supervisor workflow graph.
 
@@ -258,7 +318,7 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
     node and binds `ConductResearch`, `UpdateResearchPlan`, and `ResearchComplete` to
     `supervisor`. Fixed edges connect `START` to `supervisor` and `run_researcher` back
     to `supervisor`; `supervisor` and `supervisor_tools` drive dynamic routing (including
-    `Send` fan-out to `run_researcher`) and termination via `Command`.
+    bounded `Send` fan-out to `run_researcher`) and termination via `Command`.
 
     Args:
         checkpointer: Checkpointer for state persistence, or `None` when supplied by the
@@ -278,14 +338,14 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
     researcher_graph = build_researcher_graph(checkpointer=None, store=store)
 
     async def supervisor_node(
-            state: SupervisorState,
-            runtime: Runtime[Configuration],
+        state: SupervisorState,
+        runtime: Runtime[Configuration],
     ) -> Command[Literal["supervisor_tools", "__end__"]]:
         return await supervisor(state, runtime, tools)
 
     async def run_researcher_node(
-            task_input: _ResearchTaskInput,
-            config: RunnableConfig,
+        task_input: _ResearchTaskInput,
+        config: RunnableConfig,
     ) -> dict:
         """Execute a single delegated research task via `researcher_graph`.
 
@@ -332,7 +392,11 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
     )
 
     builder.add_node("supervisor", supervisor_node)
-    builder.add_node("supervisor_tools", supervisor_tools)
+    builder.add_node(
+        "supervisor_tools",
+        supervisor_tools,
+        destinations=("supervisor", "run_researcher", "__end__"),
+    )
     # LangGraph infers the Send payload schema from the node annotation at runtime.
     # Pyrefly checks the node against SupervisorState instead.
     builder.add_node("run_researcher", run_researcher_node)  # pyrefly: ignore [bad-argument-type]

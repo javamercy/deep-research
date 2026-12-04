@@ -91,8 +91,9 @@ class Configuration(FrozenBaseModel):
         max_structured_output_retries: Retry attempts for structured LLM calls.
         allow_clarification: Whether scoping may pause to ask the user a
             clarifying question.
-        max_concurrent_research_threads: Concurrency limit advertised to the
-            supervisor prompt.
+        max_concurrent_researchers: Maximum number of parallel researchers
+            dispatched per supervisor iteration (advertised in the prompt and
+            enforced in `supervisor_tools`).
         max_supervisor_iterations: Maximum supervisor delegation turns.
         max_researcher_tool_calls: Maximum tool calls allowed per researcher.
         max_researcher_tool_calls_per_turn: Maximum tool calls executed in a
@@ -116,7 +117,7 @@ class Configuration(FrozenBaseModel):
     as_of: date | None = None
     max_structured_output_retries: int = 3
     allow_clarification: bool = True
-    max_concurrent_research_threads: int = 5
+    max_concurrent_researchers: int = 5
     max_supervisor_iterations: int = 5
     max_researcher_tool_calls: int = 5
     max_researcher_tool_calls_per_turn: int = 2

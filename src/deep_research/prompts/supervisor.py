@@ -6,7 +6,7 @@ All templates are formatted with `str.format(...)` by the `supervisor` node in
 
 - `SUPERVISOR_SYSTEM_PROMPT`: Instructs the supervisor to manage plan task
   statuses, delegate parallel research, and signal completion. Requires
-  `{date}`, `{max_concurrent_research_threads}`, and
+  `{date}`, `{max_concurrent_researchers}`, and
   `{max_researcher_iterations}` (populated from
   `Configuration.max_supervisor_iterations`). Expects tool calls from
   `ConductResearch`, `UpdateResearchPlan` (`status` updates by `task_id`), and
@@ -63,7 +63,7 @@ Do not mark a task completed solely because:
 
 "<parallel_research>
 - You can break down the research tasks into smaller sub-topics and assign them to specialized sub-agents using the ConductResearch tool.
-- When you identify multiple independent sub-topics that can be explored simultaneously, make multiple ConductResearch tool calls in a single response to enable parallel research execution. This is more efficient than sequential research for comparative or multi-faceted questions. Use at most {max_concurrent_research_threads} parallel agents per iteration.
+- When you identify multiple independent sub-topics that can be explored simultaneously, make multiple ConductResearch tool calls in a single response to enable parallel research execution. This is more efficient than sequential research for comparative or multi-faceted questions. Use at most {max_concurrent_researchers} parallel agents per iteration.
 <parallel_research>
 
 <hard_limits>
