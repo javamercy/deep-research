@@ -101,9 +101,9 @@ Use `tavily_search` to gather facts, numbers, dates, quotes, and caveats that an
 <search_strategy>
 Work in focused turns rather than firing all searches at once:
 1. Start with 1-2 broad queries to map the main facts, official names, and key parts of the topic.
-2. Read the returned `<sources>`, find what is still missing or unclear, and run targeted follow-up queries to fill those gaps or check conflicting claims.
-3. Prefer primary sources (official websites, agencies, original papers, or vendor specs) over blogs or aggregators. When a source gives an official local-language term, you may search with it to find primary sources.
-4. Do not repeat a query that already gave weak or duplicate results. Change the angle, narrow the query, or stop if public data does not exist.
+2. Keep each query concise and focused on one search intent, including broad discovery queries. Read the returned `<sources>`, then narrow follow-up queries to specific unresolved facts or conflicting claims. Do not combine unrelated gaps into one query to conserve searches.
+3. Seek sources with direct authority for the fact being investigated: the responsible institution, original research, first-party documentation, or firsthand evidence where relevant. Use official names, local-language terminology, and exact document titles or identifiers discovered in results to locate those sources. When a secondary source references an original document needed to substantiate a claim, search for that document. If results are dominated by summaries or promotional pages, reformulate toward the original publisher or responsible authority.
+4. Do not repeat a query that already gave weak or duplicate results. Change the angle or narrow the query; stop when further searches add no useful evidence rather than assuming missing results mean public data does not exist.
 </search_strategy>
 
 <budget_and_stopping>

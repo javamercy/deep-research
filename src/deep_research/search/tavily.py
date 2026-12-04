@@ -12,6 +12,7 @@ from deep_research.schemas import TavilySearchResult
 _TRACKING_PARAM_PREFIXES = ("utm_",)
 _TRACKING_PARAMS = frozenset({"gclid", "fbclid", "msclkid", "igshid", "mc_cid", "mc_eid"})
 _DEFAULT_PORTS = frozenset({80, 443})
+_MAX_TITLE_WORDS = 30
 
 
 @lru_cache(maxsize=1)
@@ -135,6 +136,8 @@ def _deduplicate_and_map_search_results(search_results: list[dict]) -> list[Tavi
     Keeps the first occurrence of each normalized URL (preserving Tavily's
     relevance rank) and sets `id` to the first 8 hex characters of the
     SHA-256 digest of the normalized URL while preserving the original `url`.
+    Keeps only the first 30 whitespace-delimited title words, joined by single
+    spaces, before downstream processing or storage. Evidence content is unchanged.
 
     Args:
         search_results: Raw result dictionaries from a Tavily API response.
@@ -156,7 +159,7 @@ def _deduplicate_and_map_search_results(search_results: list[dict]) -> list[Tavi
                 TavilySearchResult(
                     id=url_digest[:8],
                     url=url,
-                    title=result.get("title", ""),
+                    title=" ".join(result.get("title", "").split()[:_MAX_TITLE_WORDS]),
                     content=result.get("content", ""),
                     score=result.get("score", 0.0),
                     raw_content=result.get("raw_content", None),
