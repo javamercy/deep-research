@@ -5,6 +5,8 @@ from typing import Final, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from deep_research.markdown import has_top_level_major_heading
+
 # =============================================================================
 # Base
 # =============================================================================
@@ -527,34 +529,227 @@ class CompressedResearchReview(FrozenBaseModel):
 # Writer
 # =============================================================================
 
-
-class FinalReportIssue(FrozenBaseModel):
-    """Single verification issue in `<final_report>` with a concrete fix grounded in `<findings>`."""
-
-    section: str = Field(
-        description="The heading or location in <final_report> where the issue was found."
-    )
-    description: str = Field(
-        description="Specific explanation of what is missing, ungrounded, misattributed, contradictory, or redundant in the report."
-    )
-    fix_suggestion: str = Field(
-        description="Concrete, actionable suggestion for how the writer can fix this issue using <findings>."
-    )
+_ATX_HEADING_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^#{1,6}\s+")
 
 
-class FinalReportReview(FrozenBaseModel):
-    """Verification audit of `<final_report>` against `<research_question>` and `<findings>`.
+def _validate_report_id(value: str, field_name: str) -> str:
+    """Strip whitespace and require a non-empty whitespace-free report identifier."""
+    cleaned = value.strip()
+    if not cleaned or any(char.isspace() for char in cleaned):
+        raise ValueError(f"{field_name} {value!r} must be non-empty and contain no whitespace.")
+    return cleaned
 
-    Approve with `issues` set to `null` when all audit dimensions pass, or
-    reject with concrete, evidence-grounded issues requiring revision.
+
+def _validate_report_heading(value: str, field_name: str) -> str:
+    """Normalize a plain single-line heading, stripping any accidental ATX prefix."""
+    cleaned = _ATX_HEADING_PREFIX_RE.sub("", value.strip()).strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} must be non-empty.")
+    if "\n" in cleaned or "\r" in cleaned:
+        raise ValueError(f"{field_name} must be a single line.")
+    return cleaned
+
+
+def _validate_report_body(value: str, *, allow_empty: bool = False) -> str:
+    """Strip body Markdown and reject accidental top-level `h1` or `h2` headings."""
+    cleaned = value.strip()
+    if not allow_empty and not cleaned:
+        raise ValueError("Section body must be non-empty.")
+    if cleaned and has_top_level_major_heading(cleaned):
+        raise ValueError(
+            "Section body/lead must not contain top-level `#` or `##` headings; "
+            "use `###` for subsections or `insertions` for new top-level sections."
+        )
+    return cleaned
+
+
+class ReportSection(FrozenBaseModel):
+    """Single top-level section of a parsed draft report.
+
+    Attributes:
+        id: Deterministic sequential section identifier (`"s1"`, `"s2"`, ...).
+        heading: Plain section heading text without leading `## `.
+        body: Raw Markdown section body containing inline `[source_id]` tags.
     """
 
-    approved: bool = Field(
+    id: str
+    heading: str
+    body: str
+
+
+class Report(FrozenBaseModel):
+    """Structured Markdown-backed representation of a draft report.
+
+    Attributes:
+        title: Plain report title without leading `# `, or `""` if omitted.
+        lead: Introductory Markdown before the first top-level section, or `""`.
+        sections: Ordered top-level sections indexed sequentially by `id`.
+    """
+
+    title: str
+    lead: str
+    sections: list[ReportSection]
+
+
+class ReportSectionUpdate(FrozenBaseModel):
+    """Replacement heading and/or body for one existing `<section id="...">` in `<report>`.
+
+    Emit only for sections that require revision, setting unchanged fields to `null`.
+    """
+
+    section_id: str = Field(
+        description='Exact `id` attribute of the existing `<section id="...">` in `<report>` (for example `"s1"`, `"s2"`).'
+    )
+    heading: str | None = Field(
+        description="Updated plain heading text without `## `, or `null` to keep the existing heading unchanged."
+    )
+    body: str | None = Field(
         description=(
-            "True if the final report successfully synthesizes all research findings into a comprehensive, accurate, and well-structured report. "
-            "False only if one or more issues were identified that require revision."
+            "Updated Markdown section body preserving accurate facts and valid 8-character `[source_id]` tags. "
+            "Use `###`/`####` for subsections and never include top-level `# ` or `## ` headings. "
+            "Set to `null` to keep the existing body unchanged."
         )
     )
-    issues: list[FinalReportIssue] | None = Field(
-        description="List of all identified issues in the final report. Null when approved is True."
+
+    @field_validator("section_id")
+    @classmethod
+    def validate_section_id(cls, value: str) -> str:
+        """Require a non-empty whitespace-free section identifier."""
+        return _validate_report_id(value, "section_id")
+
+    @field_validator("heading")
+    @classmethod
+    def validate_heading(cls, value: str | None) -> str | None:
+        """Normalize non-null replacement headings and reject empty or multiline text."""
+        if value is None:
+            return None
+        return _validate_report_heading(value, "heading")
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str | None) -> str | None:
+        """Validate non-null replacement bodies against empty text and top-level headings."""
+        if value is None:
+            return None
+        return _validate_report_body(value, allow_empty=False)
+
+    @model_validator(mode="after")
+    def validate_non_empty_update(self) -> Self:
+        """Reject no-op section updates where both `heading` and `body` are `null`."""
+        if self.heading is None and self.body is None:
+            raise ValueError(
+                "At least one of heading or body must be non-null in ReportSectionUpdate."
+            )
+        return self
+
+
+class ReportSectionInsertion(FrozenBaseModel):
+    """New top-level section to insert into `<report>` immediately after an anchor ID."""
+
+    after_section_id: str = Field(
+        description='Existing `<section id="...">` to insert immediately after (for example `"s2"`), or `"s0"` to insert before the first section.'
     )
+    heading: str = Field(description="Plain heading text for the new section without `## `.")
+    body: str = Field(
+        description=(
+            "Markdown body for the new section with valid 8-character `[source_id]` citations. "
+            "Use `###`/`####` for subsections and never include top-level `# ` or `## ` headings."
+        )
+    )
+
+    @field_validator("after_section_id")
+    @classmethod
+    def validate_after_section_id(cls, value: str) -> str:
+        """Require a non-empty whitespace-free anchor identifier."""
+        return _validate_report_id(value, "after_section_id")
+
+    @field_validator("heading")
+    @classmethod
+    def validate_heading(cls, value: str) -> str:
+        """Normalize the inserted heading and reject empty or multiline text."""
+        return _validate_report_heading(value, "heading")
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str) -> str:
+        """Validate the inserted body against empty text and top-level headings."""
+        return _validate_report_body(value, allow_empty=False)
+
+
+class ReportReview(FrozenBaseModel):
+    """Sparse verification patch for `<report>` leaving accurate content untouched.
+
+    Return `title=null`, `lead=null`, and empty `updates`, `removals`, and
+    `insertions` lists when the entire report passes audit. Otherwise emit only
+    the targeted changes needed.
+    """
+
+    title: str | None = Field(
+        description="Replacement plain title without `# `, or `null` to keep the existing title unchanged."
+    )
+    lead: str | None = Field(
+        description=(
+            'Replacement introductory Markdown before the first section (use `""` to delete the lead), '
+            "or `null` to keep the existing lead unchanged. Never include top-level `# ` or `## ` headings."
+        )
+    )
+    updates: list[ReportSectionUpdate] = Field(
+        description="Targeted updates to existing sections (`[]` if none)."
+    )
+    removals: list[str] = Field(
+        description="Exact `id`s of existing sections to delete, such as a stray `Sources` section (`[]` if none)."
+    )
+    insertions: list[ReportSectionInsertion] = Field(
+        description="New top-level sections to insert at specified anchors (`[]` if none)."
+    )
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str | None) -> str | None:
+        """Normalize non-null replacement titles and reject empty or multiline text."""
+        if value is None:
+            return None
+        return _validate_report_heading(value, "title")
+
+    @field_validator("lead")
+    @classmethod
+    def validate_lead(cls, value: str | None) -> str | None:
+        """Validate non-null replacement leads, allowing `""` to remove the lead."""
+        if value is None:
+            return None
+        return _validate_report_body(value, allow_empty=True)
+
+    @field_validator("removals")
+    @classmethod
+    def validate_removals(cls, value: list[str]) -> list[str]:
+        """Validate removal IDs and reject duplicates."""
+        cleaned = [_validate_report_id(section_id, "removal section_id") for section_id in value]
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("Duplicate section_id in removals; list each removed section once.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_patch_consistency(self) -> Self:
+        """Ensure updates, removals, and insertion anchors do not conflict."""
+        updated_ids: set[str] = set()
+        for update in self.updates:
+            if update.section_id in updated_ids:
+                raise ValueError(
+                    f"Duplicate update for section_id {update.section_id!r}; emit at most one update per section."
+                )
+            updated_ids.add(update.section_id)
+
+        removed_ids = set(self.removals)
+        overlap = updated_ids & removed_ids
+        if overlap:
+            raise ValueError(f"Sections cannot be both updated and removed: {sorted(overlap)}.")
+
+        bad_anchors = {
+            ins.after_section_id for ins in self.insertions if ins.after_section_id in removed_ids
+        }
+        if bad_anchors:
+            raise ValueError(
+                f"insertions cannot anchor after removed sections: {sorted(bad_anchors)}."
+            )
+
+        return self

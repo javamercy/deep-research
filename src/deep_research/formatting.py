@@ -12,8 +12,8 @@ from xml.etree import ElementTree
 
 from deep_research.schemas import (
     CompressedResearch,
-    FinalReportReview,
     ProcessedSearchResult,
+    Report,
     ResearchPlan,
     StoredSource,
     TavilySearchResult,
@@ -201,34 +201,34 @@ def compressed_research_to_xml(research: CompressedResearch) -> str:
     return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
 
 
-def final_report_review_to_xml(review: FinalReportReview) -> str:
-    """Serialize a `FinalReportReview` into a `<report_review>` XML string.
+def report_to_xml(report: Report) -> str:
+    """Serialize a `Report` into an indented `<report>` XML string for auditing.
 
-    Omits `approved` from the output. When `review.issues` is `None`, returns
-    `"<report_review></report_review>"` with no `<issues>` element; otherwise
-    preserves issue order inside an indented `<issues>` list of `<issue>`
-    elements (`<section>`, `<description>`, `<fix_suggestion>`).
+    Preserves section order and renders `<title>`, `<lead id="s0">`, and
+    `<sections>` with each `<section id="...">` containing `<heading>` and
+    `<body>`. Empty elements use explicit opening and closing tags.
 
-    Element text is XML-escaped by `ElementTree` for insertion into writer
-    revision prompts.
+    Element text and attributes are XML-escaped by `ElementTree`, with no
+    prompt-injection sanitization; callers pair `<report>` tags with
+    `<data_boundaries>` instructions to isolate untrusted content.
 
     Args:
-        review: Reviewer output containing any identified report issues.
+        report: Parsed draft `Report` with deterministic section IDs.
 
     Returns:
-        XML string rooted at `<report_review>` using explicit closing tags.
+        Indented XML string rooted at `<report>` using explicit closing tags.
     """
-    root = ElementTree.Element("report_review")
-    if review.issues is None:
-        return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    root = ElementTree.Element("report")
+    ElementTree.SubElement(root, "title").text = report.title
+    ElementTree.SubElement(root, "lead", attrib={"id": "s0"}).text = report.lead
 
-    issues_element = ElementTree.SubElement(root, "issues")
-
-    for issue in review.issues:
-        issue_element = ElementTree.SubElement(issues_element, "issue")
-        ElementTree.SubElement(issue_element, "section").text = issue.section
-        ElementTree.SubElement(issue_element, "description").text = issue.description
-        ElementTree.SubElement(issue_element, "fix_suggestion").text = issue.fix_suggestion
+    sections_element = ElementTree.SubElement(root, "sections")
+    for section in report.sections:
+        section_element = ElementTree.SubElement(
+            sections_element, "section", attrib={"id": section.id}
+        )
+        ElementTree.SubElement(section_element, "heading").text = section.heading
+        ElementTree.SubElement(section_element, "body").text = section.body
 
     ElementTree.indent(root, space="  ")
     return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)

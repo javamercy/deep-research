@@ -100,7 +100,6 @@ class Configuration(FrozenBaseModel):
         max_researcher_tool_calls: Maximum tool calls allowed per researcher.
         max_researcher_tool_calls_per_turn: Maximum tool calls executed in a
             single researcher turn.
-        max_report_reviewer_iterations: Maximum writer-reviewer revision cycles.
         max_content_length: Character limit for raw webpage content passed to
             summarization.
         scoping_llm_config: Model settings for clarification, brief, and plan
@@ -124,7 +123,6 @@ class Configuration(FrozenBaseModel):
     max_added_plan_tasks: int = 2
     max_researcher_tool_calls: int = 5
     max_researcher_tool_calls_per_turn: int = 2
-    max_report_reviewer_iterations: int = 3
     max_content_length: int = 20_000
 
     scoping_llm_config: LLMModelConfig = LLMModelConfig(

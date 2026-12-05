@@ -1,20 +1,21 @@
-"""Final report writer and review workflow with citation numbering."""
+"""Final report writer and single-pass surgical review workflow with citation numbering."""
 
 import logging
 import re
-from typing import Literal
+from typing import Final
 from xml.etree import ElementTree
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langgraph.config import get_config
-from langgraph.constants import START
+from langchain_core.runnables import RunnableConfig
+from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
-from langgraph.types import Checkpointer, Command
+from langgraph.types import Checkpointer
 
 from deep_research.configuration import Configuration, get_session_id
-from deep_research.formatting import final_report_review_to_xml
+from deep_research.formatting import report_to_xml
+from deep_research.markdown import split_markdown_report
 from deep_research.memory.sources import get_sources_by_ids
 from deep_research.openrouter import init_openrouter_model, init_openrouter_structured_model
 from deep_research.prompts.writer import (
@@ -23,63 +24,16 @@ from deep_research.prompts.writer import (
     REVIEW_FINAL_REPORT_SYSTEM_PROMPT,
     REVIEW_FINAL_REPORT_USER_PROMPT,
 )
-from deep_research.schemas import FinalReportIssue, FinalReportReview, StoredSource
+from deep_research.schemas import Report, ReportReview, ReportSection, StoredSource
 from deep_research.state import WriterInputState, WriterOutputState, WriterState
 from deep_research.utils import get_today_str
 
 logger = logging.getLogger(__name__)
 
-_CITATION_GROUP_RE = re.compile(r"\[([0-9a-fA-F]{8}(?:\s*[,;]\s*[0-9a-fA-F]{8})*)\]")
-_HEX_ID_RE = re.compile(r"[0-9a-fA-F]{8}")
-
-
-async def write_report(
-    state: WriterState,
-    runtime: Runtime[Configuration],
-) -> dict:
-    """Synthesize or revise the Markdown final report from verified findings.
-
-    Reads `research_brief`, `compressed_researches`, and optional `final_report`
-    and `report_review` from `WriterState`, requiring `configurable.thread_id`
-    in the runnable config for session tagging. Formats `compressed_researches`
-    as XML and invokes `writer_llm_config`; when both `final_report` and
-    `report_review` are present, appends them as a revision prompt.
-
-    Returns:
-        Partial state update setting `final_report` with `[source_id]` hex
-        tags intact for downstream review and citation formatting.
-    """
-    config = get_config()
-    configuration = Configuration.from_runtime(runtime, config)
-    session_id = get_session_id(config)
-
-    writer_model = init_openrouter_model(
-        llm_config=configuration.writer_llm_config,
-        session_id=session_id,
-    )
-
-    messages = [
-        SystemMessage(content=GENERATE_FINAL_REPORT_SYSTEM_PROMPT.format(date=get_today_str())),
-        HumanMessage(
-            content=GENERATE_FINAL_REPORT_USER_PROMPT.format(
-                research_question=state["research_brief"],
-                findings=_compressed_researches_to_xml(state["compressed_researches"]),
-            )
-        ),
-    ]
-
-    report = state.get("final_report")
-    review_xml = state.get("report_review")
-    if report is not None and review_xml is not None:
-        messages.append(
-            HumanMessage(content=f"<final_report>\n{report}\n</final_report>\n\n{review_xml}")
-        )
-
-    response = await writer_model.ainvoke(messages, config=config)
-
-    return {
-        "final_report": response.text,
-    }
+_CITATION_GROUP_RE: Final[re.Pattern[str]] = re.compile(
+    r"\[([0-9a-fA-F]{8}(?:\s*[,;]\s*[0-9a-fA-F]{8})*)\]"
+)
+_HEX_ID_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-fA-F]{8}")
 
 
 def _compressed_researches_to_xml(compressed_researches: list[tuple[str, str]]) -> str:
@@ -101,120 +55,237 @@ def _compressed_researches_to_xml(compressed_researches: list[tuple[str, str]]) 
     return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
 
 
-async def review_report(
+async def write_report(
     state: WriterState,
+    config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> Command[Literal["write_report", "__end__"]]:
-    """Audit `final_report` against findings and finalize citations when approved.
+) -> dict:
+    """Synthesize verified findings into a structured `Report` draft.
 
-    Reads `final_report` and `writer_iterations` from `WriterState` (plus
-    `research_brief` and `compressed_researches` when below the iteration
-    limit), and requires `configurable.thread_id` in the runnable config.
-    Extracts cited source IDs and fetches their metadata from `runtime.store`
-    via `get_sources_by_ids`.
-
-    When `writer_iterations` reaches `max_report_reviewer_iterations`, skips LLM
-    review, logs any unknown source IDs, formats citations via
-    `_format_report_citations`, and exits with the finalized `final_report` and
-    an `AIMessage` appended to `messages` (via `add_messages`).
-
-    Otherwise invokes `report_reviewer_llm_config` with `FinalReportReview`
-    structured output. If the review approves yet unknown source IDs remain,
-    appends a synthetic `"Sources"` issue. When no issues remain, formats
-    citations and routes to `"__end__"`; otherwise serializes the failed review
-    to `report_review` XML, increments `writer_iterations` (plain `int`, no
-    reducer), and routes back to `"write_report"`.
+    Reads `research_brief` and `compressed_researches` from `WriterState`,
+    requiring `configurable.thread_id` in `config` for session tagging. Invokes
+    `writer_llm_config` to produce a Markdown report with `[source_id]` hex
+    citations, then parses it deterministically into `Report` via
+    `_parse_report`.
 
     Returns:
-        `Command` targeting `"__end__"` on finalization or `"write_report"`
-        for revision, with the corresponding state updates.
+        Partial state update setting `draft_report` (validated via
+        `ValidatedLastValue`).
+    """
+    configuration = Configuration.from_runtime(runtime, config)
+    session_id = get_session_id(config)
+
+    model = init_openrouter_model(
+        llm_config=configuration.writer_llm_config,
+        session_id=session_id,
+    )
+
+    messages = [
+        SystemMessage(
+            content=GENERATE_FINAL_REPORT_SYSTEM_PROMPT.format(
+                date=get_today_str(configuration.as_of)
+            )
+        ),
+        HumanMessage(
+            content=GENERATE_FINAL_REPORT_USER_PROMPT.format(
+                research_question=state["research_brief"],
+                findings=_compressed_researches_to_xml(state["compressed_researches"]),
+            )
+        ),
+    ]
+
+    response = await model.ainvoke(messages, config=config)
+    draft_report = _parse_report(response.text)
+
+    return {
+        "draft_report": draft_report,
+    }
+
+
+async def review_report(
+    state: WriterState,
+    config: RunnableConfig,
+    runtime: Runtime[Configuration],
+) -> dict:
+    """Audit `draft_report`, apply sparse patches deterministically, and finalize citations.
+
+    Reads `draft_report`, `research_brief`, and `compressed_researches` from
+    `WriterState`, requiring `runtime.store` and `configurable.thread_id`.
+    Invokes `report_reviewer_llm_config` with `ReportReview` structured output,
+    applies returned section/title/lead patches via `_apply_report_review`,
+    renders Markdown via `_render_report`, resolves cited source IDs against
+    `runtime.store`, logs any unknown IDs, and formats numbered citations and
+    the `### Sources` bibliography via `_format_report_citations`.
+
+    Returns:
+        Partial state update setting the patched `draft_report`, finalized
+        `final_report`, and a single `AIMessage` appended to `messages` (via
+        `add_messages`).
 
     Raises:
         ValueError: If `runtime.store` is `None` or `configurable.thread_id`
             is missing.
     """
     if runtime.store is None:
-        raise ValueError("Runtime store is not  available.")
+        raise ValueError("Runtime store is not available.")
 
-    config = get_config()
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
+    draft_report = state["draft_report"]
 
-    report = state["final_report"]
-
-    report_source_ids = _extract_source_ids_from_report(report)
-    sources_by_id = await get_sources_by_ids(
-        runtime.store,
-        session_id=session_id,
-        source_ids=report_source_ids,
-    )
-    unknown_source_ids = [s_id for s_id in report_source_ids if s_id not in sources_by_id]
-
-    if state.get("writer_iterations", 0) >= configuration.max_report_reviewer_iterations:
-        logger.warning(
-            "Maximum writer iterations reached. Skipping verification and finalizing report."
-        )
-
-        if unknown_source_ids:
-            logger.warning(f"Unknown source IDs found in the report: {unknown_source_ids}.")
-
-        report = _format_report_citations(report, report_source_ids, sources_by_id)
-
-        return Command(
-            goto="__end__",
-            update={
-                "final_report": report,
-                "messages": [AIMessage(content=report)],
-            },
-        )
-
-    reviewer_model = init_openrouter_structured_model(
+    model = init_openrouter_structured_model(
         configuration.report_reviewer_llm_config,
         session_id=session_id,
-        output_schema=FinalReportReview,
+        output_schema=ReportReview,
         max_retries=configuration.max_structured_output_retries,
     )
 
     messages = [
-        SystemMessage(content=REVIEW_FINAL_REPORT_SYSTEM_PROMPT.format(date=get_today_str())),
+        SystemMessage(
+            content=REVIEW_FINAL_REPORT_SYSTEM_PROMPT.format(
+                date=get_today_str(configuration.as_of)
+            )
+        ),
         HumanMessage(
             content=REVIEW_FINAL_REPORT_USER_PROMPT.format(
                 research_question=state["research_brief"],
                 findings=_compressed_researches_to_xml(state["compressed_researches"]),
             )
         ),
-        HumanMessage(content=f"<final_report>\n{report}\n</final_report>"),
+        HumanMessage(content=report_to_xml(draft_report)),
     ]
 
-    review = await reviewer_model.ainvoke(messages, config=config)
+    review = await model.ainvoke(messages, config=config)
+    reviewed_report = _apply_report_review(draft_report, review)
+    rendered_report = _render_report(reviewed_report)
 
-    issues = review.issues or []
-    if review.approved and unknown_source_ids:
-        issues.append(
-            FinalReportIssue(
-                section="Sources",
-                description=f"Unknown source IDs found in the report: {unknown_source_ids}.",
-                fix_suggestion="Remove or correct these source IDs in the report.",
+    report_source_ids = _extract_source_ids_from_report(rendered_report)
+    sources_by_id = await get_sources_by_ids(
+        runtime.store,
+        session_id=session_id,
+        source_ids=report_source_ids,
+    )
+    unknown_source_ids = [
+        source_id for source_id in report_source_ids if source_id not in sources_by_id
+    ]
+    if unknown_source_ids:
+        logger.warning(f"Unknown source IDs found in the report: {unknown_source_ids}.")
+
+    formatted_report = _format_report_citations(rendered_report, report_source_ids, sources_by_id)
+
+    return {
+        "draft_report": reviewed_report,
+        "final_report": formatted_report,
+        "messages": [AIMessage(content=formatted_report)],
+    }
+
+
+def _parse_report(markdown: str) -> Report:
+    """Parse raw writer Markdown into an indexed `Report` with `s1`..`sN` section IDs."""
+    title, lead, raw_sections = split_markdown_report(markdown)
+    sections = [
+        ReportSection(id=f"s{i}", heading=heading, body=body)
+        for i, (heading, body) in enumerate(raw_sections, start=1)
+    ]
+    return Report(title=title, lead=lead, sections=sections)
+
+
+def _render_report(report: Report) -> str:
+    """Render a structured `Report` into normalized ATX Markdown."""
+    parts: list[str] = []
+    if title := report.title.strip():
+        parts.append(f"# {title}")
+    if lead := report.lead.strip():
+        parts.append(lead)
+
+    for section in report.sections:
+        heading = section.heading.strip()
+        body = section.body.strip()
+        if body:
+            parts.append(f"## {heading}\n\n{body}")
+        else:
+            parts.append(f"## {heading}")
+
+    return "\n\n".join(parts)
+
+
+def _apply_report_review(report: Report, review: ReportReview) -> Report:
+    """Apply a sparse `ReportReview` patch to `report` and re-index sections sequentially.
+
+    Preserves `report` without mutation and leaves untouched sections verbatim.
+    Logs warnings and ignores unknown `section_id`s in `updates`/`removals` or
+    unknown `after_section_id` anchors in `insertions`. Inserts `"s0"`-anchored
+    sections before existing sections, omits removed sections, applies partial
+    heading/body updates, appends insertions anchored to surviving sections, and
+    re-indexes all resulting sections sequentially as `"s1"`, `"s2"`, ....
+    """
+    known_ids = {section.id for section in report.sections}
+
+    updates_by_id = {update.section_id: update for update in review.updates}
+    unknown_update_ids = updates_by_id.keys() - known_ids
+    if unknown_update_ids:
+        logger.warning(
+            "ReportReview referenced unknown update section_ids: %s",
+            sorted(unknown_update_ids),
+        )
+
+    removed_ids = set(review.removals)
+    unknown_removal_ids = removed_ids - known_ids
+    if unknown_removal_ids:
+        logger.warning(
+            "ReportReview referenced unknown removal section_ids: %s",
+            sorted(unknown_removal_ids),
+        )
+
+    insertions_by_anchor: dict[str, list[ReportSection]] = {}
+    valid_anchors = known_ids | {"s0"}
+    unknown_anchors: set[str] = set()
+    for insertion in review.insertions:
+        if insertion.after_section_id not in valid_anchors:
+            unknown_anchors.add(insertion.after_section_id)
+            continue
+        insertions_by_anchor.setdefault(insertion.after_section_id, []).append(
+            ReportSection(id="", heading=insertion.heading, body=insertion.body)
+        )
+    if unknown_anchors:
+        logger.warning(
+            "ReportReview referenced unknown insertion after_section_ids: %s",
+            sorted(unknown_anchors),
+        )
+
+    patched_sections: list[ReportSection] = list(insertions_by_anchor.get("s0", ()))
+    for section in report.sections:
+        if section.id in removed_ids:
+            continue
+
+        update = updates_by_id.get(section.id)
+        if update is None:
+            patched_sections.append(section)
+        else:
+            patched_sections.append(
+                section.model_copy(
+                    update={
+                        "heading": update.heading
+                        if update.heading is not None
+                        else section.heading,
+                        "body": update.body if update.body is not None else section.body,
+                    }
+                )
             )
-        )
 
-    if not issues:
-        formatted_report = _format_report_citations(report, report_source_ids, sources_by_id)
-        return Command(
-            goto="__end__",
-            update={
-                "final_report": formatted_report,
-                "messages": [AIMessage(content=formatted_report)],
-            },
-        )
+        patched_sections.extend(insertions_by_anchor.get(section.id, ()))
 
-    updated_review = FinalReportReview(approved=False, issues=issues)
-    return Command(
-        goto="write_report",
+    reindexed_sections = [
+        section.model_copy(update={"id": f"s{i}"})
+        for i, section in enumerate(patched_sections, start=1)
+    ]
+
+    return report.model_copy(
         update={
-            "report_review": final_report_review_to_xml(updated_review),
-            "writer_iterations": state.get("writer_iterations", 0) + 1,
-        },
+            "title": review.title if review.title is not None else report.title,
+            "lead": review.lead if review.lead is not None else report.lead,
+            "sections": reindexed_sections,
+        }
     )
 
 
@@ -273,13 +344,11 @@ def _format_report_citations(
 
 
 def build_writer_graph(checkpointer: Checkpointer, store: BaseStore | None = None):
-    """Compile the writer `StateGraph` (`WriterInputState` -> `WriterOutputState`).
+    """Compile the single-pass writer `StateGraph` (`WriterInputState` -> `WriterOutputState`).
 
     Uses `WriterState` internally with `Configuration` as `context_schema`.
-    Fixed edges connect `START -> write_report` and `write_report ->
-    review_report`, while `review_report` handles routing either back to
-    `"write_report"` for revisions or to `"__end__"` once approved or when
-    `max_report_reviewer_iterations` is reached.
+    Fixed edges connect `START -> write_report`, `write_report -> review_report`,
+    and `review_report -> END`.
 
     `checkpointer` may be `None` when invoked as a sub-agent or in LangGraph
     Studio. Although `store` defaults to `None` for Studio/sub-agent wiring, a
@@ -293,20 +362,27 @@ def build_writer_graph(checkpointer: Checkpointer, store: BaseStore | None = Non
     Returns:
         Compiled writer workflow graph.
     """
-    # pyrefly: ignore[bad-specialization]
-    builder = StateGraph(
+    # Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.
+    # pyrefly: ignore [bad-specialization]
+    builder = StateGraph[
+        WriterState,
+        Configuration,
+        WriterInputState,
+        WriterOutputState,
+    ](
         WriterState,
         context_schema=Configuration,
-        # pyrefly: ignore[bad-argument-type]
         input_schema=WriterInputState,
-        # pyrefly: ignore[bad-argument-type]
         output_schema=WriterOutputState,
     )
 
+    # pyrefly: ignore [bad-argument-type]
     builder.add_node("write_report", write_report)
+    # pyrefly: ignore [bad-argument-type]
     builder.add_node("review_report", review_report)
 
     builder.add_edge(START, "write_report")
     builder.add_edge("write_report", "review_report")
+    builder.add_edge("review_report", END)
 
     return builder.compile(checkpointer=checkpointer, store=store)

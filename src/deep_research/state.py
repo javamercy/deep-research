@@ -1,8 +1,9 @@
 """LangGraph state schemas, reducers, and validated channel aliases for each workflow.
 
-`ValidatedResearchPlan` and `ValidatedCompressedResearch` use `ValidatedLastValue`
-so JSON dicts arriving from Studio/HTTP inputs, state edits, or checkpoints are
-coerced into `ResearchPlan` and `CompressedResearch` instances before storage.
+`ValidatedResearchPlan`, `ValidatedCompressedResearch`, and `ValidatedReport` use
+`ValidatedLastValue` so JSON dicts arriving from Studio/HTTP inputs, state
+edits, or checkpoints are coerced into `ResearchPlan`, `CompressedResearch`, and
+`Report` instances before storage.
 """
 
 import operator
@@ -13,10 +14,17 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph import MessagesState, add_messages
 
 from deep_research.channels import ValidatedLastValue
-from deep_research.schemas import CompressedResearch, ResearchPlan, ResearchSection, StoredSource
+from deep_research.schemas import (
+    CompressedResearch,
+    Report,
+    ResearchPlan,
+    ResearchSection,
+    StoredSource,
+)
 
 ValidatedResearchPlan = Annotated[ResearchPlan, ValidatedLastValue]
 ValidatedCompressedResearch = Annotated[CompressedResearch, ValidatedLastValue]
+ValidatedReport = Annotated[Report, ValidatedLastValue]
 
 
 class AgentInputState(MessagesState):
@@ -243,7 +251,7 @@ class WriterInputState(TypedDict):
 
 
 class WriterState(MessagesState):
-    """Internal state for `writer_graph` across drafting and review iterations.
+    """Internal state for `writer_graph` across drafting and single-pass review.
 
     Inherits `messages` (`add_messages` reducer) from `MessagesState`; only the
     finalized report is appended as an `AIMessage` when `review_report` ends.
@@ -253,21 +261,17 @@ class WriterState(MessagesState):
             `review_report`.
         compressed_researches: Verified `(research_topic, compressed_research)`
             pairs annotated with `operator.add` to match `WriterInputState`.
-        writer_iterations: Count of rejected drafts sent back to `write_report`;
-            once `max_report_reviewer_iterations` is reached, `review_report`
-            skips LLM review and finalizes the current draft.
-        report_review: XML-serialized `FinalReportReview` returned by
-            `review_report` on rejection and included in the next
-            `write_report` prompt.
-        final_report: Draft Markdown report with `[source_id]` tags during
-            revisions, replaced upon completion with numbered citations and an
-            appended `### Sources` list.
+        draft_report: Structured `Report` parsed from `write_report` and
+            patched in place by `review_report`, coerced via
+            `ValidatedLastValue`.
+        final_report: Finalized Markdown report with numbered citations and an
+            appended `### Sources` bibliography, set once when `review_report`
+            completes.
     """
 
     research_brief: str
     compressed_researches: Annotated[list[tuple[str, str]], operator.add]
-    writer_iterations: int
-    report_review: str
+    draft_report: ValidatedReport
     final_report: str
 
 
