@@ -18,7 +18,7 @@ from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import citation_issues_xml, report_to_xml
 from deep_research.markdown import apply_outside_code, split_markdown_report
 from deep_research.memory.sources import get_sources_by_ids
-from deep_research.openrouter import init_openrouter_model, init_openrouter_structured_model
+from deep_research.models import init_model, init_structured_model
 from deep_research.prompts.writer import (
     REVIEW_REPORT_SYSTEM_PROMPT,
     REVIEW_REPORT_USER_PROMPT,
@@ -362,7 +362,7 @@ async def write_report(
     session_id = get_session_id(config)
     target_language = _resolve_target_language(state)
 
-    model = init_openrouter_model(
+    model = init_model(
         llm_config=configuration.writer_llm_config,
         session_id=session_id,
     )
@@ -442,7 +442,7 @@ async def review_report(
     if issues_xml:
         report_message = f"{report_message}\n\n{issues_xml}"
 
-    model = init_openrouter_structured_model(
+    model = init_structured_model(
         configuration.report_reviewer_llm_config,
         session_id=session_id,
         output_schema=ReportReview,
@@ -523,10 +523,8 @@ def build_writer_graph(checkpointer: Checkpointer, store: BaseStore | None = Non
         output_schema=WriterOutputState,
     )
 
-    # pyrefly: ignore [bad-argument-type]
-    builder.add_node("write_report", write_report)
-    # pyrefly: ignore [bad-argument-type]
-    builder.add_node("review_report", review_report)
+    builder.add_node("write_report", write_report)  # pyrefly: ignore [bad-argument-type]
+    builder.add_node("review_report", review_report)  # pyrefly: ignore [bad-argument-type]
 
     builder.add_edge(START, "write_report")
     builder.add_edge("write_report", "review_report")

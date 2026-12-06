@@ -16,7 +16,7 @@ from pydantic import BaseModel, ValidationError
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import research_plan_to_xml
-from deep_research.openrouter import init_openrouter_model
+from deep_research.models import init_model
 from deep_research.prompts.supervisor import SUPERVISOR_SYSTEM_PROMPT, SUPERVISOR_USER_PROMPT
 from deep_research.schemas import ResearchPlan, ResearchSection, ResearchTask, StoredSource
 from deep_research.state import (
@@ -80,10 +80,11 @@ async def supervisor(
     if state.get("supervisor_iterations", 0) >= configuration.max_supervisor_iterations:
         return Command(goto="__end__")
 
-    model_with_tools = init_openrouter_model(
+    model_with_tools = init_model(
         llm_config=configuration.supervisor_llm_config,
         session_id=session_id,
-    ).bind_tools(tools)
+        tools=tools,
+    )
 
     messages = [
         SystemMessage(
@@ -751,7 +752,8 @@ def build_supervisor_graph(checkpointer: Checkpointer, store: BaseStore | None =
     )
     # LangGraph infers the Send payload schema from the node annotation at runtime.
     # Pyrefly checks the node against SupervisorState instead.
-    builder.add_node("run_researcher", run_researcher_node)  # pyrefly: ignore [bad-argument-type]
+    # pyrefly: ignore [bad-argument-type]
+    builder.add_node("run_researcher", run_researcher_node)
 
     builder.add_edge(START, "supervisor")
     builder.add_edge("run_researcher", "supervisor")

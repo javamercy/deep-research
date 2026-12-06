@@ -32,12 +32,16 @@ def build_deep_research_graph(checkpointer: Checkpointer, store: BaseStore | Non
     Returns:
         The compiled deep research workflow graph.
     """
+
     # pyrefly: ignore [bad-specialization]
-    builder = StateGraph(
+    builder = StateGraph[
         AgentState,
-        # pyrefly: ignore [bad-argument-type]
-        input_schema=AgentInputState,
+        Configuration,
+        AgentInputState,
+    ](
+        AgentState,
         context_schema=Configuration,
+        input_schema=AgentInputState,
     )
 
     builder.add_node("scoping_graph", build_scoping_graph(checkpointer))

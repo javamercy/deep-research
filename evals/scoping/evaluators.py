@@ -18,9 +18,9 @@ from langchain_core.messages import (
 from langsmith import EvaluationResult
 from pydantic import ValidationError
 
-from deep_research.configuration import LLMModel, LLMModelConfig
+from deep_research.configuration import LLMModelConfig
 from deep_research.formatting import research_plan_to_xml
-from deep_research.openrouter import init_openrouter_structured_model
+from deep_research.models import init_structured_model
 from deep_research.schemas import ResearchPlan
 from deep_research.utils import get_today_str
 from evals.scoping.prompts import (
@@ -107,11 +107,20 @@ _CLARIFICATION_LEAK_MARKERS: Final[tuple[str, ...]] = (
 @lru_cache(maxsize=1)
 def _get_scoping_judge() -> Runnable[LanguageModelInput, JudgeVerdict]:
     """Return the cached GLM 5.3 Flash structured-output judge."""
-    return init_openrouter_structured_model(
+    return init_structured_model(
         LLMModelConfig(
-            model=LLMModel.GLM_5_3_FLASH,
+            model="openrouter:z-ai/glm-5.3-flash:floor",
             reasoning_effort="high",
             max_output_tokens=32_000,
+            provider_kwargs={
+                "openrouter_provider": {
+                    "ignore": ["open-inference", "morph", "wafer"],
+                    "require_parameters": True,
+                    "allow_fallbacks": True,
+                },
+                "streaming": True,
+            },
+            structured_output_kwargs={"method": "json_schema", "strict": True},
         ),
         output_schema=JudgeVerdict,
         max_retries=3,

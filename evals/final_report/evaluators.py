@@ -5,7 +5,7 @@ from langsmith import EvaluationResult
 from langsmith.schemas import Run
 
 from deep_research.configuration import LLMModelConfig
-from deep_research.openrouter import init_openrouter_structured_model
+from deep_research.models import init_structured_model
 from deep_research.utils import get_today_str
 from evals.final_report.prompts import (
     REQUIREMENTS_COVERAGE_SYSTEM_PROMPT,
@@ -19,11 +19,6 @@ if TYPE_CHECKING:
 
 
 def create_final_report_evaluators(judge_config: LLMModelConfig) -> list[EvaluatorFunc]:
-    structured_judge = init_openrouter_structured_model(
-        judge_config,
-        output_schema=RequirementEvaluation,
-    )
-
     async def final_report_requirement_coverage_evaluator(
         outputs: dict, reference_outputs: dict, run: Run
     ) -> EvaluationResult:
@@ -36,6 +31,11 @@ def create_final_report_evaluators(judge_config: LLMModelConfig) -> list[Evaluat
             raise ValueError("Missing or invalid 'requirements' in reference outputs")
 
         session_id = str(run.metadata.get("thread_id") or run.id)
+        structured_judge = init_structured_model(
+            judge_config,
+            output_schema=RequirementEvaluation,
+            session_id=session_id,
+        )
 
         batch_messages: list[LanguageModelInput] = [
             [
@@ -52,10 +52,8 @@ def create_final_report_evaluators(judge_config: LLMModelConfig) -> list[Evaluat
             for requirement in requirements
         ]
 
-        first = await structured_judge.bind(session_id=session_id).ainvoke(batch_messages[0])
-        remaining = await structured_judge.bind(session_id=session_id).abatch(
-            batch_messages[1:], config={"max_concurrency": 4}
-        )
+        first = await structured_judge.ainvoke(batch_messages[0])
+        remaining = await structured_judge.abatch(batch_messages[1:], config={"max_concurrency": 4})
         responses = [first, *remaining]
 
         total_score = 0

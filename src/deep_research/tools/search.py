@@ -19,7 +19,7 @@ from deep_research.memory.sources import (
     get_source_by_id,
     normalize_query_key,
 )
-from deep_research.openrouter import init_openrouter_structured_model
+from deep_research.models import init_structured_model
 from deep_research.schemas import (
     ContentSummary,
     ProcessedSearchResult,
@@ -133,7 +133,7 @@ async def tavily_search(
     configuration = Configuration.from_runtime(runtime, runtime.config)
     session_id = get_session_id(runtime.config)
 
-    summarization_model = init_openrouter_structured_model(
+    summarization_model = init_structured_model(
         configuration.summarization_llm_config,
         output_schema=ContentSummary,
         max_retries=configuration.max_structured_output_retries,

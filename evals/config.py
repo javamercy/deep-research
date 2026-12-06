@@ -8,12 +8,27 @@ from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langsmith import get_current_run_tree
 
-from deep_research.configuration import Configuration, LLMModel, LLMModelConfig
+from deep_research.configuration import Configuration, LLMModelConfig
+
+_DEFAULT_OPENROUTER_PROVIDER_KWARGS: dict[str, Any] = {
+    "openrouter_provider": {
+        "ignore": ["open-inference", "morph", "wafer"],
+        "require_parameters": True,
+        "allow_fallbacks": True,
+    },
+    "streaming": True,
+}
+_DEFAULT_STRUCTURED_OUTPUT_KWARGS: dict[str, Any] = {
+    "method": "json_schema",
+    "strict": True,
+}
 
 SIMULATED_USER_LLM_CONFIG = LLMModelConfig(
-    model=LLMModel.HY4_FLASH,
+    model="openrouter:tencent/hy4-flash:floor",
     temperature=0.0,
     max_output_tokens=8_192,
+    provider_kwargs=dict(_DEFAULT_OPENROUTER_PROVIDER_KWARGS),
+    structured_output_kwargs=dict(_DEFAULT_STRUCTURED_OUTPUT_KWARGS),
 )
 
 

@@ -12,7 +12,7 @@ from langgraph.types import Checkpointer, Command, interrupt
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import landscape_context_to_xml
-from deep_research.openrouter import init_openrouter_structured_model
+from deep_research.models import init_structured_model
 from deep_research.prompts.scoping import (
     CLARIFICATION_SYSTEM_PROMPT,
     CLARIFICATION_USER_PROMPT,
@@ -62,7 +62,7 @@ async def assess_clarification(
     if not configuration.allow_clarification:
         return Command(goto="write_research_brief")
 
-    clarification_model = init_openrouter_structured_model(
+    clarification_model = init_structured_model(
         configuration.scoping_llm_config,
         output_schema=ClarificationDecision,
         max_retries=configuration.max_structured_output_retries,
@@ -136,7 +136,7 @@ async def write_research_brief(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
-    research_brief_model = init_openrouter_structured_model(
+    research_brief_model = init_structured_model(
         configuration.scoping_llm_config,
         output_schema=ResearchQuestion,
         max_retries=configuration.max_structured_output_retries,
@@ -181,7 +181,7 @@ async def create_recon_queries(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
-    model = init_openrouter_structured_model(
+    model = init_structured_model(
         configuration.recon_queries_llm_config,
         output_schema=ReconQueries,
         max_retries=configuration.max_structured_output_retries,
@@ -250,7 +250,7 @@ async def create_plan(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
-    model = init_openrouter_structured_model(
+    model = init_structured_model(
         configuration.scoping_llm_config,
         session_id=session_id,
         max_retries=configuration.max_structured_output_retries,
@@ -295,24 +295,26 @@ def build_scoping_graph(checkpointer: Checkpointer):
     Returns:
         The compiled scoping workflow graph.
     """
-    # TODO: Workaround for Pyrefly/LangGraph TypedDict compatibility.
-    # See: https://github.com/facebook/pyrefly/issues/3745
+    # Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.
     # pyrefly: ignore [bad-specialization]
-    builder = StateGraph(
+    builder = StateGraph[
+        ScopingState,
+        Configuration,
+        ScopingInputState,
+        ScopingOutputState,
+    ](
         ScopingState,
         context_schema=Configuration,
-        # pyrefly: ignore [bad-argument-type]
         input_schema=ScopingInputState,
-        # pyrefly: ignore [bad-argument-type]
         output_schema=ScopingOutputState,
     )
 
-    builder.add_node("assess_clarification", assess_clarification)
+    builder.add_node("assess_clarification", assess_clarification)  # pyrefly: ignore [bad-argument-type]
     builder.add_node("ask_clarification", ask_clarification)
-    builder.add_node("write_research_brief", write_research_brief)
-    builder.add_node("create_recon_queries", create_recon_queries)
+    builder.add_node("write_research_brief", write_research_brief)  # pyrefly: ignore [bad-argument-type]
+    builder.add_node("create_recon_queries", create_recon_queries)  # pyrefly: ignore [bad-argument-type]
     builder.add_node("recon_search", recon_search)
-    builder.add_node("create_plan", create_plan)
+    builder.add_node("create_plan", create_plan)  # pyrefly: ignore [bad-argument-type]
 
     builder.add_edge(START, "assess_clarification")
     builder.add_edge("ask_clarification", "assess_clarification")

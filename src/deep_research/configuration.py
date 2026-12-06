@@ -5,10 +5,9 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from datetime import date
-from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from deep_research.schemas import FrozenBaseModel
 
@@ -17,42 +16,108 @@ if TYPE_CHECKING:
     from langgraph.prebuilt import ToolRuntime
     from langgraph.runtime import Runtime
 
+_DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1017:floor"
+_DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[dict[str, Any]] = {
+    "openrouter_provider": {
+        "ignore": ["open-inference", "morph", "wafer"],
+        "require_parameters": True,
+        "allow_fallbacks": True,
+    },
+    "streaming": True,
+}
+_DEFAULT_STRUCTURED_OUTPUT_KWARGS: Final[dict[str, Any]] = {
+    "method": "json_schema",
+    "strict": True,
+}
 
-class LLMModel(StrEnum):
-    """Supported OpenRouter model identifiers."""
 
-    DEEPSEEK_V4_FLASH = (
-        "deepseek/deepseek-v4-flash-0731:floor"  # effort: none, low, high (default), max
-    )
-    DEEPSEEK_V4_1_FLASH = (
-        "deepseek/deepseek-v4.1-flash-1017:floor"  # effort: none, low, high (default), max
-    )
-    GLM_5_3_FLASH = (
-        "z-ai/glm-5.3-flash:floor"  # effort: low, high, max (default); reasoning mandatory
-    )
-    HY4_FLASH = "tencent/hy4-flash:floor"
+def parse_model_spec(model: str) -> tuple[str, str]:
+    """Split a `'provider:model'` string into `(normalized_provider, model_id)`.
+
+    Normalizes the provider prefix to lowercase with underscores (for example,
+    `'google-genai'` becomes `'google_genai'`) and preserves any colons inside
+    `model_id` (such as OpenRouter `:floor` or Ollama `:8b` suffixes).
+
+    Raises:
+        ValueError: If `model` is missing a non-empty `'provider'` prefix or
+            model ID.
+    """
+    raw_provider, separator, raw_model_id = model.strip().partition(":")
+    provider = raw_provider.strip().replace("-", "_").lower()
+    model_id = raw_model_id.strip()
+
+    if not separator or not model_id or not provider:
+        raise ValueError(
+            f"Model {model!r} must use 'provider:model' format "
+            "(for example, 'openrouter:deepseek/deepseek-v4.1-flash-1017:floor', "
+            "'openai:gpt-6-luna', or 'anthropic:claude-sonnet-5.5')."
+        )
+
+    return provider, model_id
 
 
 class LLMModelConfig(FrozenBaseModel):
-    """Model and provider parameters for a single agent role.
+    """Provider-agnostic model parameters for a single agent role.
 
     Attributes:
-        model: OpenRouter model identifier from `LLMModel`.
-        max_output_tokens: Completion token limit passed as
-            `max_completion_tokens`.
+        model: Model identifier in `'provider:model'` format (for example,
+            `'openrouter:deepseek/deepseek-v4.1-flash-1017:floor'`,
+            `'openai:gpt-5.4'`, `'anthropic:claude-sonnet-4-6'`,
+            `'google_genai:gemini-3.1-pro-preview'`, or `'ollama:qwen3:32b'`).
+        max_output_tokens: Maximum output tokens (`max_tokens` for most
+            providers, `max_completion_tokens` for OpenRouter, `num_predict`
+            for Ollama), or `None` to use the provider default.
         temperature: Sampling temperature, or `None` to use the provider
             default.
-        reasoning_effort: Reasoning effort level passed to OpenRouter when set,
-            or `None` to omit explicit reasoning settings.
-        ignored_providers: OpenRouter provider slugs to exclude during routing.
+        reasoning_effort: Reasoning effort level (for example `'low'`,
+            `'medium'`, `'high'`), translated per provider when set, or
+            `None` to omit explicit reasoning settings.
+        timeout: Per-request timeout in seconds (defaults to `60.0`; converted
+            to milliseconds for OpenRouter, merged into
+            `client_kwargs["timeout"]` for Ollama), or `None` to use the
+            provider default.
+        max_retries: Maximum total attempts per LLM call (defaults to `3`;
+            `1` disables retries; `None` uses the provider default).
+        provider_kwargs: Extra provider-specific keyword arguments forwarded
+            directly to `init_chat_model` (takes precedence over adapter
+            defaults, e.g. `openrouter_provider`, `streaming`,
+            `use_responses_api`, `base_url`, or `reasoning`).
+        structured_output_kwargs: Extra keyword arguments forwarded directly to
+            `with_structured_output` (e.g. `{"method": "json_schema",
+            "strict": True}`; `include_raw=False` is always enforced by
+            `init_structured_model`).
     """
 
-    model: LLMModel
-    max_output_tokens: int
+    model: str
+    max_output_tokens: int | None = Field(default=None, gt=0)
     temperature: float | None = None
     reasoning_effort: str | None = None
-    ignored_providers: list[str] = Field(
-        default_factory=lambda: ["open-inference", "morph", "wafer"]
+    timeout: float | None = Field(default=60.0, gt=0)
+    max_retries: int | None = Field(default=3, ge=1)
+    provider_kwargs: dict[str, Any] = Field(default_factory=dict)
+    structured_output_kwargs: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("model")
+    @classmethod
+    def _normalize_model(cls, value: str) -> str:
+        """Validate and canonicalize `'provider:model'` identifiers."""
+        provider, model_id = parse_model_spec(value)
+        return f"{provider}:{model_id}"
+
+
+def _default_llm_config(
+    *,
+    reasoning_effort: str,
+    max_output_tokens: int,
+    structured: bool = False,
+) -> LLMModelConfig:
+    """Build a default `LLMModelConfig` for a pipeline role."""
+    return LLMModelConfig(
+        model=_DEFAULT_MODEL,
+        reasoning_effort=reasoning_effort,
+        max_output_tokens=max_output_tokens,
+        provider_kwargs=dict(_DEFAULT_OPENROUTER_PROVIDER_KWARGS),
+        structured_output_kwargs=(dict(_DEFAULT_STRUCTURED_OUTPUT_KWARGS) if structured else {}),
     )
 
 
@@ -60,7 +125,7 @@ def get_session_id(config: RunnableConfig) -> str:
     """Return the thread-scoped session ID from a `RunnableConfig`.
 
     Reads `configurable.thread_id` and converts it to `str` for scoping store
-    namespaces and OpenRouter session tracking.
+    namespaces and provider session tracking.
 
     Args:
         config: LangGraph runnable configuration containing
@@ -88,7 +153,8 @@ class Configuration(FrozenBaseModel):
     Attributes:
         as_of: Optional date override used to format prompt dates instead of
             the current local date.
-        max_structured_output_retries: Retry attempts for structured LLM calls.
+        max_structured_output_retries: Maximum total attempts for structured
+            LLM calls.
         allow_clarification: Whether scoping may pause to ask the user a
             clarifying question.
         max_concurrent_researchers: Maximum number of parallel researchers
@@ -125,50 +191,47 @@ class Configuration(FrozenBaseModel):
     max_researcher_tool_calls_per_turn: int = 2
     max_content_length: int = 20_000
 
-    scoping_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
+    scoping_llm_config: LLMModelConfig = _default_llm_config(
+        reasoning_effort="high",
+        max_output_tokens=32_000,
+        structured=True,
+    )
+    recon_queries_llm_config: LLMModelConfig = _default_llm_config(
+        reasoning_effort="low",
+        max_output_tokens=32_000,
+        structured=True,
+    )
+    researcher_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
         max_output_tokens=32_000,
     )
-    recon_queries_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
+    summarization_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
         max_output_tokens=32_000,
+        structured=True,
     )
-    researcher_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
-        reasoning_effort="high",
-        max_output_tokens=32_000,
-    )
-    summarization_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
-        reasoning_effort="low",
-        max_output_tokens=32_000,
-    )
-    compression_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
+    compression_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
         max_output_tokens=64_000,
+        structured=True,
     )
-    research_verifier_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
+    research_verifier_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
         max_output_tokens=64_000,
+        structured=True,
     )
-    supervisor_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
+    supervisor_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
         max_output_tokens=32_000,
     )
-    writer_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
+    writer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
         max_output_tokens=64_000,
     )
-    report_reviewer_llm_config: LLMModelConfig = LLMModelConfig(
-        model=LLMModel.DEEPSEEK_V4_1_FLASH,
+    report_reviewer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
         max_output_tokens=64_000,
+        structured=True,
     )
 
     @model_validator(mode="before")

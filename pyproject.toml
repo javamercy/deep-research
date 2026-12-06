@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "langchain>=1.4.2",
+    "langchain-anthropic>=1.9.0",
+    "langchain-ollama>=1.2.0",
+    "langchain-openai>=1.8.7",
     "langchain-openrouter>=0.2.9",
     "langchain-tavily>=0.2.18",
     "langgraph>=1.2.12",
@@ -15,6 +18,20 @@ dependencies = [
     "python-dotenv>=1.2.3",
     "rich>=15.0.0",
     "tavily-python>=0.8.4",
+]
+
+[project.optional-dependencies]
+openrouter = ["langchain-openrouter>=0.3.0"]
+openai = ["langchain-openai>=1.4.1"]
+anthropic = ["langchain-anthropic>=1.5.3"]
+ollama = ["langchain-ollama"]
+google = ["langchain-google-genai>=4.3.1"]
+all-providers = [
+    "langchain-openrouter>=0.3.0",
+    "langchain-openai>=1.4.1",
+    "langchain-anthropic>=1.5.3",
+    "langchain-ollama",
+    "langchain-google-genai>=4.3.1",
 ]
 
 [project.scripts]

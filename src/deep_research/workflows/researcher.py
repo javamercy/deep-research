@@ -24,7 +24,7 @@ from langgraph.types import Checkpointer, Command
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import compressed_research_to_xml, stored_sources_to_xml
 from deep_research.memory.sources import get_sources_by_ids, normalize_query_key
-from deep_research.openrouter import init_openrouter_model, init_openrouter_structured_model
+from deep_research.models import init_model, init_structured_model
 from deep_research.prompts.research import (
     COMPRESS_RESEARCH_SYSTEM_PROMPT,
     COMPRESS_RESEARCH_USER_PROMPT,
@@ -57,8 +57,8 @@ async def researcher(
     """Decide whether to call research tools or compress gathered findings.
 
     Reads `researcher_tool_calls` and `researcher_messages` from state, and
-    requires `configurable.thread_id` in the runnable config to tag the
-    OpenRouter session. Routes directly to `compress_research` without invoking
+    requires `configurable.thread_id` in the runnable config for session
+    tracking. Routes directly to `compress_research` without invoking
     the model once `researcher_tool_calls` reaches
     `max_researcher_tool_calls`.
 
@@ -82,10 +82,11 @@ async def researcher(
     if state.get("researcher_tool_calls", 0) >= configuration.max_researcher_tool_calls:
         return Command(goto="compress_research")
 
-    model = init_openrouter_model(
+    model = init_model(
         llm_config=configuration.researcher_llm_config,
         session_id=session_id,
-    ).bind_tools(tools)
+        tools=tools,
+    )
 
     messages: list[BaseMessage] = [
         SystemMessage(
@@ -230,7 +231,7 @@ async def compress_research(
     if not sources_by_id:
         return {"compressed_research": CompressedResearch(sections=[])}
 
-    model = init_openrouter_structured_model(
+    model = init_structured_model(
         configuration.compression_llm_config,
         output_schema=CompressedResearch,
         session_id=session_id,
@@ -297,7 +298,7 @@ async def verify_research(
 
     verified_sections: list[ResearchSection] = []
     if compressed_research.sections and sources_by_id:
-        model = init_openrouter_structured_model(
+        model = init_structured_model(
             configuration.research_verifier_llm_config,
             session_id=session_id,
             output_schema=CompressedResearchReview,
@@ -603,10 +604,10 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
         output_schema=ResearcherOutputState,
     )
 
-    builder.add_node("researcher", researcher_node)
-    builder.add_node("researcher_tools", researcher_tools_node)
-    builder.add_node("compress_research", compress_research)
-    builder.add_node("verify_research", verify_research)
+    builder.add_node("researcher", researcher_node)  # pyrefly: ignore [bad-argument-type]
+    builder.add_node("researcher_tools", researcher_tools_node)  # pyrefly: ignore [bad-argument-type]
+    builder.add_node("compress_research", compress_research)  # pyrefly: ignore [bad-argument-type]
+    builder.add_node("verify_research", verify_research)  # pyrefly: ignore [bad-argument-type]
 
     builder.add_edge(START, "researcher")
     builder.add_edge("researcher_tools", "researcher")
