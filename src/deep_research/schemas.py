@@ -265,7 +265,7 @@ class TavilySearchResult(FrozenBaseModel):
     Attributes:
         id: Deterministic 8-character hex prefix of the SHA-256 digest of the
             normalized URL.
-        url: Original result URL as returned by Tavily.
+        url: Result URL from Tavily with tracking query parameters stripped.
         title: Page title, or an empty string if omitted.
         content: Search snippet from Tavily, used as a fallback summary when
             `raw_content` is missing.

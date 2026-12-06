@@ -1,18 +1,22 @@
 import asyncio
 import os
+import re
 from functools import lru_cache
 from hashlib import sha256
-from typing import Literal
+from typing import Final, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from tavily import AsyncTavilyClient
 
 from deep_research.schemas import TavilySearchResult
 
-_TRACKING_PARAM_PREFIXES = ("utm_",)
-_TRACKING_PARAMS = frozenset({"gclid", "fbclid", "msclkid", "igshid", "mc_cid", "mc_eid"})
-_DEFAULT_PORTS = frozenset({80, 443})
-_MAX_TITLE_WORDS = 30
+_PERCENT_HEX_RE: Final[re.Pattern[str]] = re.compile(r"%[0-9a-fA-F]{2}")
+_TRACKING_PARAM_PREFIXES: Final[tuple] = ("utm_",)
+_TRACKING_PARAMS: Final[frozenset] = frozenset(
+    {"gclid", "fbclid", "msclkid", "igshid", "mc_cid", "mc_eid"}
+)
+_DEFAULT_PORTS: Final[frozenset] = frozenset({80, 443})
+_MAX_TITLE_WORDS: Final[int] = 20
 
 
 @lru_cache(maxsize=1)
@@ -130,72 +134,110 @@ async def search_tavily(
     return _deduplicate_and_map_search_results(response.get("results", []))
 
 
+def _is_tracking_param(key: str) -> bool:
+    """Return whether a query parameter name is a known tracking parameter."""
+    lowered = key.lower()
+    return lowered in _TRACKING_PARAMS or lowered.startswith(_TRACKING_PARAM_PREFIXES)
+
+
+def _clean_display_url(url: str) -> str:
+    """Return `url` stripped of whitespace and tracking query parameters for display.
+
+    Preserves scheme, host, path, fragment, and remaining query parameter order.
+    Returns the stripped original URL untouched when no tracking parameters exist.
+    """
+    cleaned = url.strip()
+    parts = urlsplit(cleaned)
+    if not parts.query:
+        return cleaned
+
+    raw_params = parse_qsl(parts.query, keep_blank_values=True)
+    filtered_params = [(key, value) for key, value in raw_params if not _is_tracking_param(key)]
+    if len(filtered_params) == len(raw_params):
+        return cleaned
+
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            urlencode(filtered_params),
+            parts.fragment,
+        )
+    )
+
+
 def _deduplicate_and_map_search_results(search_results: list[dict]) -> list[TavilySearchResult]:
     """Deduplicate raw Tavily result dicts by normalized URL and map to models.
 
-    Keeps the first occurrence of each normalized URL (preserving Tavily's
-    relevance rank) and sets `id` to the first 8 hex characters of the
-    SHA-256 digest of the normalized URL while preserving the original `url`.
-    Keeps only the first 30 whitespace-delimited title words, joined by single
-    spaces, before downstream processing or storage. Evidence content is unchanged.
-
-    Args:
-        search_results: Raw result dictionaries from a Tavily API response.
-
-    Returns:
-        Deduplicated `TavilySearchResult` models in original relative order.
+    Skips entries with missing, blank, hostless, or invalid-port URLs. Keeps the
+    first occurrence of each normalized URL, computes an 8-character SHA-256 hex
+    ID, strips tracking query parameters from `url`, and caps `title` to the
+    first 20 whitespace-delimited words.
     """
     mapped_results: list[TavilySearchResult] = []
-
     seen_urls: set[str] = set()
-    for result in search_results:
-        url = result["url"]
-        normalized_url = _normalize_url(url)
-        if normalized_url not in seen_urls:
-            seen_urls.add(normalized_url)
 
-            url_digest = sha256(normalized_url.encode("utf-8")).hexdigest()
-            mapped_results.append(
-                TavilySearchResult(
-                    id=url_digest[:8],
-                    url=url,
-                    title=" ".join(result.get("title", "").split()[:_MAX_TITLE_WORDS]),
-                    content=result.get("content", ""),
-                    score=result.get("score", 0.0),
-                    raw_content=result.get("raw_content", None),
-                )
+    for result in search_results:
+        raw_url = result.get("url")
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            continue
+
+        try:
+            normalized_url = _normalize_url(raw_url)
+        except ValueError:
+            continue
+
+        if not normalized_url or normalized_url in seen_urls:
+            continue
+
+        seen_urls.add(normalized_url)
+        url_digest = sha256(normalized_url.encode("utf-8")).hexdigest()
+        raw_title = result.get("title")
+        title: str = (
+            " ".join(raw_title.split()[:_MAX_TITLE_WORDS]) if isinstance(raw_title, str) else ""
+        )
+
+        mapped_results.append(
+            TavilySearchResult(
+                id=url_digest[:8],
+                url=_clean_display_url(raw_url),
+                title=title,
+                content=result.get("content", ""),
+                score=result.get("score", 0.0),
+                raw_content=result.get("raw_content", None),
             )
+        )
 
     return mapped_results
 
 
 def _normalize_url(url: str) -> str:
-    """Canonicalize a URL into a deduplication key.
+    """Canonicalize a URL into a scheme-less, fragment-less deduplication key.
 
-    Produces a scheme-less, fragment-less key suitable only for URL identity
-    matching and hashing, not for fetching or display. Strips leading `www.`
-    from the lowercased host, drops default ports (80, 443), strips trailing
-    slashes from the path, removes common tracking query parameters (`utm_*`,
-    `gclid`, `fbclid`, `msclkid`, `igshid`, `mc_cid`, `mc_eid`), and sorts
-    remaining query parameters.
+    Strips trailing dots and leading `www.` from the lowercased host, drops
+    default ports (80, 443), strips trailing path slashes, uppercases
+    percent-encoded hex escapes, removes tracking query parameters, and sorts
+    remaining query parameters. Returns `""` when no host is present.
 
-    Args:
-        url: Raw URL string to canonicalize.
-
-    Returns:
-        Canonical identity string for hashing and deduplication.
+    Raises:
+        ValueError: If the URL contains an invalid port specification.
     """
     parts = urlsplit(url.strip())
-    host = (parts.hostname or "").removeprefix("www.")
-    if parts.port is not None and parts.port not in _DEFAULT_PORTS:
-        host = f"{host}:{parts.port}"
+    host = (parts.hostname or "").rstrip(".").removeprefix("www.")
+    if not host:
+        return ""
 
-    path = parts.path.rstrip("/")
+    port = parts.port
+    if port is not None and port not in _DEFAULT_PORTS:
+        host = f"{host}:{port}"
 
+    path = _PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), parts.path.rstrip("/"))
     query_params = sorted(
         (key, value)
         for key, value in parse_qsl(parts.query, keep_blank_values=True)
-        if key.lower() not in _TRACKING_PARAMS
-        and not key.lower().startswith(_TRACKING_PARAM_PREFIXES)
+        if not _is_tracking_param(key)
     )
-    return urlunsplit(("", host, path, urlencode(query_params), ""))
+    normalized_query = _PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), urlencode(query_params))
+
+    return urlunsplit(("", host, path, normalized_query, ""))

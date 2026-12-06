@@ -141,9 +141,12 @@ async def append_source_extraction(
                 extractions={query_key: extraction},
             )
         else:
-            updated = existing.model_copy(
-                update={"extractions": {**existing.extractions, query_key: extraction}}
-            )
+            update_fields: dict[str, object] = {
+                "extractions": {**existing.extractions, query_key: extraction}
+            }
+            if not existing.title.strip() and title.strip():
+                update_fields["title"] = title
+            updated = existing.model_copy(update=update_fields)
 
         namespace = sources_namespace(session_id)
         await store.aput(
