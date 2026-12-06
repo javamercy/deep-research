@@ -7,7 +7,7 @@ prompts rely on outer XML tags paired with `<data_boundaries>` instructions to
 isolate untrusted content.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from xml.etree import ElementTree
 
 from deep_research.schemas import (
@@ -229,6 +229,48 @@ def report_to_xml(report: Report) -> str:
         )
         ElementTree.SubElement(section_element, "heading").text = section.heading
         ElementTree.SubElement(section_element, "body").text = section.body
+
+    ElementTree.indent(root, space="  ")
+    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+
+
+def citation_issues_xml(
+    *,
+    unknown_ids_by_location: Mapping[str, list[str]],
+    numbered_citations_by_location: Mapping[str, list[str]],
+    sources_sections: Sequence[tuple[str, str]],
+) -> str:
+    """Serialize pre-review deterministic citation issues into `<citation_issues>` XML.
+
+    Returns an empty string when no citation issues were detected.
+    """
+    if not unknown_ids_by_location and not numbered_citations_by_location and not sources_sections:
+        return ""
+
+    root = ElementTree.Element("citation_issues")
+
+    for location, source_ids in unknown_ids_by_location.items():
+        for source_id in source_ids:
+            ElementTree.SubElement(
+                root,
+                "unknown_source_id",
+                attrib={"location": location, "id": source_id},
+            )
+
+    for location, tokens in numbered_citations_by_location.items():
+        for token in tokens:
+            ElementTree.SubElement(
+                root,
+                "numbered_citation",
+                attrib={"location": location, "token": token},
+            )
+
+    for section_id, heading in sources_sections:
+        ElementTree.SubElement(
+            root,
+            "sources_section",
+            attrib={"section_id": section_id, "heading": heading},
+        )
 
     ElementTree.indent(root, space="  ")
     return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)

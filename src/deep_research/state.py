@@ -51,7 +51,7 @@ class AgentState(MessagesState):
             accumulated with `operator.add` so successive updates append rather
             than overwrite.
         final_report: Markdown report produced by `writer_graph`, finalized
-            with numbered citations and a `### Sources` bibliography.
+            with numbered citations and a `## Sources` bibliography.
     """
 
     research_brief: str
@@ -265,7 +265,7 @@ class WriterState(MessagesState):
             patched in place by `review_report`, coerced via
             `ValidatedLastValue`.
         final_report: Finalized Markdown report with numbered citations and an
-            appended `### Sources` bibliography, set once when `review_report`
+            appended `## Sources` bibliography, set once when `review_report`
             completes.
     """
 
@@ -283,7 +283,7 @@ class WriterOutputState(MessagesState):
 
     Attributes:
         final_report: Final Markdown report with numbered citations and an
-            appended `### Sources` bibliography.
+            appended `## Sources` bibliography.
     """
 
     final_report: str

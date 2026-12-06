@@ -1,5 +1,6 @@
-"""CommonMark-based Markdown heading inspection and report splitting helpers."""
+"""CommonMark helpers for report headings, splitting, and code-safe text updates."""
 
+from collections.abc import Callable, Iterator
 from typing import Final, NamedTuple
 
 from markdown_it import MarkdownIt
@@ -22,6 +23,104 @@ class TopLevelHeading(NamedTuple):
     start_line: int
     end_line: int
     text: str
+
+
+def _is_escaped(text: str, index: int) -> bool:
+    """Return whether `text[index]` is preceded by an odd number of backslashes."""
+    backslashes = 0
+    pos = index - 1
+    while pos >= 0 and text[pos] == "\\":
+        backslashes += 1
+        pos -= 1
+    return backslashes % 2 == 1
+
+
+def _split_inline_code(text: str) -> Iterator[tuple[bool, str]]:
+    """Yield `(is_code, part)` pairs splitting CommonMark backtick code spans.
+
+    Respects backslash-escaped opening backticks and never pairs backticks
+    across a blank line, matching CommonMark paragraph boundaries.
+    """
+    length = len(text)
+    index = 0
+    text_start = 0
+
+    while index < length:
+        if text[index] != "`" or _is_escaped(text, index):
+            index += 1
+            continue
+
+        open_end = index
+        while open_end < length and text[open_end] == "`":
+            open_end += 1
+        tick_count = open_end - index
+
+        paragraph_break = text.find("\n\n", open_end)
+        search_limit = length if paragraph_break == -1 else paragraph_break
+
+        pos = open_end
+        close_end = -1
+        while pos < search_limit:
+            if text[pos] != "`":
+                pos += 1
+                continue
+            run_end = pos
+            while run_end < search_limit and text[run_end] == "`":
+                run_end += 1
+            if run_end - pos == tick_count:
+                close_end = run_end
+                break
+            pos = run_end
+
+        if close_end != -1:
+            if index > text_start:
+                yield False, text[text_start:index]
+            yield True, text[index:close_end]
+            index = close_end
+            text_start = close_end
+        else:
+            index = open_end
+
+    if text_start < length:
+        yield False, text[text_start:]
+
+
+def apply_outside_code(markdown: str, update_text: Callable[[str], str]) -> str:
+    """Apply `update_text` only to non-code parts of CommonMark `markdown`.
+
+    Leaves fenced code blocks, indented code blocks (including inside lists and
+    blockquotes), and inline backtick code spans untouched while preserving line
+    breaks and surrounding whitespace verbatim.
+    """
+    normalized = _normalize_line_endings(markdown)
+    lines = normalized.splitlines(keepends=True)
+    tokens = _COMMONMARK_PARSER.parse(normalized)
+
+    code_lines: set[int] = set()
+    for token in tokens:
+        if token.type in ("fence", "code_block") and token.map is not None:
+            code_lines.update(range(token.map[0], token.map[1]))
+
+    output: list[str] = []
+    text_lines: list[str] = []
+
+    def _flush_text() -> None:
+        if not text_lines:
+            return
+        chunk = "".join(text_lines)
+        text_lines.clear()
+        for is_code, part in _split_inline_code(chunk):
+            output.append(part if is_code else update_text(part))
+
+    for line_index, line in enumerate(lines):
+        if line_index in code_lines:
+            _flush_text()
+            output.append(line)
+        else:
+            text_lines.append(line)
+
+    _flush_text()
+    return "".join(output)
 
 
 def _normalize_line_endings(markdown: str) -> str:
