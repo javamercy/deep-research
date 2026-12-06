@@ -59,14 +59,23 @@ class ClarificationAnswer(FrozenBaseModel):
 
 
 class ResearchQuestion(FrozenBaseModel):
-    """Detailed, self-contained research question guiding downstream investigation.
+    """Detailed, plain-English research brief and target report language.
 
     Synthesize the user's explicit requirements, constraints, and key
-    dimensions from the conversation without inventing unstated preferences.
+    dimensions from the conversation into a self-contained English research
+    brief without inventing unstated preferences, and record the target
+    language for the final report.
     """
 
     research_brief: str = Field(
-        description="A research question that will be used to guide the research.",
+        description="A detailed, first-person research brief written in plain English to guide downstream investigation.",
+    )
+    target_language: str = Field(
+        description=(
+            "The target language for the final report (for example 'English', 'Turkish', "
+            "'German', 'French', 'Japanese'), matching the language of the user's original "
+            "question unless the user explicitly requested a different output language."
+        ),
     )
 
     @field_validator("research_brief")
@@ -76,6 +85,15 @@ class ResearchQuestion(FrozenBaseModel):
         if len(value.strip()) < 200:
             raise ValueError("The research brief must be at least 200 characters long.")
         return value
+
+    @field_validator("target_language")
+    @classmethod
+    def validate_target_language(cls, value: str) -> str:
+        """Strip whitespace and require a non-empty target language name."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("target_language must be a non-empty language name.")
+        return cleaned
 
 
 class ReconQueries(FrozenBaseModel):

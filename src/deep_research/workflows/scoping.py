@@ -131,7 +131,7 @@ async def write_research_brief(
     output. Requires `configurable.thread_id` for session tracking.
 
     Returns:
-        A partial state update setting `research_brief`.
+        A partial state update setting `research_brief` and `target_language`.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
@@ -157,7 +157,10 @@ async def write_research_brief(
     ]
     response = await research_brief_model.ainvoke(messages, config=config)
 
-    return {"research_brief": response.research_brief}
+    return {
+        "research_brief": response.research_brief,
+        "target_language": response.target_language,
+    }
 
 
 async def create_recon_queries(

@@ -20,10 +20,10 @@ from deep_research.markdown import apply_outside_code, split_markdown_report
 from deep_research.memory.sources import get_sources_by_ids
 from deep_research.openrouter import init_openrouter_model, init_openrouter_structured_model
 from deep_research.prompts.writer import (
-    GENERATE_FINAL_REPORT_SYSTEM_PROMPT,
-    GENERATE_FINAL_REPORT_USER_PROMPT,
-    REVIEW_FINAL_REPORT_SYSTEM_PROMPT,
-    REVIEW_FINAL_REPORT_USER_PROMPT,
+    REVIEW_REPORT_SYSTEM_PROMPT,
+    REVIEW_REPORT_USER_PROMPT,
+    WRITE_REPORT_SYSTEM_PROMPT,
+    WRITE_REPORT_USER_PROMPT,
 )
 from deep_research.schemas import Report, ReportReview, ReportSection, StoredSource
 from deep_research.state import WriterInputState, WriterOutputState, WriterState
@@ -334,6 +334,12 @@ def _format_report_citations(
     return f"{formatted_report}\n\n## Sources\n\n{sources_lines}"
 
 
+def _resolve_target_language(state: WriterState) -> str:
+    """Return the report target language from state, defaulting to `'English'`."""
+    raw = state.get("target_language", "")
+    return raw.strip() or "English"
+
+
 async def write_report(
     state: WriterState,
     config: RunnableConfig,
@@ -341,8 +347,9 @@ async def write_report(
 ) -> dict:
     """Synthesize verified findings into a structured `Report` draft.
 
-    Reads `research_brief` and `compressed_researches` from `WriterState`,
-    requiring `configurable.thread_id` in `config` for session tagging. Invokes
+    Reads `research_brief`, optional `target_language` (defaulting to
+    `'English'`), and `compressed_researches` from `WriterState`, requiring
+    `configurable.thread_id` in `config` for session tagging. Invokes
     `writer_llm_config` to produce a Markdown report with `[source_id]` hex
     citations, then parses it deterministically into `Report` via
     `_parse_report`.
@@ -353,6 +360,7 @@ async def write_report(
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
+    target_language = _resolve_target_language(state)
 
     model = init_openrouter_model(
         llm_config=configuration.writer_llm_config,
@@ -361,13 +369,12 @@ async def write_report(
 
     messages = [
         SystemMessage(
-            content=GENERATE_FINAL_REPORT_SYSTEM_PROMPT.format(
-                date=get_today_str(configuration.as_of)
-            )
+            content=WRITE_REPORT_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
         ),
         HumanMessage(
-            content=GENERATE_FINAL_REPORT_USER_PROMPT.format(
+            content=WRITE_REPORT_USER_PROMPT.format(
                 research_question=state["research_brief"],
+                target_language=target_language,
                 findings=_compressed_researches_to_xml(state["compressed_researches"]),
             )
         ),
@@ -388,8 +395,9 @@ async def review_report(
 ) -> dict:
     """Audit `draft_report`, apply sparse patches deterministically, and finalize citations.
 
-    Reads `draft_report`, `research_brief`, and `compressed_researches` from
-    `WriterState`, requiring `runtime.store` and `configurable.thread_id`.
+    Reads `draft_report`, `research_brief`, optional `target_language`
+    (defaulting to `'English'`), and `compressed_researches` from `WriterState`,
+    requiring `runtime.store` and `configurable.thread_id`.
     Loads allowed sources scoped to `<findings>` from `runtime.store`, runs
     deterministic citation pre-checks (`<citation_issues>`) on `draft_report`,
     invokes `report_reviewer_llm_config` with `ReportReview` structured output,
@@ -412,6 +420,7 @@ async def review_report(
 
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
+    target_language = _resolve_target_language(state)
     draft_report = state["draft_report"]
     allowed_ids = _extract_findings_source_ids(state["compressed_researches"])
     allowed_sources_by_id = await get_sources_by_ids(
@@ -442,13 +451,12 @@ async def review_report(
 
     messages = [
         SystemMessage(
-            content=REVIEW_FINAL_REPORT_SYSTEM_PROMPT.format(
-                date=get_today_str(configuration.as_of)
-            )
+            content=REVIEW_REPORT_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
         ),
         HumanMessage(
-            content=REVIEW_FINAL_REPORT_USER_PROMPT.format(
+            content=REVIEW_REPORT_USER_PROMPT.format(
                 research_question=state["research_brief"],
+                target_language=target_language,
                 findings=_compressed_researches_to_xml(state["compressed_researches"]),
             )
         ),
