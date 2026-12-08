@@ -258,7 +258,7 @@ async def compress_research(
     }
 
 
-async def verify_research(
+async def review_research(
     state: ResearcherState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
@@ -272,7 +272,7 @@ async def verify_research(
     to this researcher's executed queries.
 
     When both `compressed_research.sections` and `sources_by_id` are non-empty,
-    invokes `research_verifier_llm_config` with `CompressedResearchReview`
+    invokes `research_reviewer_llm_config` with `CompressedResearchReview`
     structured output and applies updates via `_apply_finding_updates`. Otherwise
     skips LLM verification and returns empty `verified_sections`. Returns the
     loaded source records alongside the sections; the supervisor handoff
@@ -301,7 +301,7 @@ async def verify_research(
     verified_sections: list[ResearchSection] = []
     if compressed_research.sections and sources_by_id:
         model = init_structured_model(
-            configuration.research_verifier_llm_config,
+            configuration.research_reviewer_llm_config,
             session_id=session_id,
             output_schema=CompressedResearchReview,
             max_retries=configuration.max_structured_output_retries,
@@ -546,7 +546,7 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
 
     Uses `ResearcherState` internally with `Configuration` as `context_schema`.
     Fixed edges connect `START -> researcher`, `researcher_tools -> researcher`,
-    `compress_research -> verify_research`, and `verify_research -> END`.
+    `compress_research -> review_research`, and `review_research -> END`.
     Outputs `verified_sections` and `sources_by_id` for rendering at the
     supervisor handoff.
     The `researcher` node handles routing between
@@ -556,7 +556,7 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
     `checkpointer` may be `None` when invoked as a sub-agent or in LangGraph
     Studio. Although `store` defaults to `None` for Studio/sub-agent wiring, a
     `BaseStore` must be provided at compile time or via the parent runtime so
-    `tavily_search`, `compress_research`, and `verify_research` can access
+    `tavily_search`, `compress_research`, and `review_research` can access
     session sources.
 
     Args:
@@ -610,11 +610,11 @@ def build_researcher_graph(checkpointer: Checkpointer, store: BaseStore | None =
     builder.add_node("researcher", researcher_node)  # pyrefly: ignore [bad-argument-type]
     builder.add_node("researcher_tools", researcher_tools_node)  # pyrefly: ignore [bad-argument-type]
     builder.add_node("compress_research", compress_research)  # pyrefly: ignore [bad-argument-type]
-    builder.add_node("verify_research", verify_research)  # pyrefly: ignore [bad-argument-type]
+    builder.add_node("review_research", review_research)  # pyrefly: ignore [bad-argument-type]
 
     builder.add_edge(START, "researcher")
     builder.add_edge("researcher_tools", "researcher")
-    builder.add_edge("compress_research", "verify_research")
-    builder.add_edge("verify_research", END)
+    builder.add_edge("compress_research", "review_research")
+    builder.add_edge("review_research", END)
 
     return builder.compile(checkpointer=checkpointer, store=store)

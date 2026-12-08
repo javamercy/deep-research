@@ -158,14 +158,15 @@ class Configuration(FrozenBaseModel):
             single researcher turn.
         max_content_length: Character limit for raw webpage content passed to
             summarization.
-        scoping_llm_config: Model settings for clarification, brief, and plan
-            nodes.
+        clarification_llm_config: Model settings for `assess_clarification`.
+        research_brief_llm_config: Model settings for `write_research_brief`.
         recon_queries_llm_config: Model settings for `create_recon_queries`.
+        research_plan_llm_config: Model settings for `create_plan`.
         researcher_llm_config: Model settings for `researcher`.
         summarization_llm_config: Model settings for webpage summarization in
             `tavily_search`.
         compression_llm_config: Model settings for `compress_research`.
-        research_verifier_llm_config: Model settings for `verify_research`.
+        research_reviewer_llm_config: Model settings for `review_research`.
         supervisor_llm_config: Model settings for the `supervisor` node.
         writer_llm_config: Model settings for `write_report`.
         report_reviewer_llm_config: Model settings for `review_report`.
@@ -186,14 +187,24 @@ class Configuration(FrozenBaseModel):
     max_researcher_tool_calls_per_turn: int = Field(default=3, ge=1)
     max_content_length: int = Field(default=20_000, ge=1)
 
-    scoping_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="high",
+    clarification_llm_config: LLMModelConfig = _default_llm_config(
+        reasoning_effort="low",
+        max_output_tokens=16_000,
+        structured=True,
+    )
+    research_brief_llm_config: LLMModelConfig = _default_llm_config(
+        reasoning_effort="low",
         max_output_tokens=16_000,
         structured=True,
     )
     recon_queries_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
-        max_output_tokens=4_000,
+        max_output_tokens=8_000,
+        structured=True,
+    )
+    research_plan_llm_config: LLMModelConfig = _default_llm_config(
+        reasoning_effort="high",
+        max_output_tokens=64_000,
         structured=True,
     )
     researcher_llm_config: LLMModelConfig = _default_llm_config(
@@ -202,7 +213,7 @@ class Configuration(FrozenBaseModel):
     )
     summarization_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
-        max_output_tokens=8_000,
+        max_output_tokens=16_000,
         structured=True,
     )
     compression_llm_config: LLMModelConfig = _default_llm_config(
@@ -210,14 +221,14 @@ class Configuration(FrozenBaseModel):
         max_output_tokens=32_000,
         structured=True,
     )
-    research_verifier_llm_config: LLMModelConfig = _default_llm_config(
+    research_reviewer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
-        max_output_tokens=16_000,
+        max_output_tokens=32_000,
         structured=True,
     )
     supervisor_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
-        max_output_tokens=16_000,
+        max_output_tokens=64_000,
     )
     writer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
@@ -225,7 +236,7 @@ class Configuration(FrozenBaseModel):
     )
     report_reviewer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
-        max_output_tokens=32_000,
+        max_output_tokens=64_000,
         structured=True,
     )
 

@@ -45,11 +45,11 @@ async def assess_clarification(
     """Assess whether the user request needs clarification before research begins.
 
     Reads `messages` from state and resolves runtime settings (`allow_clarification`,
-    `scoping_llm_config`, `max_structured_output_retries`) plus `configurable.thread_id`
-    for session tracking. When `allow_clarification` is false, skips the model call and
-    routes directly to `write_research_brief`. Because `messages` uses the `add_messages`
-    reducer, the verification acknowledgement is returned as a single-item list to append
-    to the conversation.
+    `clarification_llm_config`, `max_structured_output_retries`) plus
+    `configurable.thread_id` for session tracking. When `allow_clarification` is false,
+    skips the model call and routes directly to `write_research_brief`. Because `messages`
+    uses the `add_messages` reducer, the verification acknowledgement is returned as a
+    single-item list to append to the conversation.
 
     Returns:
         A `Command` routing to `ask_clarification` with `clarification_question` set, or
@@ -62,8 +62,8 @@ async def assess_clarification(
     if not configuration.allow_clarification:
         return Command(goto="write_research_brief")
 
-    clarification_model = init_structured_model(
-        configuration.scoping_llm_config,
+    model = init_structured_model(
+        configuration.clarification_llm_config,
         output_schema=ClarificationDecision,
         max_retries=configuration.max_structured_output_retries,
         session_id=session_id,
@@ -80,7 +80,7 @@ async def assess_clarification(
             )
         ),
     ]
-    response = await clarification_model.ainvoke(messages, config=config)
+    response = await model.ainvoke(messages, config=config)
 
     if response.need_clarification:
         return Command(
@@ -127,9 +127,9 @@ async def write_research_brief(
 ) -> dict:
     """Synthesize the conversation history into a structured research brief.
 
-    Reads `messages` from state and invokes the scoping model (`scoping_llm_config`,
-    retried up to `max_structured_output_retries`) with `ResearchQuestion` structured
-    output. Requires `configurable.thread_id` for session tracking.
+    Reads `messages` from state and invokes `research_brief_llm_config` (retried up to
+    `max_structured_output_retries`) with `ResearchQuestion` structured output.
+    Requires `configurable.thread_id` for session tracking.
 
     Returns:
         A partial state update setting `research_brief` and `target_language`.
@@ -137,8 +137,8 @@ async def write_research_brief(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
-    research_brief_model = init_structured_model(
-        configuration.scoping_llm_config,
+    model = init_structured_model(
+        configuration.research_brief_llm_config,
         output_schema=ResearchQuestion,
         max_retries=configuration.max_structured_output_retries,
         session_id=session_id,
@@ -157,7 +157,7 @@ async def write_research_brief(
             )
         ),
     ]
-    response = await research_brief_model.ainvoke(messages, config=config)
+    response = await model.ainvoke(messages, config=config)
 
     return {
         "research_brief": response.research_brief,
@@ -172,8 +172,8 @@ async def create_recon_queries(
 ) -> dict:
     """Generate 0 to 3 pre-planning reconnaissance queries from `research_brief`.
 
-    Reads `research_brief` from state and invokes the structured model with
-    `ReconQueries` (capped at 3 queries, retried up to
+    Reads `research_brief` from state and invokes `recon_queries_llm_config` with
+    `ReconQueries` structured output (capped at 3 queries, retried up to
     `max_structured_output_retries`). Requires `configurable.thread_id` for
     session tracking.
 
@@ -253,10 +253,10 @@ async def create_plan(
     """Generate a structured research plan from `research_brief` and optional reconnaissance context.
 
     Reads `research_brief` and optional `landscape_context` from state, appending
-    `landscape_context` as a second `HumanMessage` when non-empty. Invokes the
-    `scoping_llm_config` structured model with `ResearchPlan` (retried up to
-    `max_structured_output_retries`). Requires `configurable.thread_id` for
-    session tracking.
+    `landscape_context` as a second `HumanMessage` when non-empty. Invokes
+    `research_plan_llm_config` with `ResearchPlan` structured output (retried up to
+    `max_structured_output_retries`). Requires `configurable.thread_id` for session
+    tracking.
 
     Returns:
         A partial state update setting `research_plan`.
@@ -265,7 +265,7 @@ async def create_plan(
     session_id = get_session_id(config)
 
     model = init_structured_model(
-        configuration.scoping_llm_config,
+        configuration.research_plan_llm_config,
         session_id=session_id,
         max_retries=configuration.max_structured_output_retries,
         output_schema=ResearchPlan,
