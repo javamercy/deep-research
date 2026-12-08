@@ -32,7 +32,6 @@ def build_deep_research_graph(checkpointer: Checkpointer, store: BaseStore | Non
     Returns:
         The compiled deep research workflow graph.
     """
-
     # pyrefly: ignore [bad-specialization]
     builder = StateGraph[
         AgentState,

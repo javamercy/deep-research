@@ -2,31 +2,45 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any, Final, cast
+from weakref import WeakKeyDictionary
 
 from langchain.chat_models import init_chat_model
+from langchain_core.runnables import Runnable
 
-from deep_research.configuration import parse_model_spec
+from deep_research.concurrency import acquire_llm_slot
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import AsyncIterator, Callable, Sequence
 
     from langchain_core.language_models import BaseChatModel, LanguageModelInput
     from langchain_core.messages import AIMessage
-    from langchain_core.runnables import Runnable
+    from langchain_core.runnables import RunnableConfig
     from langchain_core.tools import BaseTool
     from pydantic import BaseModel
 
     from deep_research.configuration import LLMModelConfig
 
-_RUNNABLE_RETRY_PROVIDERS: Final[frozenset[str]] = frozenset({"openrouter", "ollama"})
+_MAX_MODEL_CACHE_SIZE: Final[int] = 32
+_LOOP_MODEL_CACHES: WeakKeyDictionary[
+    asyncio.AbstractEventLoop,
+    OrderedDict[tuple[str, str, str], BaseChatModel],
+] = WeakKeyDictionary()
+
+
+def clear_model_cache() -> None:
+    """Clear all event-loop-scoped `BaseChatModel` caches."""
+    _LOOP_MODEL_CACHES.clear()
 
 
 def _build_standard_kwargs(
     llm_config: LLMModelConfig,
     _session_id: str | None,
 ) -> dict[str, Any]:
-    """Build standard LangChain `init_chat_model` kwargs (converting `max_retries` to retry count)."""
+    """Build standard LangChain `init_chat_model` kwargs with SDK retries disabled."""
     kwargs: dict[str, Any] = {}
     if llm_config.temperature is not None:
         kwargs["temperature"] = llm_config.temperature
@@ -37,7 +51,7 @@ def _build_standard_kwargs(
     if llm_config.timeout is not None:
         kwargs["timeout"] = llm_config.timeout
     if llm_config.max_retries is not None:
-        kwargs["max_retries"] = llm_config.max_retries - 1
+        kwargs["max_retries"] = 0
     return {**kwargs, **llm_config.provider_kwargs}
 
 
@@ -45,19 +59,11 @@ def _build_google_genai_kwargs(
     llm_config: LLMModelConfig,
     _session_id: str | None,
 ) -> dict[str, Any]:
-    """Build `ChatGoogleGenerativeAI` kwargs (`max_retries` counts total attempts)."""
-    kwargs: dict[str, Any] = {}
-    if llm_config.temperature is not None:
-        kwargs["temperature"] = llm_config.temperature
-    if llm_config.max_output_tokens is not None:
-        kwargs["max_tokens"] = llm_config.max_output_tokens
-    if llm_config.reasoning_effort is not None:
-        kwargs["reasoning_effort"] = llm_config.reasoning_effort
-    if llm_config.timeout is not None:
-        kwargs["timeout"] = llm_config.timeout
-    if llm_config.max_retries is not None:
-        kwargs["max_retries"] = llm_config.max_retries
-    return {**kwargs, **llm_config.provider_kwargs}
+    """Build `ChatGoogleGenerativeAI` kwargs with SDK retries disabled (`max_retries=1`)."""
+    kwargs = _build_standard_kwargs(llm_config, _session_id)
+    if llm_config.max_retries is not None and "max_retries" not in llm_config.provider_kwargs:
+        kwargs["max_retries"] = 1
+    return kwargs
 
 
 def _build_openrouter_kwargs(
@@ -109,24 +115,150 @@ _PROVIDER_KWARGS_BUILDERS: Final[
 }
 
 
+def parse_model_spec(model: str) -> tuple[str, str]:
+    """Split a `'provider:model'` string into `(normalized_provider, model_id)`.
+
+    Normalizes the provider prefix to lowercase with underscores (for example,
+    `'google-genai'` becomes `'google_genai'`) and preserves any colons inside
+    `model_id` (such as OpenRouter `:floor` or Ollama `:8b` suffixes).
+
+    Raises:
+        ValueError: If `model` is missing a non-empty `'provider'` prefix or
+            model ID.
+    """
+    raw_provider, separator, raw_model_id = model.strip().partition(":")
+    provider = raw_provider.strip().replace("-", "_").lower()
+    model_id = raw_model_id.strip()
+
+    if not separator or not model_id or not provider:
+        raise ValueError(
+            f"Model {model!r} must use 'provider:model' format "
+            "(for example, 'openrouter:deepseek/deepseek-v4.1-flash-1017:floor', "
+            "'openai:gpt-6-luna', or 'anthropic:claude-sonnet-5.5')."
+        )
+
+    return provider, model_id
+
+
 def _create_chat_model(
     llm_config: LLMModelConfig,
     *,
     session_id: str | None = None,
-    disable_sdk_retries: bool = False,
-) -> tuple[str, BaseChatModel]:
-    """Instantiate a `BaseChatModel` via `init_chat_model` and return `(provider, model)`.
+) -> BaseChatModel:
+    """Instantiate or reuse a loop-scoped `BaseChatModel` (disabling SDK retries when configured).
 
-    When `disable_sdk_retries` is `True`, overrides `max_retries` to `1` so
-    provider SDK retries remain off before wrapping with `.with_retry`.
+    When called inside a running asyncio event loop with JSON-serializable
+    kwargs, reuses a bounded LRU-cached `BaseChatModel` (up to
+    `_MAX_MODEL_CACHE_SIZE` entries per loop) to share HTTP connection pools
+    across parallel calls.
     """
     provider, model_id = parse_model_spec(llm_config.model)
-    effective_config = (
-        llm_config.model_copy(update={"max_retries": 1}) if disable_sdk_retries else llm_config
-    )
     builder = _PROVIDER_KWARGS_BUILDERS.get(provider, _build_standard_kwargs)
-    kwargs = builder(effective_config, session_id)
-    return provider, init_chat_model(model_id, model_provider=provider, **kwargs)
+    kwargs = builder(llm_config, session_id)
+
+    try:
+        loop = asyncio.get_running_loop()
+        cache_key = (
+            provider,
+            model_id,
+            json.dumps(kwargs, sort_keys=True, separators=(",", ":")),
+        )
+    except (RuntimeError, TypeError):
+        return init_chat_model(model_id, model_provider=provider, **kwargs)
+
+    cache = _LOOP_MODEL_CACHES.setdefault(loop, OrderedDict())
+    cached_model = cache.get(cache_key)
+    if cached_model is not None:
+        cache.move_to_end(cache_key)
+        return cached_model
+
+    model = init_chat_model(model_id, model_provider=provider, **kwargs)
+    cache[cache_key] = model
+    if len(cache) > _MAX_MODEL_CACHE_SIZE:
+        cache.popitem(last=False)
+    return model
+
+
+class _ConcurrencyLimitedRunnable[InputT, OutputT](Runnable[InputT, OutputT]):
+    """Runnable wrapper that acquires an LLM bulkhead slot per async attempt."""
+
+    def __init__(
+        self,
+        bound: Runnable[InputT, OutputT],
+        *,
+        session_id: str | None = None,
+        max_concurrent_llm_calls: int | None = None,
+        max_concurrent_summarizations: int | None = None,
+        is_summarization: bool = False,
+    ) -> None:
+        super().__init__()
+        self._bound = bound
+        self._session_id = session_id
+        self._max_concurrent_llm_calls = max_concurrent_llm_calls
+        self._max_concurrent_summarizations = max_concurrent_summarizations
+        self._is_summarization = is_summarization
+
+    def invoke(
+        self,
+        input: InputT,
+        config: RunnableConfig | None = None,
+        **kwargs: Any,
+    ) -> OutputT:
+        """Delegate synchronous calls directly to the bound runnable."""
+        return self._bound.invoke(input, config=config, **kwargs)
+
+    async def ainvoke(
+        self,
+        input: InputT,
+        config: RunnableConfig | None = None,
+        **kwargs: Any,
+    ) -> OutputT:
+        """Acquire an LLM concurrency slot for the duration of one async call."""
+        async with acquire_llm_slot(
+            session_id=self._session_id,
+            max_concurrent_llm_calls=self._max_concurrent_llm_calls,
+            max_concurrent_summarizations=self._max_concurrent_summarizations,
+            is_summarization=self._is_summarization,
+        ):
+            return await self._bound.ainvoke(input, config=config, **kwargs)
+
+    async def astream(
+        self,
+        input: InputT,
+        config: RunnableConfig | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[OutputT]:
+        """Acquire an LLM concurrency slot across an async streaming response."""
+        async with acquire_llm_slot(
+            session_id=self._session_id,
+            max_concurrent_llm_calls=self._max_concurrent_llm_calls,
+            max_concurrent_summarizations=self._max_concurrent_summarizations,
+            is_summarization=self._is_summarization,
+        ):
+            async for chunk in self._bound.astream(input, config=config, **kwargs):
+                yield chunk
+
+
+def _wrap_runnable_with_concurrency_and_retry[InputT, OutputT](
+    runnable: Runnable[InputT, OutputT],
+    *,
+    session_id: str | None,
+    max_concurrent_llm_calls: int | None,
+    max_concurrent_summarizations: int | None,
+    is_summarization: bool,
+    attempts: int | None,
+) -> Runnable[InputT, OutputT]:
+    """Wrap `runnable` with per-attempt concurrency limiting inside outer retries."""
+    limited_runnable: Runnable[InputT, OutputT] = _ConcurrencyLimitedRunnable(
+        runnable,
+        session_id=session_id,
+        max_concurrent_llm_calls=max_concurrent_llm_calls,
+        max_concurrent_summarizations=max_concurrent_summarizations,
+        is_summarization=is_summarization,
+    )
+    if attempts is not None and attempts > 1:
+        return limited_runnable.with_retry(stop_after_attempt=attempts)
+    return limited_runnable
 
 
 def init_model(
@@ -134,39 +266,44 @@ def init_model(
     *,
     session_id: str | None = None,
     tools: Sequence[dict[str, Any] | type[BaseModel] | Callable[..., Any] | BaseTool] | None = None,
+    max_concurrent_llm_calls: int | None = None,
+    max_concurrent_summarizations: int | None = None,
+    is_summarization: bool = False,
 ) -> Runnable[LanguageModelInput, AIMessage]:
-    """Create a provider-agnostic chat runnable via `init_chat_model`.
+    """Create a provider-agnostic chat runnable with bulkhead limiting and retries.
 
-    Parses `llm_config.model` (`'provider:model'`), translates universal fields
-    per provider, and merges `llm_config.provider_kwargs` with highest
-    precedence. Uses native SDK retry counts for standard providers
-    (`max_retries - 1` for retry-counting SDKs like OpenAI/Anthropic,
-    `max_retries` for Google GenAI's total-attempt counter) and applies
-    LangChain `.with_retry(stop_after_attempt=...)` for providers without
-    bounded attempt-based SDK retries (`openrouter`—whose SDK retries are
-    disabled—and `ollama`) when `max_retries > 1`.
+    Parses `llm_config.model` (`'provider:model'`), reuses a loop-scoped cached
+    `BaseChatModel` with SDK retries disabled, optionally binds `tools`, wraps
+    each async attempt with `acquire_llm_slot`, and applies outer LangChain
+    `.with_retry(stop_after_attempt=...)` so backoff sleeps occur outside the
+    concurrency bulkhead.
 
     Args:
         llm_config: Per-role model configuration.
-        session_id: Optional session identifier forwarded to providers that
-            support request grouping (currently `openrouter`).
-        tools: Optional tools bound to the underlying `BaseChatModel` before
-            applying `.with_retry`.
+        session_id: Optional session identifier forwarded to supporting
+            providers and used to scope per-run concurrency caps.
+        tools: Optional tools bound to the underlying `BaseChatModel`.
+        max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
+        max_concurrent_summarizations: Optional per-run cap on concurrent
+            summarization LLM calls.
+        is_summarization: Whether calls through this runnable count toward the
+            summarization concurrency lane.
 
     Returns:
         Configured chat `Runnable` instance.
     """
-    provider, chat_model = _create_chat_model(llm_config, session_id=session_id)
+    chat_model = _create_chat_model(llm_config, session_id=session_id)
     model: Runnable[LanguageModelInput, AIMessage] = (
         chat_model.bind_tools(tools) if tools is not None else chat_model
     )
-    if (
-        provider in _RUNNABLE_RETRY_PROVIDERS
-        and llm_config.max_retries is not None
-        and llm_config.max_retries > 1
-    ):
-        model = model.with_retry(stop_after_attempt=llm_config.max_retries)
-    return model
+    return _wrap_runnable_with_concurrency_and_retry(
+        model,
+        session_id=session_id,
+        max_concurrent_llm_calls=max_concurrent_llm_calls,
+        max_concurrent_summarizations=max_concurrent_summarizations,
+        is_summarization=is_summarization,
+        attempts=llm_config.max_retries,
+    )
 
 
 def init_structured_model[OutputT: BaseModel](
@@ -175,38 +312,49 @@ def init_structured_model[OutputT: BaseModel](
     output_schema: type[OutputT],
     session_id: str | None = None,
     max_retries: int | None = None,
+    max_concurrent_llm_calls: int | None = None,
+    max_concurrent_summarizations: int | None = None,
+    is_summarization: bool = False,
 ) -> Runnable[LanguageModelInput, OutputT]:
-    """Create a structured-output runnable with retry handling for any provider.
+    """Create a structured-output runnable with bulkhead limiting and retries.
 
-    Builds a chat model via `_create_chat_model` with SDK retries disabled so
-    they do not multiply with `.with_retry`, forwards
-    `llm_config.structured_output_kwargs` (with `include_raw=False`) to
-    `with_structured_output`, and applies `.with_retry(stop_after_attempt=...)`
-    when the resolved attempt count (`max_retries` or `llm_config.max_retries`)
-    is greater than `1`.
+    Reuses a loop-scoped cached `BaseChatModel` with SDK retries disabled,
+    forwards `llm_config.structured_output_kwargs` (with `include_raw=False`)
+    to `with_structured_output`, wraps each async attempt with `acquire_llm_slot`,
+    and applies outer LangChain `.with_retry(stop_after_attempt=...)` so backoff
+    sleeps occur outside the concurrency bulkhead.
 
     Args:
         llm_config: Per-role model configuration.
         output_schema: Pydantic model class enforced as the output schema.
-        session_id: Optional session identifier forwarded when supported.
+        session_id: Optional session identifier forwarded when supported and
+            used to scope per-run concurrency caps.
         max_retries: Optional override for maximum total attempts in
             `.with_retry`; defaults to `llm_config.max_retries`.
+        max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
+        max_concurrent_summarizations: Optional per-run cap on concurrent
+            summarization LLM calls.
+        is_summarization: Whether calls through this runnable count toward the
+            summarization concurrency lane.
 
     Returns:
         Runnable returning validated `output_schema` instances.
     """
-    _, chat_model = _create_chat_model(
-        llm_config,
-        session_id=session_id,
-        disable_sdk_retries=True,
-    )
+    chat_model = _create_chat_model(llm_config, session_id=session_id)
     attempts = max_retries if max_retries is not None else llm_config.max_retries
     structured_kwargs: dict[str, Any] = {
         **llm_config.structured_output_kwargs,
         "include_raw": False,
     }
-    structured_model = chat_model.with_structured_output(output_schema, **structured_kwargs)
-    if attempts is not None and attempts > 1:
-        structured_model = structured_model.with_retry(stop_after_attempt=attempts)
-
-    return cast("Runnable[LanguageModelInput, OutputT]", structured_model)
+    structured_model = cast(
+        "Runnable[LanguageModelInput, OutputT]",
+        chat_model.with_structured_output(output_schema, **structured_kwargs),
+    )
+    return _wrap_runnable_with_concurrency_and_retry(
+        structured_model,
+        session_id=session_id,
+        max_concurrent_llm_calls=max_concurrent_llm_calls,
+        max_concurrent_summarizations=max_concurrent_summarizations,
+        is_summarization=is_summarization,
+        attempts=attempts,
+    )

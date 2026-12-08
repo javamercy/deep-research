@@ -67,6 +67,7 @@ async def assess_clarification(
         output_schema=ClarificationDecision,
         max_retries=configuration.max_structured_output_retries,
         session_id=session_id,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [
@@ -141,6 +142,7 @@ async def write_research_brief(
         output_schema=ResearchQuestion,
         max_retries=configuration.max_structured_output_retries,
         session_id=session_id,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [
@@ -186,6 +188,7 @@ async def create_recon_queries(
         output_schema=ReconQueries,
         max_retries=configuration.max_structured_output_retries,
         session_id=session_id,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [
@@ -201,13 +204,19 @@ async def create_recon_queries(
     return {"recon_queries": response.queries}
 
 
-async def recon_search(state: ScopingState) -> dict:
+async def recon_search(
+    state: ScopingState,
+    config: RunnableConfig,
+    runtime: Runtime[Configuration],
+) -> dict:
     """Run parallel snippet-only Tavily searches for `recon_queries` and format XML context.
 
     Reads `recon_queries` from state. Short-circuits with an empty
     `landscape_context` string when `recon_queries` is empty or when Tavily
-    returns no results; otherwise queries Tavily with `search_depth="advanced"`
-    and `include_raw_content=False` (without writing to `BaseStore`) and
+    returns no results; otherwise resolves `max_concurrent_tavily_calls` and
+    `configurable.thread_id` (required when `recon_queries` is non-empty),
+    queries Tavily with `search_depth="advanced"` and
+    `include_raw_content=False` (without writing to `BaseStore`), and
     serializes the deduplicated hits via `landscape_context_to_xml`.
 
     Returns:
@@ -217,12 +226,17 @@ async def recon_search(state: ScopingState) -> dict:
     if not queries:
         return {"landscape_context": ""}
 
+    configuration = Configuration.from_runtime(runtime, config)
+    session_id = get_session_id(config)
+
     results = await search_tavily_multiple(
         queries,
         max_results=3,
         topic="general",
         include_raw_content=False,
         search_depth="advanced",
+        session_id=session_id,
+        max_concurrent_tavily_calls=configuration.max_concurrent_tavily_calls,
     )
 
     if not results:
@@ -255,6 +269,7 @@ async def create_plan(
         session_id=session_id,
         max_retries=configuration.max_structured_output_retries,
         output_schema=ResearchPlan,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [
@@ -313,7 +328,7 @@ def build_scoping_graph(checkpointer: Checkpointer):
     builder.add_node("ask_clarification", ask_clarification)
     builder.add_node("write_research_brief", write_research_brief)  # pyrefly: ignore [bad-argument-type]
     builder.add_node("create_recon_queries", create_recon_queries)  # pyrefly: ignore [bad-argument-type]
-    builder.add_node("recon_search", recon_search)
+    builder.add_node("recon_search", recon_search)  # pyrefly: ignore [bad-argument-type]
     builder.add_node("create_plan", create_plan)  # pyrefly: ignore [bad-argument-type]
 
     builder.add_edge(START, "assess_clarification")

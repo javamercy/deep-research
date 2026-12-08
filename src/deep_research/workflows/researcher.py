@@ -86,6 +86,7 @@ async def researcher(
         llm_config=configuration.researcher_llm_config,
         session_id=session_id,
         tools=tools,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages: list[BaseMessage] = [
@@ -236,6 +237,7 @@ async def compress_research(
         output_schema=CompressedResearch,
         session_id=session_id,
         max_retries=configuration.max_structured_output_retries,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [
@@ -303,6 +305,7 @@ async def verify_research(
             session_id=session_id,
             output_schema=CompressedResearchReview,
             max_retries=configuration.max_structured_output_retries,
+            max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
         )
 
         messages = [

@@ -365,6 +365,7 @@ async def write_report(
     model = init_model(
         llm_config=configuration.writer_llm_config,
         session_id=session_id,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [
@@ -447,6 +448,7 @@ async def review_report(
         session_id=session_id,
         output_schema=ReportReview,
         max_retries=configuration.max_structured_output_retries,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [

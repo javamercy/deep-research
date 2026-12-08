@@ -84,6 +84,7 @@ async def supervisor(
         llm_config=configuration.supervisor_llm_config,
         session_id=session_id,
         tools=tools,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
     messages = [

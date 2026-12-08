@@ -10,7 +10,6 @@ dependencies = [
     "langchain-ollama>=1.2.0",
     "langchain-openai>=1.8.7",
     "langchain-openrouter>=0.2.9",
-    "langchain-tavily>=0.2.18",
     "langgraph>=1.2.12",
     "langsmith>=0.14.0",
     "markdown-it-py>=4.3.0",

@@ -138,6 +138,9 @@ async def tavily_search(
         output_schema=ContentSummary,
         max_retries=configuration.max_structured_output_retries,
         session_id=session_id,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+        max_concurrent_summarizations=configuration.max_concurrent_summarizations,
+        is_summarization=True,
     )
 
     search_results = await search_tavily(
@@ -145,6 +148,8 @@ async def tavily_search(
         max_results=max_results,
         topic=topic,
         include_raw_content=True,
+        session_id=session_id,
+        max_concurrent_tavily_calls=configuration.max_concurrent_tavily_calls,
     )
 
     processed_results = await asyncio.gather(

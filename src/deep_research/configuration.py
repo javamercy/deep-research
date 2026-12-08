@@ -9,6 +9,12 @@ from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import Field, field_validator, model_validator
 
+from deep_research.concurrency import (
+    DEFAULT_LLM_MAX_CONCURRENCY,
+    DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY,
+    DEFAULT_TAVILY_MAX_CONCURRENCY,
+)
+from deep_research.models import parse_model_spec
 from deep_research.schemas import FrozenBaseModel
 
 if TYPE_CHECKING:
@@ -29,31 +35,6 @@ _DEFAULT_STRUCTURED_OUTPUT_KWARGS: Final[dict[str, Any]] = {
     "method": "json_schema",
     "strict": True,
 }
-
-
-def parse_model_spec(model: str) -> tuple[str, str]:
-    """Split a `'provider:model'` string into `(normalized_provider, model_id)`.
-
-    Normalizes the provider prefix to lowercase with underscores (for example,
-    `'google-genai'` becomes `'google_genai'`) and preserves any colons inside
-    `model_id` (such as OpenRouter `:floor` or Ollama `:8b` suffixes).
-
-    Raises:
-        ValueError: If `model` is missing a non-empty `'provider'` prefix or
-            model ID.
-    """
-    raw_provider, separator, raw_model_id = model.strip().partition(":")
-    provider = raw_provider.strip().replace("-", "_").lower()
-    model_id = raw_model_id.strip()
-
-    if not separator or not model_id or not provider:
-        raise ValueError(
-            f"Model {model!r} must use 'provider:model' format "
-            "(for example, 'openrouter:deepseek/deepseek-v4.1-flash-1017:floor', "
-            "'openai:gpt-6-luna', or 'anthropic:claude-sonnet-5.5')."
-        )
-
-    return provider, model_id
 
 
 class LLMModelConfig(FrozenBaseModel):
@@ -160,6 +141,15 @@ class Configuration(FrozenBaseModel):
         max_concurrent_researchers: Maximum number of parallel researchers
             dispatched per supervisor iteration (advertised in the prompt and
             enforced in `supervisor_tools`).
+        max_concurrent_llm_calls: Maximum simultaneous in-flight LLM calls per
+            run across all roles (bounded further by the process-wide LLM
+            ceiling in `concurrency.py`).
+        max_concurrent_summarizations: Maximum simultaneous in-flight webpage
+            summarization LLM calls per run (bounded further by the
+            process-wide summarization ceiling in `concurrency.py`).
+        max_concurrent_tavily_calls: Maximum simultaneous in-flight Tavily
+            search calls per run (bounded further by the process-wide Tavily
+            ceiling in `concurrency.py`).
         max_supervisor_iterations: Maximum supervisor delegation turns.
         max_added_plan_tasks: Maximum emergent tasks added via
             `UpdateResearchPlan.additions` per supervisor run.
@@ -182,47 +172,52 @@ class Configuration(FrozenBaseModel):
     """
 
     as_of: date | None = None
-    max_structured_output_retries: int = 3
+    max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
-    max_concurrent_researchers: int = 5
-    max_supervisor_iterations: int = 5
-    max_added_plan_tasks: int = 2
-    max_researcher_tool_calls: int = 5
-    max_researcher_tool_calls_per_turn: int = 2
-    max_content_length: int = 20_000
+    max_concurrent_researchers: int = Field(default=5, ge=1)
+    max_concurrent_llm_calls: int = Field(default=DEFAULT_LLM_MAX_CONCURRENCY, ge=1)
+    max_concurrent_summarizations: int = Field(
+        default=DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY, ge=1
+    )
+    max_concurrent_tavily_calls: int = Field(default=DEFAULT_TAVILY_MAX_CONCURRENCY, ge=1)
+    max_supervisor_iterations: int = Field(default=5, ge=1)
+    max_added_plan_tasks: int = Field(default=2, ge=1)
+    max_researcher_tool_calls: int = Field(default=6, ge=1)
+    max_researcher_tool_calls_per_turn: int = Field(default=3, ge=1)
+    max_content_length: int = Field(default=20_000, ge=1)
 
     scoping_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
-        max_output_tokens=32_000,
+        max_output_tokens=16_000,
         structured=True,
     )
     recon_queries_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
-        max_output_tokens=32_000,
+        max_output_tokens=4_000,
         structured=True,
     )
     researcher_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
-        max_output_tokens=32_000,
+        max_output_tokens=16_000,
     )
     summarization_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
-        max_output_tokens=32_000,
+        max_output_tokens=8_000,
         structured=True,
     )
     compression_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
-        max_output_tokens=64_000,
+        max_output_tokens=32_000,
         structured=True,
     )
     research_verifier_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
-        max_output_tokens=64_000,
+        max_output_tokens=16_000,
         structured=True,
     )
     supervisor_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
-        max_output_tokens=32_000,
+        max_output_tokens=16_000,
     )
     writer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
@@ -230,7 +225,7 @@ class Configuration(FrozenBaseModel):
     )
     report_reviewer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
-        max_output_tokens=64_000,
+        max_output_tokens=32_000,
         structured=True,
     )
 
