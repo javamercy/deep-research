@@ -261,12 +261,27 @@ def _wrap_runnable_with_concurrency_and_retry[InputT, OutputT](
     return limited_runnable
 
 
+def _validate_plain_text_response(message: AIMessage) -> AIMessage:
+    """Ensure `message` contains non-empty plain text with no emitted tool calls."""
+    if message.tool_calls or message.invalid_tool_calls:
+        names = [tool_call["name"] for tool_call in message.tool_calls] + [
+            tool_call.get("name") or "unknown" for tool_call in message.invalid_tool_calls
+        ]
+        raise ValueError(f"Expected plain text response without tool calls, got {names}.")
+
+    if not message.text.strip():
+        raise ValueError("Expected non-empty plain text response.")
+
+    return message
+
+
 def init_model(
     llm_config: LLMModelConfig,
     *,
     session_id: str | None = None,
     tools: Sequence[dict[str, Any] | type[BaseModel] | Callable[..., Any] | BaseTool] | None = None,
-    tool_choice: str | None = None,
+    tool_choice: Literal["auto"] | None = None,
+    reject_tool_calls: bool = False,
     max_concurrent_llm_calls: int | None = None,
     max_concurrent_summarizations: int | None = None,
     is_summarization: bool = False,
@@ -275,9 +290,11 @@ def init_model(
 
     Parses `llm_config.model` (`'provider:model'`), reuses a loop-scoped cached
     `BaseChatModel` with SDK retries disabled, optionally binds `tools` (and
-    `tool_choice`), wraps each async attempt with `acquire_llm_slot`, and applies
-    outer LangChain `.with_retry(stop_after_attempt=...)` so backoff sleeps
-    occur outside the concurrency bulkhead.
+    `tool_choice`), optionally rejects tool calls or blank text so plain-text
+    stages with static bound tools retry cleanly, wraps each async attempt with
+    `acquire_llm_slot`, and applies outer LangChain
+    `.with_retry(stop_after_attempt=...)` so backoff sleeps occur outside the
+    concurrency bulkhead.
 
     Args:
         llm_config: Per-role model configuration.
@@ -286,6 +303,10 @@ def init_model(
         tools: Optional tools bound to the underlying `BaseChatModel`.
         tool_choice: Optional `tool_choice` forwarded to `bind_tools` when
             `tools` is provided.
+        reject_tool_calls: When `True`, validate that the response contains
+            non-empty plain text and no tool calls (retrying via `max_retries`
+            on violation). Useful when binding static tools solely for KV cache
+            prefix stability.
         max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
         max_concurrent_summarizations: Optional per-run cap on concurrent
             summarization LLM calls.
@@ -308,6 +329,13 @@ def init_model(
         model = chat_model.bind_tools(tools, tool_choice=tool_choice)
     else:
         model = chat_model.bind_tools(tools)
+
+    if reject_tool_calls:
+        validator: Runnable[AIMessage, AIMessage] = RunnableLambda(
+            _validate_plain_text_response,
+            name="validate_plain_text_response",
+        )
+        model = model | validator
 
     return _wrap_runnable_with_concurrency_and_retry(
         model,

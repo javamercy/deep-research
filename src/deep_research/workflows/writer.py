@@ -3,33 +3,36 @@
 import logging
 import re
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, NamedTuple
 from xml.etree import ElementTree
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer
+from pydantic import BaseModel
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import citation_issues_xml, report_to_xml
 from deep_research.markdown import apply_outside_code, split_markdown_report
 from deep_research.memory.sources import get_sources_by_ids
-from deep_research.models import init_model, init_structured_model
+from deep_research.models import init_model, init_tool_structured_model
 from deep_research.prompts.writer import (
-    REVIEW_REPORT_SYSTEM_PROMPT,
     REVIEW_REPORT_USER_PROMPT,
-    WRITE_REPORT_SYSTEM_PROMPT,
     WRITE_REPORT_USER_PROMPT,
+    WRITER_CONTEXT_USER_PROMPT,
+    WRITER_SYSTEM_PROMPT,
 )
 from deep_research.schemas import Report, ReportReview, ReportSection, StoredSource
 from deep_research.state import WriterInputState, WriterOutputState, WriterState
 from deep_research.utils import get_today_str
 
 logger = logging.getLogger(__name__)
+
+_WRITER_TOOLS: Final[tuple[type[BaseModel], ...]] = (ReportReview,)
 
 _CITATION_RUN_RE: Final[re.Pattern[str]] = re.compile(
     r"(?P<lead>[ \t]*)"
@@ -47,6 +50,12 @@ _SOURCES_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:sources|references|bibliography|works\s+cited)\s*:?$",
     re.IGNORECASE,
 )
+
+
+class _CitationIssues(NamedTuple):
+    unknown_ids_by_location: dict[str, list[str]]
+    numbered_citations_by_location: dict[str, list[str]]
+    sources_sections: list[tuple[str, str]]
 
 
 def _compressed_researches_to_xml(compressed_researches: list[tuple[str, str]]) -> str:
@@ -219,7 +228,7 @@ def _find_numbered_citations(text: str) -> list[str]:
 def _find_citation_issues(
     report: Report,
     allowed_source_ids: set[str],
-) -> tuple[dict[str, list[str]], dict[str, list[str]], list[tuple[str, str]]]:
+) -> _CitationIssues:
     """Find unknown source IDs, numbered citations, and manual Sources sections in `report`."""
     unknown_ids_by_location: dict[str, list[str]] = {}
     numbered_by_location: dict[str, list[str]] = {}
@@ -243,7 +252,11 @@ def _find_citation_issues(
         if numbered:
             numbered_by_location[location] = numbered
 
-    return unknown_ids_by_location, numbered_by_location, sources_sections
+    return _CitationIssues(
+        unknown_ids_by_location=unknown_ids_by_location,
+        numbered_citations_by_location=numbered_by_location,
+        sources_sections=sources_sections,
+    )
 
 
 def _remove_sources_sections(report: Report) -> Report:
@@ -340,6 +353,20 @@ def _resolve_target_language(state: WriterState) -> str:
     return raw.strip() or "English"
 
 
+def _build_writer_prefix_messages(state: WriterState, *, date_str: str) -> list[BaseMessage]:
+    """Build the shared `[WRITER_SYSTEM_PROMPT, WRITER_CONTEXT_USER_PROMPT]` KV prefix."""
+    return [
+        SystemMessage(content=WRITER_SYSTEM_PROMPT.format(date=date_str)),
+        HumanMessage(
+            content=WRITER_CONTEXT_USER_PROMPT.format(
+                research_question=state["research_brief"],
+                target_language=_resolve_target_language(state),
+                findings=_compressed_researches_to_xml(state["compressed_researches"]),
+            )
+        ),
+    ]
+
+
 async def write_report(
     state: WriterState,
     config: RunnableConfig,
@@ -350,9 +377,12 @@ async def write_report(
     Reads `research_brief`, optional `target_language` (defaulting to
     `'English'`), and `compressed_researches` from `WriterState`, requiring
     `configurable.thread_id` in `config` for session tagging. Invokes
-    `writer_llm_config` to produce a Markdown report with `[source_id]` hex
-    citations, then parses it deterministically into `Report` via
-    `_parse_report`.
+    `writer_llm_config` via `init_model` with static `_WRITER_TOOLS`
+    (`tool_choice="auto"`, `reject_tool_calls=True`) and the shared
+    `[WRITER_SYSTEM_PROMPT, WRITER_CONTEXT_USER_PROMPT]` prefix so
+    `review_report` reuses the cached KV prefix while the draft streams as
+    plain Markdown with `[source_id]` hex citations, then parses it
+    deterministically into `Report` via `_parse_report`.
 
     Returns:
         Partial state update setting `draft_report` (validated via
@@ -360,25 +390,22 @@ async def write_report(
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-    target_language = _resolve_target_language(state)
 
     model = init_model(
         llm_config=configuration.writer_llm_config,
         session_id=session_id,
+        tools=_WRITER_TOOLS,
+        tool_choice="auto",
+        reject_tool_calls=True,
         max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
-    messages = [
-        SystemMessage(
-            content=WRITE_REPORT_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+    messages: list[BaseMessage] = [
+        *_build_writer_prefix_messages(
+            state,
+            date_str=get_today_str(configuration.as_of),
         ),
-        HumanMessage(
-            content=WRITE_REPORT_USER_PROMPT.format(
-                research_question=state["research_brief"],
-                target_language=target_language,
-                findings=_compressed_researches_to_xml(state["compressed_researches"]),
-            )
-        ),
+        HumanMessage(content=WRITE_REPORT_USER_PROMPT),
     ]
 
     response = await model.ainvoke(messages, config=config)
@@ -401,11 +428,13 @@ async def review_report(
     requiring `runtime.store` and `configurable.thread_id`.
     Loads allowed sources scoped to `<findings>` from `runtime.store`, runs
     deterministic citation pre-checks (`<citation_issues>`) on `draft_report`,
-    invokes `report_reviewer_llm_config` with `ReportReview` structured output,
-    applies returned patches via `_apply_report_review`, renders Markdown via
-    `_render_report`, logs any remaining unknown/out-of-scope IDs, and formats
-    numbered citations and the `## Sources` bibliography via
-    `_format_report_citations`.
+    invokes `report_reviewer_llm_config` via `init_tool_structured_model` with
+    the identical static `_WRITER_TOOLS` (`tool_choice="auto"`) and shared
+    `[WRITER_SYSTEM_PROMPT, WRITER_CONTEXT_USER_PROMPT]` prefix as
+    `write_report` to emit `ReportReview`, applies returned patches via
+    `_apply_report_review`, renders Markdown via `_render_report`, logs any
+    remaining unknown/out-of-scope IDs, and formats numbered citations and the
+    `## Sources` bibliography via `_format_report_citations`.
 
     Returns:
         Partial state update setting the patched `draft_report`, finalized
@@ -421,7 +450,6 @@ async def review_report(
 
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-    target_language = _resolve_target_language(state)
     draft_report = state["draft_report"]
     allowed_ids = _extract_findings_source_ids(state["compressed_researches"])
     allowed_sources_by_id = await get_sources_by_ids(
@@ -429,40 +457,37 @@ async def review_report(
         session_id=session_id,
         source_ids=allowed_ids,
     )
-    unknown_by_loc, numbered_by_loc, sources_sections = _find_citation_issues(
+    citation_issues = _find_citation_issues(
         draft_report,
         set(allowed_sources_by_id),
     )
 
     report_message = report_to_xml(draft_report)
     issues_xml = citation_issues_xml(
-        unknown_ids_by_location=unknown_by_loc,
-        numbered_citations_by_location=numbered_by_loc,
-        sources_sections=sources_sections,
+        unknown_ids_by_location=citation_issues.unknown_ids_by_location,
+        numbered_citations_by_location=citation_issues.numbered_citations_by_location,
+        sources_sections=citation_issues.sources_sections,
     )
     if issues_xml:
         report_message = f"{report_message}\n\n{issues_xml}"
 
-    model = init_structured_model(
+    model = init_tool_structured_model(
         configuration.report_reviewer_llm_config,
-        session_id=session_id,
         output_schema=ReportReview,
+        tools=_WRITER_TOOLS,
+        session_id=session_id,
         max_retries=configuration.max_structured_output_retries,
         max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
-    messages = [
-        SystemMessage(
-            content=REVIEW_REPORT_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+    messages: list[BaseMessage] = [
+        *_build_writer_prefix_messages(
+            state,
+            date_str=get_today_str(configuration.as_of),
         ),
         HumanMessage(
-            content=REVIEW_REPORT_USER_PROMPT.format(
-                research_question=state["research_brief"],
-                target_language=target_language,
-                findings=_compressed_researches_to_xml(state["compressed_researches"]),
-            )
+            content=REVIEW_REPORT_USER_PROMPT.format(report=report_message),
         ),
-        HumanMessage(content=report_message),
     ]
 
     review = await model.ainvoke(messages, config=config)

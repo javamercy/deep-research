@@ -235,7 +235,6 @@ class Configuration(FrozenBaseModel):
     report_reviewer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
         max_output_tokens=64_000,
-        structured=True,
     )
 
     @model_validator(mode="before")
