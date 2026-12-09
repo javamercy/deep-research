@@ -1,18 +1,17 @@
 """Query-focused webpage summarization and snippet fallback for search results."""
 
 import logging
-from datetime import date
 
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable, RunnableConfig
 
+from deep_research.configuration import format_prompt_date
 from deep_research.prompts.research import (
     SUMMARIZE_WEBPAGE_SYSTEM_PROMPT,
     SUMMARIZE_WEBPAGE_USER_PROMPT,
 )
 from deep_research.schemas import ContentSummary, ProcessedSearchResult, TavilySearchResult
-from deep_research.utils import get_today_str
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +23,7 @@ async def process_search_result(
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
     config: RunnableConfig | None = None,
     max_content_length: int = 20_000,
-    as_of: date | None = None,
+    date_str: str | None = None,
 ) -> ProcessedSearchResult:
     """Summarize a search result for a query, or fall back to its Tavily snippet.
 
@@ -41,7 +40,8 @@ async def process_search_result(
         summarization_model: Structured model runnable returning `ContentSummary`.
         config: Optional LangChain runnable configuration forwarded to the model.
         max_content_length: Maximum raw character count sent to the summarizer.
-        as_of: Optional date override for prompt date formatting.
+        date_str: Optional preformatted prompt date string; defaults to today's
+            local date formatted via `format_prompt_date`.
 
     Returns:
         `ProcessedSearchResult` preserving `id`, `title`, and `url`.
@@ -65,7 +65,7 @@ async def process_search_result(
                 summarization_model=summarization_model,
                 snippet=snippet,
                 config=config,
-                as_of=as_of,
+                date_str=date_str,
             )
             summary = content_summary.summary
             key_excerpts = content_summary.key_excerpts or None
@@ -94,12 +94,13 @@ async def _summarize_webpage_content(
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
     snippet: str | None = None,
     config: RunnableConfig | None = None,
-    as_of: date | None = None,
+    date_str: str | None = None,
 ) -> ContentSummary:
     """Call `summarization_model` with the query-focused webpage prompts."""
     snippet_section = f"\n<tavily_snippet>\n{snippet}\n</tavily_snippet>\n" if snippet else ""
+    prompt_date = date_str if date_str is not None else format_prompt_date()
     messages = [
-        SystemMessage(content=SUMMARIZE_WEBPAGE_SYSTEM_PROMPT.format(date=get_today_str(as_of))),
+        SystemMessage(content=SUMMARIZE_WEBPAGE_SYSTEM_PROMPT.format(date=prompt_date)),
         HumanMessage(
             content=SUMMARIZE_WEBPAGE_USER_PROMPT.format(
                 query=query,

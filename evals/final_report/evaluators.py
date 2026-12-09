@@ -4,9 +4,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langsmith import EvaluationResult
 from langsmith.schemas import Run
 
-from deep_research.configuration import LLMModelConfig
+from deep_research.configuration import LLMModelConfig, format_prompt_date
 from deep_research.models import init_structured_model
-from deep_research.utils import get_today_str
 from evals.final_report.prompts import (
     REQUIREMENTS_COVERAGE_SYSTEM_PROMPT,
     REQUIREMENTS_COVERAGE_USER_PROMPT,
@@ -40,7 +39,7 @@ def create_final_report_evaluators(judge_config: LLMModelConfig) -> list[Evaluat
         batch_messages: list[LanguageModelInput] = [
             [
                 SystemMessage(
-                    content=REQUIREMENTS_COVERAGE_SYSTEM_PROMPT.format(date=get_today_str())
+                    content=REQUIREMENTS_COVERAGE_SYSTEM_PROMPT.format(date=format_prompt_date())
                 ),
                 HumanMessage(
                     content=REQUIREMENTS_COVERAGE_USER_PROMPT.format(

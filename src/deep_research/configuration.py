@@ -22,12 +22,13 @@ if TYPE_CHECKING:
     from langgraph.prebuilt import ToolRuntime
     from langgraph.runtime import Runtime
 
+_PROMPT_DATE_FORMAT: Final[str] = "%a %b %-d, %Y"
 _DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1017:floor"
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[dict[str, Any]] = {
     "openrouter_provider": {
         "ignore": ["open-inference", "morph", "wafer"],
         "require_parameters": True,
-        "allow_fallbacks": True,
+        "allow_fallbacks": False,
     },
     "streaming": True,
 }
@@ -102,6 +103,12 @@ def _default_llm_config(
     )
 
 
+def format_prompt_date(as_of: date | None = None) -> str:
+    """Format `as_of` (or today's local date) for prompts (e.g., `Mon Nov 23, 2026`)."""
+    target = as_of if as_of is not None else date.today()
+    return target.strftime(_PROMPT_DATE_FORMAT)
+
+
 def get_session_id(config: RunnableConfig) -> str:
     """Return the thread-scoped session ID from a `RunnableConfig`.
 
@@ -132,8 +139,10 @@ class Configuration(FrozenBaseModel):
     finally class defaults.
 
     Attributes:
-        as_of: Optional date override used to format prompt dates instead of
-            the current local date.
+        as_of: Effective date used to format prompt dates; defaults to the
+            current local date when `Configuration` is instantiated (including
+            when explicitly passed as `None`) so a run keeps a stable prompt
+            date across nodes.
         max_structured_output_retries: Maximum total attempts for structured
             LLM calls.
         allow_clarification: Whether scoping may pause to ask the user a
@@ -172,7 +181,7 @@ class Configuration(FrozenBaseModel):
         report_reviewer_llm_config: Model settings for `review_report`.
     """
 
-    as_of: date | None = None
+    as_of: date | None = Field(default=None, validate_default=True)
     max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
     max_concurrent_researchers: int = Field(default=5, ge=1)
@@ -236,6 +245,19 @@ class Configuration(FrozenBaseModel):
         reasoning_effort="high",
         max_output_tokens=64_000,
     )
+
+    @property
+    def today_str(self) -> str:
+        """Formatted prompt date string derived from `as_of` (e.g., `Mon Nov 23, 2026`)."""
+        return format_prompt_date(self.as_of)
+
+    @field_validator("as_of", mode="before")
+    @classmethod
+    def _resolve_default_as_of(cls, value: object) -> object:
+        """Resolve `None` or blank `as_of` values to today's local date once at init."""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return date.today()
+        return value
 
     @model_validator(mode="before")
     @classmethod

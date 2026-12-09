@@ -32,7 +32,6 @@ from deep_research.schemas import (
 )
 from deep_research.search.tavily import search_tavily_multiple
 from deep_research.state import ScopingInputState, ScopingOutputState, ScopingState
-from deep_research.utils import get_today_str
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +70,7 @@ async def assess_clarification(
     )
 
     messages = [
-        SystemMessage(
-            content=CLARIFICATION_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
-        ),
+        SystemMessage(content=CLARIFICATION_SYSTEM_PROMPT.format(date=configuration.today_str)),
         HumanMessage(
             content=CLARIFICATION_USER_PROMPT.format(
                 messages=get_buffer_string(messages=state["messages"])
@@ -147,9 +144,7 @@ async def write_research_brief(
 
     messages = [
         SystemMessage(
-            content=WRITE_RESEARCH_BRIEF_SYSTEM_PROMPT.format(
-                date=get_today_str(configuration.as_of)
-            )
+            content=WRITE_RESEARCH_BRIEF_SYSTEM_PROMPT.format(date=configuration.today_str)
         ),
         HumanMessage(
             content=WRITE_RESEARCH_BRIEF_USER_PROMPT.format(
@@ -192,9 +187,7 @@ async def create_recon_queries(
     )
 
     messages = [
-        SystemMessage(
-            content=RECON_QUERIES_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
-        ),
+        SystemMessage(content=RECON_QUERIES_SYSTEM_PROMPT.format(date=configuration.today_str)),
         HumanMessage(
             content=RECON_QUERIES_USER_PROMPT.format(research_question=state["research_brief"])
         ),
@@ -273,9 +266,7 @@ async def create_plan(
     )
 
     messages = [
-        SystemMessage(
-            content=CREATE_PLAN_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
-        ),
+        SystemMessage(content=CREATE_PLAN_SYSTEM_PROMPT.format(date=configuration.today_str)),
         HumanMessage(
             content=CREATE_PLAN_USER_PROMPT.format(research_question=state["research_brief"])
         ),

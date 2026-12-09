@@ -37,7 +37,6 @@ from deep_research.tools.supervisor import (
     ResearchComplete,
     UpdateResearchPlan,
 )
-from deep_research.utils import get_today_str
 from deep_research.workflows.researcher import build_researcher_graph
 
 logger = logging.getLogger(__name__)
@@ -659,7 +658,7 @@ async def supervisor(
 
     system_message = SystemMessage(
         content=SUPERVISOR_SYSTEM_PROMPT.format(
-            date=get_today_str(configuration.as_of),
+            date=configuration.today_str,
             max_concurrent_researchers=configuration.max_concurrent_researchers,
             max_supervisor_iterations=configuration.max_supervisor_iterations,
             max_added_plan_tasks=configuration.max_added_plan_tasks,

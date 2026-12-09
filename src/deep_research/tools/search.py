@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from datetime import date
 from typing import Annotated, Literal
 from weakref import WeakValueDictionary
 
@@ -53,7 +52,7 @@ async def _get_or_process_source(
     session_id: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
     max_content_length: int,
-    as_of: date | None = None,
+    date_str: str | None = None,
     config: RunnableConfig | None = None,
 ) -> ProcessedSearchResult:
     """Return a cached query summary or summarize the result and save it in `store`.
@@ -82,7 +81,7 @@ async def _get_or_process_source(
             query=cleaned_query,
             summarization_model=summarization_model,
             max_content_length=max_content_length,
-            as_of=as_of,
+            date_str=date_str,
             config=config,
         )
         await append_source_extraction(
@@ -161,7 +160,7 @@ async def tavily_search(
                 session_id=session_id,
                 summarization_model=summarization_model,
                 max_content_length=configuration.max_content_length,
-                as_of=configuration.as_of,
+                date_str=configuration.today_str,
                 config=runtime.config,
             )
             for search_result in search_results

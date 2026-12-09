@@ -42,7 +42,6 @@ from deep_research.schemas import (
 )
 from deep_research.state import ResearcherInputState, ResearcherOutputState, ResearcherState
 from deep_research.tools.search import tavily_search
-from deep_research.utils import get_today_str
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +96,7 @@ async def researcher(
     messages: list[BaseMessage] = [
         SystemMessage(
             content=RESEARCHER_SYSTEM_PROMPT.format(
-                date=get_today_str(configuration.as_of),
+                date=configuration.today_str,
                 max_researcher_tool_calls=configuration.max_researcher_tool_calls,
                 max_researcher_tool_calls_per_turn=configuration.max_researcher_tool_calls_per_turn,
             )
@@ -256,7 +255,7 @@ async def compress_research(
 
     messages = [
         SystemMessage(
-            content=RESEARCH_SYNTHESIS_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+            content=RESEARCH_SYNTHESIS_SYSTEM_PROMPT.format(date=configuration.today_str)
         ),
         HumanMessage(content=stored_sources_to_xml(list(sources_by_id.values()))),
         HumanMessage(
@@ -329,9 +328,7 @@ async def review_research(
 
         messages = [
             SystemMessage(
-                content=RESEARCH_SYNTHESIS_SYSTEM_PROMPT.format(
-                    date=get_today_str(configuration.as_of)
-                )
+                content=RESEARCH_SYNTHESIS_SYSTEM_PROMPT.format(date=configuration.today_str)
             ),
             HumanMessage(content=stored_sources_to_xml(list(sources_by_id.values()))),
             HumanMessage(

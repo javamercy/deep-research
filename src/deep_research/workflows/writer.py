@@ -28,7 +28,6 @@ from deep_research.prompts.writer import (
 )
 from deep_research.schemas import Report, ReportReview, ReportSection, StoredSource
 from deep_research.state import WriterInputState, WriterOutputState, WriterState
-from deep_research.utils import get_today_str
 
 logger = logging.getLogger(__name__)
 
@@ -403,7 +402,7 @@ async def write_report(
     messages: list[BaseMessage] = [
         *_build_writer_prefix_messages(
             state,
-            date_str=get_today_str(configuration.as_of),
+            date_str=configuration.today_str,
         ),
         HumanMessage(content=WRITE_REPORT_USER_PROMPT),
     ]
@@ -483,7 +482,7 @@ async def review_report(
     messages: list[BaseMessage] = [
         *_build_writer_prefix_messages(
             state,
-            date_str=get_today_str(configuration.as_of),
+            date_str=configuration.today_str,
         ),
         HumanMessage(
             content=REVIEW_REPORT_USER_PROMPT.format(report=report_message),

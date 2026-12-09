@@ -18,11 +18,10 @@ from langchain_core.messages import (
 from langsmith import EvaluationResult
 from pydantic import ValidationError
 
-from deep_research.configuration import LLMModelConfig
+from deep_research.configuration import LLMModelConfig, format_prompt_date
 from deep_research.formatting import research_plan_to_xml
 from deep_research.models import init_structured_model
 from deep_research.schemas import ResearchPlan
-from deep_research.utils import get_today_str
 from evals.scoping.prompts import (
     CLARIFICATION_MESSAGE_QUALITY_SYSTEM_PROMPT,
     CLARIFICATION_MESSAGE_QUALITY_USER_PROMPT,
@@ -207,12 +206,12 @@ def _format_recon_queries(queries: list[str]) -> str:
 def _format_as_of_date(as_of: object) -> str:
     """Format an optional `as_of` date string or `date` object for judge prompts."""
     if isinstance(as_of, datetime):
-        return get_today_str(as_of.date())
+        return format_prompt_date(as_of.date())
     if isinstance(as_of, date):
-        return get_today_str(as_of)
+        return format_prompt_date(as_of)
     if isinstance(as_of, str) and as_of.strip():
-        return get_today_str(date.fromisoformat(as_of.strip()))
-    return get_today_str(None)
+        return format_prompt_date(date.fromisoformat(as_of.strip()))
+    return format_prompt_date()
 
 
 def _dag_depths(plan: ResearchPlan) -> dict[str, int] | None:
