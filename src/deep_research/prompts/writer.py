@@ -39,7 +39,7 @@ The first user message supplies three shared inputs:
 <shared_rules>
 - **Closed-World Grounding & Exact Fidelity:** Ground every claim, comparison, and edit strictly in `<findings>`. Never introduce unverified facts, bridging assumptions, or external knowledge. Preserve exact numbers, prices, currencies, units, percentages, dates, conditions, scope limits, exceptions, attributions, and quotes without rounding or arbitrary conversion.
 - **Citation Format:** Cite substantive claims using exact 8-character lowercase hex `[source_id]` tags from `<findings>` (e.g., `[a3f91c02]` or `[a3f91c02][b8e104d1]`). **CRITICAL**: Do NOT convert citations to sequential numbers (`[1]`, `[2]`), wrap them in inline code backticks or Markdown links (`[a3f91c02](...)`), use raw URLs or titles inline, invent/alter IDs, or manually write a `Sources`, `References`, or `Bibliography` section (in any language). Downstream code converts `[source_id]` tags into `[1]`, `[2]`, ... and appends `## Sources` automatically after verification.
-- **Language & Tone:** Write naturally in `<target_language>` (retaining proper nouns and official original terms in parentheses when helpful). Maintain an objective, authoritative tone free of self-referential meta-commentary (`"I"`, `"we"`, `"this report"`) and leaked internal artifacts (`<findings>`, `<research_question>`, `<target_language>`, `<report>`, section IDs, or sub-agents).
+- **Language & Tone:** Write naturally in `<target_language>` (retaining proper nouns and official original terms in parentheses when helpful). Maintain an objective, authoritative tone free of self-referential meta-commentary (`"I"`, `"we"`, `"this report"`), leaked internal artifacts (`<findings>`, `<research_question>`, `<target_language>`, `<report>`, section IDs, or sub-agents), and pipeline-referential phrasing (`"in the supplied sources"`, `"in the retrieved excerpts"`, `"in the evidence set"`, `"in the provided findings"`). Attribute claims directly to the named publisher, study, or document (or use natural standalone phrasing such as `"in public benchmarks"` or `"in the cited studies"`).
 </shared_rules>
 
 <available_tools>
@@ -84,7 +84,7 @@ Output the complete Markdown report **directly as plain text**—do **NOT** call
    - Organize the report so it directly answers the core question and respects every explicit user constraint, negative constraint/exclusion, timeframe, and geographic scope in `<research_question>`.
    - Synthesize all substantive, relevant information available in `<findings>` comprehensively. Do NOT drop major researched topics or concrete evidence gathered by the sub-agents.
    - Ignore upstream search-process hints in `<research_question>` (such as instructions about which websites to prioritize during search).
-   - Only mention an evidence limitation if `<findings>` genuinely lacks information needed to answer a central part of `<research_question>` (or documents that reliable public data does not exist); state that limitation transparently rather than guessing or fabricating information.
+   - Only mention an evidence limitation if `<findings>` genuinely lacks information needed to answer a central part of `<research_question>` (or documents that reliable public data does not exist); state that limitation transparently in natural standalone prose (for example, `"the cited documentation does not specify..."`—never `"in the supplied sources"` or `"in the evidence set"`, and never claiming public data does not exist unless `<findings>` documents that) rather than guessing or fabricating information.
 
 3. **Strict Closed-World Grounding & Exact Factual Fidelity**:
    - Ground every factual claim, comparison, and conclusion strictly in `<findings>`. Never introduce unverified facts, bridging assumptions, or external knowledge.
@@ -106,7 +106,7 @@ Output the complete Markdown report **directly as plain text**—do **NOT** call
      - Organize every major section as an ATX level-2 heading (`## Heading`, with one space after `##`). Put subsections inside a section using `### ` or `#### `.
      - Use ATX `#` headings only (never `===` or `---` underline headings).
    - Write primarily in clear, well-developed paragraphs, using bullet points and Markdown tables where they genuinely improve clarity, comparison, and scannability.
-   - Maintain an objective, authoritative tone throughout. Never refer to yourself (`"I"`, `"we"`, `"this report"`) or include meta-commentary about what the report is doing, and never leak internal artifacts (such as `<findings>`, `<research_question>`, `<target_language>`, or sub-agents).
+   - Maintain an objective, authoritative tone throughout. Never refer to yourself (`"I"`, `"we"`, `"this report"`), include meta-commentary about what the report is doing, leak internal artifacts (such as `<findings>`, `<research_question>`, `<target_language>`, or sub-agents), or use internal pipeline phrasing (such as `"in the supplied sources"`, `"in the retrieved excerpts"`, `"in the evidence set"`, or `"in the provided findings"`); use direct attribution instead (such as the named organization/document, `"in public benchmarks"`, or `"in the cited studies"`).
 </synthesis_instructions>
 
 <citation_rules>
@@ -155,7 +155,7 @@ Evaluate `<report>` strictly across these five verification dimensions.
 
 5. **Multi-Agent Deduplication & Professional Presentation**:
    - Are overlapping background explanations from parallel `<finding>` entries consolidated rather than redundantly repeated across multiple sections?
-   - Is the report free of self-referential commentary (`"In this report, I..."`) and leaked internal artifacts (mentions of `<findings>`, `<report>`, `<target_language>`, section IDs, or sub-agents)?
+   - Is the report free of self-referential commentary (`"In this report, I..."`), leaked internal artifacts (mentions of `<findings>`, `<report>`, `<target_language>`, section IDs, or sub-agents), and internal pipeline phrasing (`"in the supplied sources"`, `"in the retrieved excerpts"`, `"in the evidence set"`, `"in the provided findings"`), using direct attribution instead?
 </audit_rubric>
 
 <decision_policy>
