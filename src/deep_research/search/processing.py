@@ -97,17 +97,17 @@ async def _summarize_webpage_content(
     date_str: str | None = None,
 ) -> ContentSummary:
     """Call `summarization_model` with the query-focused webpage prompts."""
-    snippet_section = f"\n<tavily_snippet>\n{snippet}\n</tavily_snippet>\n" if snippet else ""
+    snippet_section = f"\n<tavily_snippet>\n{snippet}\n</tavily_snippet>" if snippet else ""
     prompt_date = date_str if date_str is not None else format_prompt_date()
     messages = [
         SystemMessage(content=SUMMARIZE_WEBPAGE_SYSTEM_PROMPT.format(date=prompt_date)),
         HumanMessage(
             content=SUMMARIZE_WEBPAGE_USER_PROMPT.format(
-                query=query,
                 title=title,
                 url=url,
-                snippet_section=snippet_section,
                 webpage_content=webpage_content,
+                snippet_section=snippet_section,
+                query=query,
             )
         ),
     ]

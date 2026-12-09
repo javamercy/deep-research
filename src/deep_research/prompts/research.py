@@ -6,9 +6,11 @@ and nodes in `deep_research.workflows.researcher`:
 - `SUMMARIZE_WEBPAGE_SYSTEM_PROMPT`: Instructs query-focused webpage
   summarization for downstream researchers. Requires `{date}`. Paired with
   `ContentSummary`.
-- `SUMMARIZE_WEBPAGE_USER_PROMPT`: Supplies `<search_query>`, `<source_title>`,
-  `<source_url>`, optional `<tavily_snippet>`, and `<webpage_content>`. Requires
-  `{query}`, `{title}`, `{url}`, `{snippet_section}`, and `{webpage_content}`.
+- `SUMMARIZE_WEBPAGE_USER_PROMPT`: Supplies `<source_title>`, `<source_url>`,
+  `<webpage_content>`, optional `<tavily_snippet>`, and `<search_query>`
+  (URL-invariant fields first for KV prefix reuse across queries on the same
+  URL). Requires `{title}`, `{url}`, `{webpage_content}`, `{snippet_section}`,
+  and `{query}`.
 - `RESEARCHER_SYSTEM_PROMPT`: Instructs iterative web research in a tool-calling
   loop. Requires `{date}`, `{max_researcher_tool_calls}`, and
   `{max_researcher_tool_calls_per_turn}`. Bound to the `tavily_search` tool.
@@ -73,19 +75,18 @@ Never drop or water down query-relevant facts to save words. Downstream verifica
 SUMMARIZE_WEBPAGE_USER_PROMPT: Final[str] = """
 Extract query-focused findings from the webpage below for `<search_query>`.
 
-<search_query>
-{query}
-</search_query>
 <source_title>
 {title}
 </source_title>
 <source_url>
 {url}
 </source_url>
-{snippet_section}
 <webpage_content>
 {webpage_content}
-</webpage_content>
+</webpage_content>{snippet_section}
+<search_query>
+{query}
+</search_query>
 """
 
 RESEARCHER_SYSTEM_PROMPT: Final[str] = """
