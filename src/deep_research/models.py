@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import OrderedDict
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from weakref import WeakKeyDictionary
 
 from langchain.chat_models import init_chat_model
-from langchain_core.runnables import Runnable
+from langchain_core.runnables import Runnable, RunnableLambda
 
 from deep_research.concurrency import acquire_llm_slot
 
@@ -266,6 +266,7 @@ def init_model(
     *,
     session_id: str | None = None,
     tools: Sequence[dict[str, Any] | type[BaseModel] | Callable[..., Any] | BaseTool] | None = None,
+    tool_choice: str | None = None,
     max_concurrent_llm_calls: int | None = None,
     max_concurrent_summarizations: int | None = None,
     is_summarization: bool = False,
@@ -273,16 +274,18 @@ def init_model(
     """Create a provider-agnostic chat runnable with bulkhead limiting and retries.
 
     Parses `llm_config.model` (`'provider:model'`), reuses a loop-scoped cached
-    `BaseChatModel` with SDK retries disabled, optionally binds `tools`, wraps
-    each async attempt with `acquire_llm_slot`, and applies outer LangChain
-    `.with_retry(stop_after_attempt=...)` so backoff sleeps occur outside the
-    concurrency bulkhead.
+    `BaseChatModel` with SDK retries disabled, optionally binds `tools` (and
+    `tool_choice`), wraps each async attempt with `acquire_llm_slot`, and applies
+    outer LangChain `.with_retry(stop_after_attempt=...)` so backoff sleeps
+    occur outside the concurrency bulkhead.
 
     Args:
         llm_config: Per-role model configuration.
         session_id: Optional session identifier forwarded to supporting
             providers and used to scope per-run concurrency caps.
         tools: Optional tools bound to the underlying `BaseChatModel`.
+        tool_choice: Optional `tool_choice` forwarded to `bind_tools` when
+            `tools` is provided.
         max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
         max_concurrent_summarizations: Optional per-run cap on concurrent
             summarization LLM calls.
@@ -291,11 +294,21 @@ def init_model(
 
     Returns:
         Configured chat `Runnable` instance.
+
+    Raises:
+        ValueError: If `tool_choice` is specified without `tools`.
     """
+    if tools is None and tool_choice is not None:
+        raise ValueError("tool_choice requires tools to be provided.")
+
     chat_model = _create_chat_model(llm_config, session_id=session_id)
-    model: Runnable[LanguageModelInput, AIMessage] = (
-        chat_model.bind_tools(tools) if tools is not None else chat_model
-    )
+    if tools is None:
+        model: Runnable[LanguageModelInput, AIMessage] = chat_model
+    elif tool_choice is not None:
+        model = chat_model.bind_tools(tools, tool_choice=tool_choice)
+    else:
+        model = chat_model.bind_tools(tools)
+
     return _wrap_runnable_with_concurrency_and_retry(
         model,
         session_id=session_id,
@@ -303,6 +316,106 @@ def init_model(
         max_concurrent_summarizations=max_concurrent_summarizations,
         is_summarization=is_summarization,
         attempts=llm_config.max_retries,
+    )
+
+
+def _parse_tool_output[OutputT: BaseModel](
+    message: AIMessage,
+    output_schema: type[OutputT],
+) -> OutputT:
+    """Validate and parse a single expected tool call from `message` into `output_schema`."""
+    expected_name = output_schema.__name__
+
+    if message.invalid_tool_calls:
+        matching_invalid = next(
+            (
+                tool_call
+                for tool_call in message.invalid_tool_calls
+                if tool_call.get("name") == expected_name
+            ),
+            None,
+        )
+        if matching_invalid is not None:
+            raise ValueError(
+                f"Invalid tool call for {expected_name!r}: {matching_invalid.get('error')}"
+            )
+        invalid_details = [
+            f"{tool_call.get('name')}: {tool_call.get('error')}"
+            for tool_call in message.invalid_tool_calls
+        ]
+        raise ValueError(
+            f"Model emitted invalid tool call(s) instead of {expected_name!r}: {invalid_details}"
+        )
+
+    if len(message.tool_calls) != 1 or message.tool_calls[0]["name"] != expected_name:
+        called_names = [tool_call["name"] for tool_call in message.tool_calls]
+        raise ValueError(
+            f"Expected a single {expected_name!r} tool call, got {called_names or 'none'}."
+        )
+
+    return output_schema.model_validate(message.tool_calls[0]["args"])
+
+
+def init_tool_structured_model[OutputT: BaseModel](
+    llm_config: LLMModelConfig,
+    *,
+    output_schema: type[OutputT],
+    tools: Sequence[type[BaseModel]],
+    tool_choice: Literal["auto"] = "auto",
+    session_id: str | None = None,
+    max_retries: int | None = None,
+    max_concurrent_llm_calls: int | None = None,
+    max_concurrent_summarizations: int | None = None,
+    is_summarization: bool = False,
+) -> Runnable[LanguageModelInput, OutputT]:
+    """Create a structured-output runnable backed by static tool binding for KV caching.
+
+    Binds the full static `tools` sequence with `tool_choice` (defaulting to
+    `"auto"`) so multi-stage paired calls share an identical tool prefix across
+    OpenAI, Anthropic, Gemini, and DeepSeek, then parses and validates the single
+    expected `output_schema` tool call via Pydantic inside outer retries.
+
+    Args:
+        llm_config: Per-role model configuration.
+        output_schema: Pydantic model class expected from the tool call.
+        tools: Static sequence of Pydantic tool schemas bound to the model;
+            must include `output_schema`.
+        tool_choice: Tool-choice directive passed to `bind_tools` (defaults to
+            `"auto"` to preserve KV cache prefix stability across stages).
+        session_id: Optional session identifier forwarded when supported and
+            used to scope per-run concurrency caps.
+        max_retries: Optional override for maximum total attempts in
+            `.with_retry`; defaults to `llm_config.max_retries`.
+        max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
+        max_concurrent_summarizations: Optional per-run cap on concurrent
+            summarization LLM calls.
+        is_summarization: Whether calls through this runnable count toward the
+            summarization concurrency lane.
+
+    Returns:
+        Runnable returning validated `output_schema` instances.
+
+    Raises:
+        ValueError: If `output_schema` is not present in `tools`.
+    """
+    if output_schema not in tools:
+        raise ValueError(f"output_schema {output_schema.__name__!r} must be included in tools.")
+
+    chat_model = _create_chat_model(llm_config, session_id=session_id)
+    bound_model = chat_model.bind_tools(tools, tool_choice=tool_choice)
+    parser: Runnable[AIMessage, OutputT] = RunnableLambda(
+        lambda message: _parse_tool_output(message, output_schema),
+        name=f"parse_{output_schema.__name__}",
+    )
+    structured_model = cast("Runnable[LanguageModelInput, OutputT]", bound_model | parser)
+    attempts = max_retries if max_retries is not None else llm_config.max_retries
+    return _wrap_runnable_with_concurrency_and_retry(
+        structured_model,
+        session_id=session_id,
+        max_concurrent_llm_calls=max_concurrent_llm_calls,
+        max_concurrent_summarizations=max_concurrent_summarizations,
+        is_summarization=is_summarization,
+        attempts=attempts,
     )
 
 

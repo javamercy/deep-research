@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Sequence
-from typing import Literal
+from typing import Final, Literal
 from xml.etree import ElementTree
 
 from langchain_core.messages import (
@@ -20,16 +20,16 @@ from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command
+from pydantic import BaseModel
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import compressed_research_to_xml, stored_sources_to_xml
 from deep_research.memory.sources import get_sources_by_ids, normalize_query_key
-from deep_research.models import init_model, init_structured_model
+from deep_research.models import init_model, init_tool_structured_model
 from deep_research.prompts.research import (
-    COMPRESS_RESEARCH_SYSTEM_PROMPT,
     COMPRESS_RESEARCH_USER_PROMPT,
+    RESEARCH_SYNTHESIS_SYSTEM_PROMPT,
     RESEARCHER_SYSTEM_PROMPT,
-    VERIFY_RESEARCH_SYSTEM_PROMPT,
     VERIFY_RESEARCH_USER_PROMPT,
 )
 from deep_research.schemas import (
@@ -45,6 +45,11 @@ from deep_research.tools.search import tavily_search
 from deep_research.utils import get_today_str
 
 logger = logging.getLogger(__name__)
+
+_RESEARCH_SYNTHESIS_TOOLS: Final[tuple[type[BaseModel], ...]] = (
+    CompressedResearch,
+    CompressedResearchReview,
+)
 
 
 async def researcher(
@@ -205,14 +210,19 @@ async def compress_research(
     `runtime.store` plus `configurable.thread_id` in the runnable config to load
     query-scoped `StoredSource` records from the session store. When no retrieved
     sources exist in the store, short-circuits without invoking the model and
-    returns an empty `CompressedResearch(sections=[])`. Otherwise invokes
-    `compression_llm_config` with `CompressedResearch` structured output
-    (retried up to `max_structured_output_retries`) and assigns deterministic
-    finding IDs via `_assign_finding_ids`.
+    returns an empty `CompressedResearch(sections=[])` alongside an empty
+    `sources_by_id` snapshot.
+
+    Otherwise invokes `compression_llm_config` via `init_tool_structured_model`
+    with static `_RESEARCH_SYNTHESIS_TOOLS` (`tool_choice="auto"`), using the
+    shared `[RESEARCH_SYNTHESIS_SYSTEM_PROMPT, <sources>, stage prompt]` layout
+    so `review_research` can reuse the cached KV prefix, assigns deterministic
+    finding IDs via `_assign_finding_ids`, and persists the `sources_by_id`
+    snapshot into state.
 
     Returns:
-        Partial state update setting `compressed_research` (validated via
-        `ValidatedLastValue`).
+        Partial state update setting `compressed_research` and `sources_by_id`
+        (both validated via `ValidatedLastValue`).
 
     Raises:
         ValueError: If `runtime.store` is `None` or `configurable.thread_id`
@@ -230,11 +240,15 @@ async def compress_research(
         messages=state["researcher_messages"],
     )
     if not sources_by_id:
-        return {"compressed_research": CompressedResearch(sections=[])}
+        return {
+            "compressed_research": CompressedResearch(sections=[]),
+            "sources_by_id": {},
+        }
 
-    model = init_structured_model(
+    model = init_tool_structured_model(
         configuration.compression_llm_config,
         output_schema=CompressedResearch,
+        tools=_RESEARCH_SYNTHESIS_TOOLS,
         session_id=session_id,
         max_retries=configuration.max_structured_output_retries,
         max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
@@ -242,12 +256,12 @@ async def compress_research(
 
     messages = [
         SystemMessage(
-            content=COMPRESS_RESEARCH_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
+            content=RESEARCH_SYNTHESIS_SYSTEM_PROMPT.format(date=get_today_str(configuration.as_of))
         ),
+        HumanMessage(content=stored_sources_to_xml(list(sources_by_id.values()))),
         HumanMessage(
             content=COMPRESS_RESEARCH_USER_PROMPT.format(
                 research_topic=state["research_topic"],
-                sources=stored_sources_to_xml(list(sources_by_id.values())),
             )
         ),
     ]
@@ -255,6 +269,7 @@ async def compress_research(
 
     return {
         "compressed_research": compressed_research,
+        "sources_by_id": sources_by_id,
     }
 
 
@@ -265,59 +280,63 @@ async def review_research(
 ) -> dict:
     """Audit compressed findings and return structured sections with source records.
 
-    Reads `compressed_research` and `researcher_messages` from state, and requires
-    `runtime.store` plus `configurable.thread_id` in the runnable config to
-    scope store lookups. Loads `StoredSource` records from this researcher's
-    retrieved `tavily_search` tool outputs and scopes each source's extractions
-    to this researcher's executed queries.
+    Reads `compressed_research` and `researcher_messages` from state, reusing
+    the `sources_by_id` snapshot persisted by `compress_research` when present
+    (or loading query-scoped `StoredSource` records from `runtime.store` as a
+    fallback when `sources_by_id` is absent from state).
 
     When both `compressed_research.sections` and `sources_by_id` are non-empty,
-    invokes `research_reviewer_llm_config` with `CompressedResearchReview`
-    structured output and applies updates via `_apply_finding_updates`. Otherwise
-    skips LLM verification and returns empty `verified_sections`. Returns the
-    loaded source records alongside the sections; the supervisor handoff
+    invokes `research_reviewer_llm_config` via `init_tool_structured_model` with
+    the identical static `_RESEARCH_SYNTHESIS_TOOLS` (`tool_choice="auto"`),
+    `RESEARCH_SYNTHESIS_SYSTEM_PROMPT`, and snapshotted `<sources>` prefix as
+    `compress_research`, then applies updates via `_apply_finding_updates`.
+    Otherwise skips LLM verification and returns empty `verified_sections`.
+    Returns the source records alongside the sections; the supervisor handoff
     validates source IDs and renders Markdown for each consumer.
 
     Returns:
         Partial state update setting `verified_sections` and `sources_by_id`.
 
     Raises:
-        ValueError: If `runtime.store` is `None` or `configurable.thread_id`
-            is missing.
+        ValueError: If `configurable.thread_id` is missing, or if `sources_by_id`
+            is absent from state and `runtime.store` is `None`.
     """
-    if runtime.store is None:
-        raise ValueError("Runtime store is not available.")
-
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
 
     compressed_research = state["compressed_research"]
-    sources_by_id = await _load_researcher_sources(
-        runtime.store,
-        session_id=session_id,
-        messages=state["researcher_messages"],
-    )
+    if "sources_by_id" in state:
+        sources_by_id = state["sources_by_id"]
+    else:
+        if runtime.store is None:
+            raise ValueError("Runtime store is not available.")
+        sources_by_id = await _load_researcher_sources(
+            runtime.store,
+            session_id=session_id,
+            messages=state["researcher_messages"],
+        )
 
     verified_sections: list[ResearchSection] = []
     if compressed_research.sections and sources_by_id:
-        model = init_structured_model(
+        model = init_tool_structured_model(
             configuration.research_reviewer_llm_config,
-            session_id=session_id,
             output_schema=CompressedResearchReview,
+            tools=_RESEARCH_SYNTHESIS_TOOLS,
+            session_id=session_id,
             max_retries=configuration.max_structured_output_retries,
             max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
         )
 
         messages = [
             SystemMessage(
-                content=VERIFY_RESEARCH_SYSTEM_PROMPT.format(
+                content=RESEARCH_SYNTHESIS_SYSTEM_PROMPT.format(
                     date=get_today_str(configuration.as_of)
                 )
             ),
+            HumanMessage(content=stored_sources_to_xml(list(sources_by_id.values()))),
             HumanMessage(
                 content=VERIFY_RESEARCH_USER_PROMPT.format(
                     compressed_research=compressed_research_to_xml(compressed_research),
-                    sources=stored_sources_to_xml(list(sources_by_id.values())),
                 )
             ),
         ]

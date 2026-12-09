@@ -219,12 +219,10 @@ class Configuration(FrozenBaseModel):
     compression_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
         max_output_tokens=32_000,
-        structured=True,
     )
     research_reviewer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
         max_output_tokens=32_000,
-        structured=True,
     )
     supervisor_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",

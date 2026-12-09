@@ -1,9 +1,10 @@
 """LangGraph state schemas, reducers, and validated channel aliases for each workflow.
 
-`ValidatedResearchPlan`, `ValidatedCompressedResearch`, and `ValidatedReport` use
-`ValidatedLastValue` so JSON dicts arriving from Studio/HTTP inputs, state
-edits, or checkpoints are coerced into `ResearchPlan`, `CompressedResearch`, and
-`Report` instances before storage.
+`ValidatedResearchPlan`, `ValidatedCompressedResearch`, `ValidatedSourcesById`,
+and `ValidatedReport` use `ValidatedLastValue` so JSON dicts arriving from
+Studio/HTTP inputs, state edits, or checkpoints are coerced into `ResearchPlan`,
+`CompressedResearch`, `dict[str, StoredSource]`, and `Report` instances before
+storage.
 """
 
 import operator
@@ -24,6 +25,7 @@ from deep_research.schemas import (
 
 ValidatedResearchPlan = Annotated[ResearchPlan, ValidatedLastValue]
 ValidatedCompressedResearch = Annotated[CompressedResearch, ValidatedLastValue]
+ValidatedSourcesById = Annotated[dict[str, StoredSource], ValidatedLastValue]
 ValidatedReport = Annotated[Report, ValidatedLastValue]
 
 
@@ -152,8 +154,11 @@ class ResearcherState(TypedDict):
         verified_sections: Structured findings after verifier updates and
             removals, rendered at the supervisor handoff.
         sources_by_id: Retrieved `StoredSource` records keyed by source ID,
-            scoped to this researcher's executed queries and used to validate
-            citations and render the writer's bibliography at the handoff.
+            saved by `compress_research` and reused in `review_research`
+            for byte-identical `<sources>` XML, then used at the supervisor
+            handoff to validate citations and render the writer's bibliography
+            (wrapped in `ValidatedLastValue` to coerce JSON payloads on edits
+            or checkpoints).
     """
 
     researcher_messages: Annotated[Sequence[BaseMessage], add_messages]
@@ -161,7 +166,7 @@ class ResearcherState(TypedDict):
     researcher_tool_calls: int
     compressed_research: ValidatedCompressedResearch
     verified_sections: list[ResearchSection]
-    sources_by_id: dict[str, StoredSource]
+    sources_by_id: ValidatedSourcesById
 
 
 class ResearcherOutputState(TypedDict):
@@ -179,7 +184,7 @@ class ResearcherOutputState(TypedDict):
     """
 
     verified_sections: list[ResearchSection]
-    sources_by_id: dict[str, StoredSource]
+    sources_by_id: ValidatedSourcesById
 
 
 class SupervisorInputState(TypedDict):
