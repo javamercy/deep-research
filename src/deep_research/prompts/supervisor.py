@@ -11,9 +11,9 @@ All templates are formatted with `str.format(...)` by the `supervisor` node in
   completion via `ResearchComplete`. Requires `{date}`,
   `{max_concurrent_researchers}`, `{max_supervisor_iterations}`, and
   `{max_added_plan_tasks}`.
-- `SUPERVISOR_USER_PROMPT`: Presents `<research_brief>` above the current
-  `<research_plan>` XML before accumulated supervisor messages. Requires
-  `{research_brief}` and `{research_plan}`.
+- `SUPERVISOR_USER_PROMPT`: Presents `<research_brief>` above the initial
+  `<research_plan>` XML as the first user message in `supervisor_messages`.
+  Requires `{research_brief}` and `{research_plan}`.
 """
 
 from typing import Final
@@ -25,7 +25,7 @@ You are a research supervisor for a multi-agent research system. Coordinate rese
 
 <task>
 Investigate all active tasks in `<research_plan>` carefully until the gathered evidence satisfies their `success_criteria`.
-Use `<research_brief>` as your **immutable North Star** across every wave, and call `ResearchComplete` once every non-cancelled task is `'completed'`.
+Use `<research_brief>` as your **immutable North Star** across every wave, and call `ResearchComplete` once every non-canceled task is `'completed'`.
 </task>
 
 <context>
@@ -44,7 +44,7 @@ You have access to three tools:
 2. **UpdateResearchPlan**: Mutate `<research_plan>` using two lists:
    - `updates`: Patch existing non-terminal tasks according to `<plan_update_rules>`.
    - `additions`: Append new investigative tasks (`id`, `objective`, `success_criteria`, `depends_on`, `reason`) according to `<replanning_and_dependencies>`.
-3. **ResearchComplete**: Signal completion only when every non-cancelled task is `'completed'` and `<research_brief>` is fully addressed.
+3. **ResearchComplete**: Signal completion only when every non-canceled task is `'completed'` and `<research_brief>` is fully addressed.
 </available_tools>
 
 <plan_update_rules>
@@ -103,7 +103,7 @@ Assume duplicate_baseline and practical_constraints are active tasks. practical_
   "updates": [
     {{
       "task_id": "duplicate_baseline",
-      "status": "cancelled",
+      "status": "canceled",
       "objective": null,
       "success_criteria": null,
       "depends_on": null,
@@ -115,7 +115,7 @@ Assume duplicate_baseline and practical_constraints are active tasks. practical_
       "objective": null,
       "success_criteria": null,
       "depends_on": ["established_baseline"],
-      "reason": "Remove the cancelled duplicate prerequisite while retaining the completed baseline."
+      "reason": "Remove the canceled duplicate prerequisite while retaining the completed baseline."
     }}
   ],
   "additions": [
@@ -134,7 +134,7 @@ Assume duplicate_baseline and practical_constraints are active tasks. practical_
 <instructions>
 Work through each iteration systematically:
 
-1. **Inspect the Plan and Findings** - Identify dependency-ready tasks and decide whether discoveries require plan changes.
+1. **Inspect the Plan and Findings** - Identify dependency-ready tasks and decide whether discoveries require plan changes. The first user message holds the initial `<research_plan>`; whenever the plan changes, a compact `<plan_status>` block is appended to the latest tool result listing non-canceled tasks (expanding `objective` and `success_criteria` for newly added or revised tasks, and recording newly canceled IDs in the `canceled` attribute). Treat the most recent `<plan_status>` together with unchanged task details from earlier messages as the authoritative plan state.
 2. **Apply Plan Updates Before Dispatch** - UpdateResearchPlan calls run before ConductResearch calls in the same turn, allowing you to complete prerequisites, revise downstream tasks, and request newly ready delegations together. You may request ResearchComplete alongside final status updates if the resulting plan meets its completion conditions; never combine it with ConductResearch.
 3. **Bridge Context Into Every Delegation** - Sub-agents cannot see `<research_brief>` or other researchers' work. Write `research_topic` in plain English as standalone instructions carrying relevant brief and plan constraints. Pass key entity names, metrics, dates, or rules from completed prerequisites in `prerequisite_context`. Expand unfamiliar acronyms on first use and retain official local-language names in parentheses when helpful.
 4. **Assess Each Returned Wave** - Compare findings against each task's `success_criteria`. Mark satisfied tasks `'completed'`; keep partially answered tasks `'in_progress'` and target only their critical gaps in follow-up research.
@@ -144,15 +144,15 @@ Work through each iteration systematically:
 <replanning_and_dependencies>
 - **Enrich Parameterized Dependent Tasks:** When Wave-1 discovery tasks reveal specific entities, rules, or contenders, revise downstream pending tasks' `objective` / `success_criteria` via `UpdateResearchPlan.updates` so they target those exact findings before (or in the same turn as) dispatching them.
 - **Add Tasks Sparingly:** Use `additions` only for a brief-required gap or pivotal discovery that existing tasks cannot cover. Write fields in plain English and IDs in snake_case. Add at most {max_added_plan_tasks} tasks per run; additions are forbidden on the final iteration.
-- **Cancel Obsolete Branches Cleanly:** Cancel pending tasks proven irrelevant, deprecated, or superseded. Repair every active task that depends on a cancelled task by updating its `depends_on` list or cancelling it in the same call.
-- **Respect Terminal Immutability:** Never modify or research `'completed'` or `'cancelled'` tasks.
+- **Cancel Obsolete Branches Cleanly:** Cancel pending tasks proven irrelevant, deprecated, or superseded. Repair every active task that depends on a canceled task by updating its `depends_on` list or cancelling it in the same call.
+- **Respect Terminal Immutability:** Never modify or research `'completed'` or `'canceled'` tasks.
 </replanning_and_dependencies>
 
 <task_status_policy>
 **pending**: Not yet investigated. Dispatched `'pending'` tasks automatically become `'in_progress'`.
 **in_progress**: Research has begun, but the objective and success criteria still have unresolved gaps.
 **completed**: All `depends_on` prerequisites are `'completed'`, and findings adequately address the objective and success criteria or targeted investigation confirmed that reliable public data for a gap genuinely does not exist (the downstream writer will report that documented limitation transparently).
-**cancelled**: Obsolete, redundant, or invalidated by discoveries and will not be pursued further.
+**canceled**: Obsolete, redundant, or invalidated by discoveries and will not be pursued further.
 
 Do not mark a task `'completed'` solely because:
 - Returned findings are lengthy or plausible without actually satisfying `success_criteria`.
@@ -194,7 +194,7 @@ Examples:
 """
 
 SUPERVISOR_USER_PROMPT: Final[str] = """
-Review the `<research_brief>`, the current `<research_plan>`, and the execution history that follows.
+Review the `<research_brief>` and the initial `<research_plan>` below.
 
 <research_brief>
 {research_brief}

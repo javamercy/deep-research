@@ -116,7 +116,7 @@ class ReconQueries(FrozenBaseModel):
 _MIN_TASK_TEXT_CHARS: Final[int] = 20
 _PLACEHOLDER_VALUES: Final[frozenset[str]] = frozenset({"placeholder", "tbd", "todo", "n/a", "..."})
 TASK_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]*$")
-TaskStatus = Literal["pending", "in_progress", "completed", "cancelled"]
+TaskStatus = Literal["pending", "in_progress", "completed", "canceled"]
 
 
 def validate_task_text(value: str) -> str:

@@ -215,6 +215,10 @@ class SupervisorState(TypedDict):
             loop when `max_supervisor_iterations` is reached.
         added_plan_tasks: Cumulative count of emergent tasks added via
             `UpdateResearchPlan.additions`; enforces `max_added_plan_tasks`.
+        previous_research_plan: Snapshot of `research_plan` last rendered into
+            `supervisor_messages` (initial full `<research_plan>` on Turn 1, then
+            updated after each supervisor invocation) used to emit delta-only
+            `<plan_status>` updates while preserving prompt-cache prefix stability.
     """
 
     supervisor_messages: Annotated[Sequence[BaseMessage], add_messages]
@@ -223,6 +227,7 @@ class SupervisorState(TypedDict):
     compressed_researches: Annotated[list[tuple[str, str]], operator.add]
     supervisor_iterations: int
     added_plan_tasks: int
+    previous_research_plan: NotRequired[ValidatedResearchPlan]
 
 
 class SupervisorOutputState(TypedDict):

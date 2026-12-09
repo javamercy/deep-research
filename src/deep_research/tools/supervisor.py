@@ -68,7 +68,7 @@ class ConductResearch(FrozenBaseModel):
 class ResearchComplete(FrozenBaseModel):
     """Declare that all research plan tasks and brief requirements are satisfied.
 
-    Call only when every non-cancelled task in `<research_plan>` is `'completed'`
+    Call only when every non-canceled task in `<research_plan>` is `'completed'`
     and the gathered findings fully address `<research_brief>`.
     """
 
@@ -86,7 +86,7 @@ class UpdateResearchTask(FrozenBaseModel):
     )
     status: TaskStatus | None = Field(
         description=(
-            "New status: 'pending', 'in_progress', 'completed', or 'cancelled'. "
+            "New status: 'pending', 'in_progress', 'completed', or 'canceled'. "
             "Set null to preserve the current status."
         )
     )
@@ -149,12 +149,12 @@ class UpdateResearchTask(FrozenBaseModel):
                 "UpdateResearchTask must specify at least one change (status, objective, success_criteria, or depends_on)."
             )
 
-        if self.status == "cancelled" and has_scope_edit:
+        if self.status == "canceled" and has_scope_edit:
             raise ValueError(
-                "Cancelled tasks cannot simultaneously revise objective, success_criteria, or depends_on."
+                "Canceled tasks cannot simultaneously revise objective, success_criteria, or depends_on."
             )
 
-        requires_reason = self.status == "cancelled" or has_scope_edit
+        requires_reason = self.status == "canceled" or has_scope_edit
         if requires_reason and (self.reason is None or not self.reason.strip()):
             raise ValueError(
                 "A non-empty reason is required when cancelling a task or revising objective, success_criteria, or depends_on."
