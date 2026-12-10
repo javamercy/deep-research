@@ -395,14 +395,23 @@ def _resolve_target_language(state: WriterState) -> str:
     return raw.strip() or "English"
 
 
-def _build_writer_prefix_messages(state: WriterState, *, date_str: str) -> list[BaseMessage]:
+def _build_writer_prefix_messages(
+    state: WriterState,
+    *,
+    date_str: str,
+    target_language: str,
+) -> list[BaseMessage]:
     """Build the shared `[WRITER_SYSTEM_PROMPT, WRITER_CONTEXT_USER_PROMPT]` KV prefix."""
     return [
-        SystemMessage(content=WRITER_SYSTEM_PROMPT.format(date=date_str)),
+        SystemMessage(
+            content=WRITER_SYSTEM_PROMPT.format(
+                date=date_str,
+                target_language=target_language,
+            )
+        ),
         HumanMessage(
             content=WRITER_CONTEXT_USER_PROMPT.format(
                 research_question=state["research_brief"],
-                target_language=_resolve_target_language(state),
                 findings=_compressed_researches_to_xml(state["compressed_researches"]),
             )
         ),
@@ -442,12 +451,16 @@ async def write_report(
         max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
+    target_language = _resolve_target_language(state)
     messages: list[BaseMessage] = [
         *_build_writer_prefix_messages(
             state,
             date_str=configuration.today_str,
+            target_language=target_language,
         ),
-        HumanMessage(content=WRITE_REPORT_USER_PROMPT),
+        HumanMessage(
+            content=WRITE_REPORT_USER_PROMPT.format(target_language=target_language),
+        ),
     ]
 
     response = await model.ainvoke(messages, config=config)
@@ -522,13 +535,18 @@ async def review_report(
         max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
+    target_language = _resolve_target_language(state)
     messages: list[BaseMessage] = [
         *_build_writer_prefix_messages(
             state,
             date_str=configuration.today_str,
+            target_language=target_language,
         ),
         HumanMessage(
-            content=REVIEW_REPORT_USER_PROMPT.format(report=report_message),
+            content=REVIEW_REPORT_USER_PROMPT.format(
+                report=report_message,
+                target_language=target_language,
+            ),
         ),
     ]
 

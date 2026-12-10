@@ -88,10 +88,10 @@ class LLMModelConfig(FrozenBaseModel):
 
 
 def _default_llm_config(
-        *,
-        reasoning_effort: str,
-        max_output_tokens: int,
-        structured: bool = False,
+    *,
+    reasoning_effort: str,
+    max_output_tokens: int,
+    structured: bool = False,
 ) -> LLMModelConfig:
     """Build a default `LLMModelConfig` for a pipeline role."""
     return LLMModelConfig(
@@ -294,9 +294,9 @@ class Configuration(FrozenBaseModel):
 
     @classmethod
     def from_runtime(
-            cls,
-            runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
-            config: RunnableConfig | None = None,
+        cls,
+        runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
+        config: RunnableConfig | None = None,
     ) -> Configuration:
         """Resolve `Configuration` from runtime context or `RunnableConfig`.
 
