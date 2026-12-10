@@ -26,7 +26,13 @@ from deep_research.prompts.writer import (
     WRITER_CONTEXT_USER_PROMPT,
     WRITER_SYSTEM_PROMPT,
 )
-from deep_research.schemas import Report, ReportReview, ReportSection, StoredSource
+from deep_research.schemas import (
+    Report,
+    ReportReview,
+    ReportSection,
+    ReportSectionUpdate,
+    StoredSource,
+)
 from deep_research.state import WriterInputState, WriterOutputState, WriterState
 
 logger = logging.getLogger(__name__)
@@ -109,15 +115,30 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
     """Apply a sparse `ReportReview` patch to `report` and re-index sections sequentially.
 
     Preserves `report` without mutation and leaves untouched sections verbatim.
-    Logs warnings and ignores unknown `section_id`s in `updates`/`removals` or
-    unknown `after_section_id` anchors in `insertions`. Inserts `"s0"`-anchored
-    sections before existing sections, omits removed sections, applies partial
-    heading/body updates, appends insertions anchored to surviving sections, and
-    re-indexes all resulting sections sequentially as `"s1"`, `"s2"`, ....
+    Logs warnings and recovers from non-fatal patch conflicts: duplicate
+    `updates` keep the last entry, `removals` take precedence over overlapping
+    `updates`, unknown `section_id`s or `after_section_id` anchors are ignored,
+    insertions anchored after removed sections or with blank headings are
+    skipped. Inserts `"s0"`-anchored sections before existing sections, omits
+    removed sections, applies partial heading/body updates, appends insertions
+    anchored to surviving sections, and re-indexes all resulting sections
+    sequentially as `"s1"`, `"s2"`, ....
     """
     known_ids = {section.id for section in report.sections}
 
-    updates_by_id = {update.section_id: update for update in review.updates}
+    updates_by_id: dict[str, ReportSectionUpdate] = {}
+    duplicate_update_ids: set[str] = set()
+    for update in review.updates:
+        if update.section_id in updates_by_id:
+            duplicate_update_ids.add(update.section_id)
+        updates_by_id[update.section_id] = update
+
+    if duplicate_update_ids:
+        logger.warning(
+            "ReportReview emitted duplicate updates for section_ids (using last update): %s",
+            sorted(duplicate_update_ids),
+        )
+
     unknown_update_ids = updates_by_id.keys() - known_ids
     if unknown_update_ids:
         logger.warning(
@@ -133,12 +154,29 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
             sorted(unknown_removal_ids),
         )
 
+    overlapping_ids = (updates_by_id.keys() & known_ids) & removed_ids
+    if overlapping_ids:
+        logger.warning(
+            "ReportReview both updated and removed section_ids (removal takes precedence): %s",
+            sorted(overlapping_ids),
+        )
+
     insertions_by_anchor: dict[str, list[ReportSection]] = {}
     valid_anchors = known_ids | {"s0"}
     unknown_anchors: set[str] = set()
+    removed_anchors: set[str] = set()
     for insertion in review.insertions:
         if insertion.after_section_id not in valid_anchors:
             unknown_anchors.add(insertion.after_section_id)
+            continue
+        if insertion.after_section_id in removed_ids:
+            removed_anchors.add(insertion.after_section_id)
+            continue
+        if not insertion.heading:
+            logger.warning(
+                "ReportReview returned insertion with blank heading after %r (skipping).",
+                insertion.after_section_id,
+            )
             continue
         insertions_by_anchor.setdefault(insertion.after_section_id, []).append(
             ReportSection(id="", heading=insertion.heading, body=insertion.body)
@@ -147,6 +185,11 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
         logger.warning(
             "ReportReview referenced unknown insertion after_section_ids: %s",
             sorted(unknown_anchors),
+        )
+    if removed_anchors:
+        logger.warning(
+            "ReportReview anchored insertions after removed section_ids (skipping): %s",
+            sorted(removed_anchors),
         )
 
     patched_sections: list[ReportSection] = list(insertions_by_anchor.get("s0", ()))

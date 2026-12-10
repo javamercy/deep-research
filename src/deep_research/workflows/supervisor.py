@@ -586,7 +586,10 @@ def _format_verified_research(
 
         if rendered_findings:
             heading = section.heading.strip()
-            rendered_sections.append(f"### {heading}\n\n" + "\n".join(rendered_findings))
+            findings_list = "\n".join(rendered_findings)
+            rendered_sections.append(
+                f"### {heading}\n\n{findings_list}" if heading else findings_list
+            )
 
     if not rendered_sections:
         return (

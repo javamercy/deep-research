@@ -377,13 +377,26 @@ def _apply_finding_updates(
     """Apply verifier updates and removals to ID-tagged `compressed_research` sections.
 
     Preserves original section and finding order without mutating
-    `compressed_research`. If duplicate updates target the same `finding_id`,
-    the last update wins; updates targeting unknown IDs are logged and ignored.
-    For `"update"` actions, `None` in `statement` or `source_ids` keeps the
-    existing value. Findings with `action == "remove"` and sections left with
-    no findings are omitted from the returned list.
+    `compressed_research`. Duplicate updates targeting the same `finding_id`
+    are logged and the last update wins; updates targeting unknown IDs are
+    logged and ignored. For `"update"` actions, `None` in `statement` or
+    `source_ids` (or an empty `source_ids` list after normalization, which is
+    logged) keeps the existing value. Findings with `action == "remove"` and
+    sections left with no findings are omitted from the returned list.
     """
-    updates_by_id = {update.finding_id: update for update in finding_updates}
+    updates_by_id: dict[str, ResearchFindingUpdate] = {}
+    duplicate_ids: set[str] = set()
+    for update in finding_updates:
+        if update.finding_id in updates_by_id:
+            duplicate_ids.add(update.finding_id)
+        updates_by_id[update.finding_id] = update
+
+    if duplicate_ids:
+        logger.warning(
+            "CompressedResearchReview returned duplicate updates for finding ids (using last update): %s",
+            sorted(duplicate_ids),
+        )
+
     known_ids = {
         finding.id for section in compressed_research.sections for finding in section.findings
     }
@@ -407,6 +420,12 @@ def _apply_finding_updates(
             if update.action == "remove":
                 continue
 
+            if update.source_ids is not None and not update.source_ids:
+                logger.warning(
+                    "CompressedResearchReview provided no valid source_ids for finding %s; preserving existing source_ids.",
+                    finding.id,
+                )
+
             verified_findings.append(
                 finding.model_copy(
                     update={
@@ -414,9 +433,7 @@ def _apply_finding_updates(
                             update.statement if update.statement is not None else finding.statement
                         ),
                         "source_ids": (
-                            update.source_ids
-                            if update.source_ids is not None
-                            else finding.source_ids
+                            update.source_ids if update.source_ids else finding.source_ids
                         ),
                     }
                 )

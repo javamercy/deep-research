@@ -5,8 +5,6 @@ from typing import Final, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from deep_research.markdown import has_top_level_major_heading
-
 # =============================================================================
 # Base
 # =============================================================================
@@ -105,12 +103,18 @@ class ReconQueries(FrozenBaseModel):
     """
 
     queries: list[str] = Field(
-        max_length=3,
         description=(
             "0 to 3 concise, keyword-focused web search queries (roughly 5-10 words each) "
             "in the target language. Return an empty list if reconnaissance adds no planning value."
         ),
     )
+
+    @field_validator("queries")
+    @classmethod
+    def normalize_queries(cls, value: list[str]) -> list[str]:
+        """Strip whitespace, drop blank entries, deduplicate, and cap at 3 queries."""
+        cleaned = [item.strip() for item in value if item.strip()]
+        return list(dict.fromkeys(cleaned))[:3]
 
 
 _MIN_TASK_TEXT_CHARS: Final[int] = 20
@@ -190,22 +194,27 @@ class ResearchTask(FrozenBaseModel):
     @field_validator("id")
     @classmethod
     def validate_id(cls, value: str) -> str:
-        """Require a non-empty task identifier without whitespace."""
-        if not value or any(char.isspace() for char in value):
+        """Strip outer whitespace and require a non-empty task identifier without whitespace."""
+        cleaned = value.strip()
+        if not cleaned or any(char.isspace() for char in cleaned):
             raise ValueError(f"Task id {value!r} must be non-empty and contain no whitespace.")
-        return value
+        return cleaned
 
     @field_validator("objective", "success_criteria")
     @classmethod
     def validate_text_fields(cls, value: str) -> str:
-        """Reject empty, stub, or placeholder task fields."""
-        return validate_task_text(value)
+        """Strip whitespace and require non-empty task text."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Task objective and success_criteria must be non-empty.")
+        return cleaned
 
     @field_validator("depends_on")
     @classmethod
     def validate_depends_on(cls, value: list[str]) -> list[str]:
-        """Require non-empty whitespace-free prerequisite IDs without duplicates."""
-        return normalize_depends_on(value)
+        """Strip prerequisite IDs, drop blank entries, and deduplicate preserving order."""
+        cleaned = [dep.strip() for dep in value if dep.strip()]
+        return list(dict.fromkeys(cleaned))
 
 
 class ResearchPlan(FrozenBaseModel):
@@ -349,36 +358,15 @@ class ProcessedSearchResult(FrozenBaseModel):
 # =============================================================================
 
 _SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{8}$")
-_INLINE_CITATION_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|\s)\[\d+(?:\s*[,;-]\s*\d+)*\]|\[[0-9a-fA-F]{8}(?:\s*[,;]\s*[0-9a-fA-F]{8})*\]"
-)
-
-
-def _validate_statement_text(value: str) -> str:
-    """Strip finding text and reject empty statements or inline citation markers."""
-    cleaned = value.strip()
-    if not cleaned:
-        raise ValueError("Finding statement must be non-empty.")
-
-    if _INLINE_CITATION_RE.search(cleaned):
-        raise ValueError(
-            "Finding statement must not include inline citation brackets; use source_ids instead."
-        )
-
-    return cleaned
 
 
 def _normalize_source_ids(source_ids: list[str]) -> list[str]:
-    """Validate non-empty 8-character lowercase hex source IDs and deduplicate preserving order."""
-    if not source_ids:
-        raise ValueError("source_ids must contain at least one valid 8-character hex source ID.")
-
+    """Keep valid 8-character lowercase hex source IDs and deduplicate preserving order."""
     normalized: list[str] = []
     for raw_id in source_ids:
-        cleaned = raw_id.strip().lower()
-        if not _SOURCE_ID_RE.fullmatch(cleaned):
-            raise ValueError(f"Invalid source_id {raw_id!r}; expected an 8-character hex ID.")
-        normalized.append(cleaned)
+        cleaned = raw_id.strip().strip("[]").strip().lower()
+        if _SOURCE_ID_RE.fullmatch(cleaned):
+            normalized.append(cleaned)
 
     return list(dict.fromkeys(normalized))
 
@@ -404,14 +392,14 @@ class ResearchFinding(FrozenBaseModel):
 
     @field_validator("statement")
     @classmethod
-    def validate_statement(cls, value: str) -> str:
-        """Require a non-empty statement without inline citation brackets."""
-        return _validate_statement_text(value)
+    def normalize_statement(cls, value: str) -> str:
+        """Strip outer whitespace from the finding statement."""
+        return value.strip()
 
     @field_validator("source_ids")
     @classmethod
-    def validate_source_ids(cls, value: list[str]) -> list[str]:
-        """Require at least one valid 8-character hex source ID and deduplicate."""
+    def normalize_source_ids(cls, value: list[str]) -> list[str]:
+        """Keep valid 8-character lowercase hex source IDs and deduplicate preserving order."""
         return _normalize_source_ids(value)
 
 
@@ -427,20 +415,15 @@ class ResearchSection(FrozenBaseModel):
 
     @field_validator("heading")
     @classmethod
-    def validate_heading(cls, value: str) -> str:
-        """Strip section heading whitespace and reject blank headings."""
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Section heading must be non-empty.")
-        return cleaned
+    def normalize_heading(cls, value: str) -> str:
+        """Strip outer whitespace from the section heading."""
+        return value.strip()
 
     @field_validator("findings")
     @classmethod
-    def validate_findings(cls, value: list[ResearchFinding]) -> list[ResearchFinding]:
-        """Reject sections with no findings."""
-        if not value:
-            raise ValueError("ResearchSection must contain at least one finding.")
-        return value
+    def filter_findings(cls, value: list[ResearchFinding]) -> list[ResearchFinding]:
+        """Drop findings whose statement is blank after stripping."""
+        return [finding for finding in value if finding.statement]
 
 
 class CompressedResearch(FrozenBaseModel):
@@ -453,6 +436,12 @@ class CompressedResearch(FrozenBaseModel):
     sections: list[ResearchSection] = Field(
         description="Thematic sections organizing all relevant research findings and their source IDs."
     )
+
+    @field_validator("sections")
+    @classmethod
+    def filter_sections(cls, value: list[ResearchSection]) -> list[ResearchSection]:
+        """Drop sections that contain no remaining findings."""
+        return [section for section in value if section.findings]
 
 
 class ResearchFindingUpdate(FrozenBaseModel):
@@ -486,41 +475,25 @@ class ResearchFindingUpdate(FrozenBaseModel):
 
     @field_validator("finding_id")
     @classmethod
-    def validate_finding_id(cls, value: str) -> str:
-        """Require a non-empty finding ID without whitespace."""
-        if not value or any(char.isspace() for char in value):
-            raise ValueError(f"finding_id {value!r} must be non-empty and contain no whitespace.")
-        return value
+    def normalize_finding_id(cls, value: str) -> str:
+        """Strip outer whitespace from finding_id."""
+        return value.strip()
 
     @field_validator("statement")
     @classmethod
-    def validate_statement(cls, value: str | None) -> str | None:
-        """Validate non-null updated statements without inline citation markers."""
+    def normalize_statement(cls, value: str | None) -> str | None:
+        """Strip non-null statements, treating blank text as unchanged (`None`)."""
         if value is None:
             return None
-        return _validate_statement_text(value)
+        return value.strip() or None
 
     @field_validator("source_ids")
     @classmethod
-    def validate_source_ids(cls, value: list[str] | None) -> list[str] | None:
-        """Validate non-null updated source_ids as non-empty 8-character hex IDs."""
+    def normalize_source_ids(cls, value: list[str] | None) -> list[str] | None:
+        """Normalize non-null source_ids to unique valid 8-character hex IDs."""
         if value is None:
             return None
         return _normalize_source_ids(value)
-
-    @model_validator(mode="after")
-    def validate_update_contract(self) -> Self:
-        """Enforce action/payload consistency for update vs. remove diffs."""
-        if self.action == "remove":
-            if self.statement is not None or self.source_ids is not None:
-                raise ValueError(
-                    "statement and source_ids must both be null when action is 'remove'."
-                )
-        elif self.statement is None and self.source_ids is None:
-            raise ValueError(
-                "At least one of statement or source_ids must be non-null when action is 'update'."
-            )
-        return self
 
 
 class CompressedResearchReview(FrozenBaseModel):
@@ -530,18 +503,6 @@ class CompressedResearchReview(FrozenBaseModel):
         description="List of finding updates or removals. Leave empty if all findings in <compressed_research> are already accurate and properly attributed."
     )
 
-    @model_validator(mode="after")
-    def validate_unique_finding_ids(self) -> Self:
-        """Reject duplicate updates targeting the same finding_id."""
-        seen: set[str] = set()
-        for update in self.updates:
-            if update.finding_id in seen:
-                raise ValueError(
-                    f"Duplicate update for finding_id {update.finding_id!r}; emit at most one update per finding."
-                )
-            seen.add(update.finding_id)
-        return self
-
 
 # =============================================================================
 # Writer
@@ -550,35 +511,10 @@ class CompressedResearchReview(FrozenBaseModel):
 _ATX_HEADING_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^#{1,6}\s+")
 
 
-def _validate_report_id(value: str, field_name: str) -> str:
-    """Strip whitespace and require a non-empty whitespace-free report identifier."""
-    cleaned = value.strip()
-    if not cleaned or any(char.isspace() for char in cleaned):
-        raise ValueError(f"{field_name} {value!r} must be non-empty and contain no whitespace.")
-    return cleaned
-
-
-def _validate_report_heading(value: str, field_name: str) -> str:
-    """Normalize a plain single-line heading, stripping any accidental ATX prefix."""
-    cleaned = _ATX_HEADING_PREFIX_RE.sub("", value.strip()).strip()
-    if not cleaned:
-        raise ValueError(f"{field_name} must be non-empty.")
-    if "\n" in cleaned or "\r" in cleaned:
-        raise ValueError(f"{field_name} must be a single line.")
-    return cleaned
-
-
-def _validate_report_body(value: str, *, allow_empty: bool = False) -> str:
-    """Strip body Markdown and reject accidental top-level `h1` or `h2` headings."""
-    cleaned = value.strip()
-    if not allow_empty and not cleaned:
-        raise ValueError("Section body must be non-empty.")
-    if cleaned and has_top_level_major_heading(cleaned):
-        raise ValueError(
-            "Section body/lead must not contain top-level `#` or `##` headings; "
-            "use `###` for subsections or `insertions` for new top-level sections."
-        )
-    return cleaned
+def _normalize_report_heading(value: str) -> str:
+    """Strip any accidental ATX prefix and collapse line breaks into a single line."""
+    cleaned = _ATX_HEADING_PREFIX_RE.sub("", value.strip())
+    return " ".join(cleaned.splitlines()).strip()
 
 
 class ReportSection(FrozenBaseModel):
@@ -631,34 +567,25 @@ class ReportSectionUpdate(FrozenBaseModel):
 
     @field_validator("section_id")
     @classmethod
-    def validate_section_id(cls, value: str) -> str:
-        """Require a non-empty whitespace-free section identifier."""
-        return _validate_report_id(value, "section_id")
+    def normalize_section_id(cls, value: str) -> str:
+        """Strip outer whitespace from section_id."""
+        return value.strip()
 
     @field_validator("heading")
     @classmethod
-    def validate_heading(cls, value: str | None) -> str | None:
-        """Normalize non-null replacement headings and reject empty or multiline text."""
+    def normalize_heading(cls, value: str | None) -> str | None:
+        """Normalize non-null replacement headings, treating blank text as unchanged (`None`)."""
         if value is None:
             return None
-        return _validate_report_heading(value, "heading")
+        return _normalize_report_heading(value) or None
 
     @field_validator("body")
     @classmethod
-    def validate_body(cls, value: str | None) -> str | None:
-        """Validate non-null replacement bodies against empty text and top-level headings."""
+    def normalize_body(cls, value: str | None) -> str | None:
+        """Strip non-null replacement bodies, treating blank text as unchanged (`None`)."""
         if value is None:
             return None
-        return _validate_report_body(value, allow_empty=False)
-
-    @model_validator(mode="after")
-    def validate_non_empty_update(self) -> Self:
-        """Reject no-op section updates where both `heading` and `body` are `null`."""
-        if self.heading is None and self.body is None:
-            raise ValueError(
-                "At least one of heading or body must be non-null in ReportSectionUpdate."
-            )
-        return self
+        return value.strip() or None
 
 
 class ReportSectionInsertion(FrozenBaseModel):
@@ -677,21 +604,21 @@ class ReportSectionInsertion(FrozenBaseModel):
 
     @field_validator("after_section_id")
     @classmethod
-    def validate_after_section_id(cls, value: str) -> str:
-        """Require a non-empty whitespace-free anchor identifier."""
-        return _validate_report_id(value, "after_section_id")
+    def normalize_after_section_id(cls, value: str) -> str:
+        """Strip outer whitespace from after_section_id."""
+        return value.strip()
 
     @field_validator("heading")
     @classmethod
-    def validate_heading(cls, value: str) -> str:
-        """Normalize the inserted heading and reject empty or multiline text."""
-        return _validate_report_heading(value, "heading")
+    def normalize_heading(cls, value: str) -> str:
+        """Normalize the inserted heading into a plain single line."""
+        return _normalize_report_heading(value)
 
     @field_validator("body")
     @classmethod
-    def validate_body(cls, value: str) -> str:
-        """Validate the inserted body against empty text and top-level headings."""
-        return _validate_report_body(value, allow_empty=False)
+    def normalize_body(cls, value: str) -> str:
+        """Strip outer whitespace from the inserted body."""
+        return value.strip()
 
 
 class ReportReview(FrozenBaseModel):
@@ -723,51 +650,23 @@ class ReportReview(FrozenBaseModel):
 
     @field_validator("title")
     @classmethod
-    def validate_title(cls, value: str | None) -> str | None:
-        """Normalize non-null replacement titles and reject empty or multiline text."""
+    def normalize_title(cls, value: str | None) -> str | None:
+        """Normalize non-null replacement titles, treating blank text as unchanged (`None`)."""
         if value is None:
             return None
-        return _validate_report_heading(value, "title")
+        return _normalize_report_heading(value) or None
 
     @field_validator("lead")
     @classmethod
-    def validate_lead(cls, value: str | None) -> str | None:
-        """Validate non-null replacement leads, allowing `""` to remove the lead."""
+    def normalize_lead(cls, value: str | None) -> str | None:
+        """Strip non-null replacement leads, preserving `""` to remove the lead."""
         if value is None:
             return None
-        return _validate_report_body(value, allow_empty=True)
+        return value.strip()
 
     @field_validator("removals")
     @classmethod
-    def validate_removals(cls, value: list[str]) -> list[str]:
-        """Validate removal IDs and reject duplicates."""
-        cleaned = [_validate_report_id(section_id, "removal section_id") for section_id in value]
-        if len(set(cleaned)) != len(cleaned):
-            raise ValueError("Duplicate section_id in removals; list each removed section once.")
-        return cleaned
-
-    @model_validator(mode="after")
-    def validate_patch_consistency(self) -> Self:
-        """Ensure updates, removals, and insertion anchors do not conflict."""
-        updated_ids: set[str] = set()
-        for update in self.updates:
-            if update.section_id in updated_ids:
-                raise ValueError(
-                    f"Duplicate update for section_id {update.section_id!r}; emit at most one update per section."
-                )
-            updated_ids.add(update.section_id)
-
-        removed_ids = set(self.removals)
-        overlap = updated_ids & removed_ids
-        if overlap:
-            raise ValueError(f"Sections cannot be both updated and removed: {sorted(overlap)}.")
-
-        bad_anchors = {
-            ins.after_section_id for ins in self.insertions if ins.after_section_id in removed_ids
-        }
-        if bad_anchors:
-            raise ValueError(
-                f"insertions cannot anchor after removed sections: {sorted(bad_anchors)}."
-            )
-
-        return self
+    def normalize_removals(cls, value: list[str]) -> list[str]:
+        """Strip removal IDs, drop blank entries, and deduplicate preserving order."""
+        cleaned = [section_id.strip() for section_id in value if section_id.strip()]
+        return list(dict.fromkeys(cleaned))
