@@ -88,10 +88,10 @@ class LLMModelConfig(FrozenBaseModel):
 
 
 def _default_llm_config(
-    *,
-    reasoning_effort: str,
-    max_output_tokens: int,
-    structured: bool = False,
+        *,
+        reasoning_effort: str,
+        max_output_tokens: int,
+        structured: bool = False,
 ) -> LLMModelConfig:
     """Build a default `LLMModelConfig` for a pipeline role."""
     return LLMModelConfig(
@@ -217,21 +217,23 @@ class Configuration(FrozenBaseModel):
         structured=True,
     )
     researcher_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="high",
+        reasoning_effort="low",
         max_output_tokens=16_000,
     )
     summarization_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="low",
+        reasoning_effort="none",
         max_output_tokens=16_000,
         structured=True,
     )
     compression_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
         max_output_tokens=32_000,
+        structured=True,
     )
     research_reviewer_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="low",
         max_output_tokens=32_000,
+        structured=True,
     )
     supervisor_llm_config: LLMModelConfig = _default_llm_config(
         reasoning_effort="high",
@@ -292,9 +294,9 @@ class Configuration(FrozenBaseModel):
 
     @classmethod
     def from_runtime(
-        cls,
-        runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
-        config: RunnableConfig | None = None,
+            cls,
+            runtime: Runtime[Configuration] | ToolRuntime[Configuration] | None,
+            config: RunnableConfig | None = None,
     ) -> Configuration:
         """Resolve `Configuration` from runtime context or `RunnableConfig`.
 

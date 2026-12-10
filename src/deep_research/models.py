@@ -456,14 +456,17 @@ def init_structured_model[OutputT: BaseModel](
     max_concurrent_llm_calls: int | None = None,
     max_concurrent_summarizations: int | None = None,
     is_summarization: bool = False,
+    validator: Callable[[OutputT], OutputT] | None = None,
 ) -> Runnable[LanguageModelInput, OutputT]:
     """Create a structured-output runnable with bulkhead limiting and retries.
 
     Reuses a loop-scoped cached `BaseChatModel` with SDK retries disabled,
     forwards `llm_config.structured_output_kwargs` (with `include_raw=False`)
-    to `with_structured_output`, wraps each async attempt with `acquire_llm_slot`,
-    and applies outer LangChain `.with_retry(stop_after_attempt=...)` so backoff
-    sleeps occur outside the concurrency bulkhead.
+    to `with_structured_output`, optionally runs `validator` inside each attempt
+    so stage-level checks trigger retries, wraps each async attempt with
+    `acquire_llm_slot`, and applies outer LangChain
+    `.with_retry(stop_after_attempt=...)` so backoff sleeps occur outside the
+    concurrency bulkhead.
 
     Args:
         llm_config: Per-role model configuration.
@@ -477,6 +480,8 @@ def init_structured_model[OutputT: BaseModel](
             summarization LLM calls.
         is_summarization: Whether calls through this runnable count toward the
             summarization concurrency lane.
+        validator: Optional post-parse check invoked on each parsed `OutputT`
+            inside outer retries; raising `ValueError` triggers a retry.
 
     Returns:
         Runnable returning validated `output_schema` instances.
@@ -491,6 +496,12 @@ def init_structured_model[OutputT: BaseModel](
         "Runnable[LanguageModelInput, OutputT]",
         chat_model.with_structured_output(output_schema, **structured_kwargs),
     )
+    if validator is not None:
+        post_validator: Runnable[OutputT, OutputT] = RunnableLambda(
+            validator,
+            name=f"validate_{output_schema.__name__}",
+        )
+        structured_model = structured_model | post_validator
     return _wrap_runnable_with_concurrency_and_retry(
         structured_model,
         session_id=session_id,

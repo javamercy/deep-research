@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Sequence
-from typing import Final, Literal
+from typing import Literal
 from xml.etree import ElementTree
 
 from langchain_core.messages import (
@@ -20,12 +20,11 @@ from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command
-from pydantic import BaseModel
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import compressed_research_to_xml, stored_sources_to_xml
 from deep_research.memory.sources import get_sources_by_ids, normalize_query_key
-from deep_research.models import init_model, init_tool_structured_model
+from deep_research.models import init_model, init_structured_model
 from deep_research.prompts.research import (
     COMPRESS_RESEARCH_USER_PROMPT,
     RESEARCH_SYNTHESIS_SYSTEM_PROMPT,
@@ -34,10 +33,10 @@ from deep_research.prompts.research import (
 )
 from deep_research.schemas import (
     CompressedResearch,
-    CompressedResearchReview,
     ResearchFinding,
     ResearchFindingUpdate,
     ResearchSection,
+    ResearchSynthesisOutput,
     StoredSource,
 )
 from deep_research.state import ResearcherInputState, ResearcherOutputState, ResearcherState
@@ -45,10 +44,19 @@ from deep_research.tools.search import tavily_search
 
 logger = logging.getLogger(__name__)
 
-_RESEARCH_SYNTHESIS_TOOLS: Final[tuple[type[BaseModel], ...]] = (
-    CompressedResearch,
-    CompressedResearchReview,
-)
+
+def _require_compression_sections(output: ResearchSynthesisOutput) -> ResearchSynthesisOutput:
+    """Require non-null `sections` during `compress_research`."""
+    if output.sections is None:
+        raise ValueError("ResearchSynthesisOutput.sections must be non-null during compression.")
+    return output
+
+
+def _require_review_updates(output: ResearchSynthesisOutput) -> ResearchSynthesisOutput:
+    """Require non-null `updates` during `review_research`."""
+    if output.updates is None:
+        raise ValueError("ResearchSynthesisOutput.updates must be non-null during review.")
+    return output
 
 
 async def researcher(
@@ -212,12 +220,13 @@ async def compress_research(
     returns an empty `CompressedResearch(sections=[])` alongside an empty
     `sources_by_id` snapshot.
 
-    Otherwise invokes `compression_llm_config` via `init_tool_structured_model`
-    with static `_RESEARCH_SYNTHESIS_TOOLS` (`tool_choice="auto"`), using the
-    shared `[RESEARCH_SYNTHESIS_SYSTEM_PROMPT, <sources>, stage prompt]` layout
-    so `review_research` can reuse the cached KV prefix, assigns deterministic
-    finding IDs via `_assign_finding_ids`, and persists the `sources_by_id`
-    snapshot into state.
+    Otherwise invokes `compression_llm_config` via `init_structured_model` with
+    the shared `ResearchSynthesisOutput` JSON schema, using the shared
+    `[RESEARCH_SYNTHESIS_SYSTEM_PROMPT, <sources>, stage prompt]` layout so
+    `review_research` reuses the cached KV prefix with an identical
+    `response_format`, assigns deterministic finding IDs via
+    `_assign_finding_ids`, and persists the `sources_by_id` snapshot into
+    state.
 
     Returns:
         Partial state update setting `compressed_research` and `sources_by_id`
@@ -244,13 +253,13 @@ async def compress_research(
             "sources_by_id": {},
         }
 
-    model = init_tool_structured_model(
+    model = init_structured_model(
         configuration.compression_llm_config,
-        output_schema=CompressedResearch,
-        tools=_RESEARCH_SYNTHESIS_TOOLS,
+        output_schema=ResearchSynthesisOutput,
         session_id=session_id,
         max_retries=configuration.max_structured_output_retries,
         max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+        validator=_require_compression_sections,
     )
 
     messages = [
@@ -264,7 +273,8 @@ async def compress_research(
             )
         ),
     ]
-    compressed_research = _assign_finding_ids(await model.ainvoke(messages, config=config))
+    synthesis = await model.ainvoke(messages, config=config)
+    compressed_research = _assign_finding_ids(CompressedResearch(sections=synthesis.sections or []))
 
     return {
         "compressed_research": compressed_research,
@@ -285,8 +295,8 @@ async def review_research(
     fallback when `sources_by_id` is absent from state).
 
     When both `compressed_research.sections` and `sources_by_id` are non-empty,
-    invokes `research_reviewer_llm_config` via `init_tool_structured_model` with
-    the identical static `_RESEARCH_SYNTHESIS_TOOLS` (`tool_choice="auto"`),
+    invokes `research_reviewer_llm_config` via `init_structured_model` with the
+    identical shared `ResearchSynthesisOutput` JSON schema,
     `RESEARCH_SYNTHESIS_SYSTEM_PROMPT`, and snapshotted `<sources>` prefix as
     `compress_research`, then applies updates via `_apply_finding_updates`.
     Otherwise skips LLM verification and returns empty `verified_sections`.
@@ -317,13 +327,13 @@ async def review_research(
 
     verified_sections: list[ResearchSection] = []
     if compressed_research.sections and sources_by_id:
-        model = init_tool_structured_model(
+        model = init_structured_model(
             configuration.research_reviewer_llm_config,
-            output_schema=CompressedResearchReview,
-            tools=_RESEARCH_SYNTHESIS_TOOLS,
+            output_schema=ResearchSynthesisOutput,
             session_id=session_id,
             max_retries=configuration.max_structured_output_retries,
             max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+            validator=_require_review_updates,
         )
 
         messages = [
@@ -339,7 +349,7 @@ async def review_research(
         ]
 
         review = await model.ainvoke(messages, config=config)
-        verified_sections = _apply_finding_updates(compressed_research, review.updates)
+        verified_sections = _apply_finding_updates(compressed_research, review.updates or [])
 
     return {
         "verified_sections": verified_sections,
@@ -393,7 +403,7 @@ def _apply_finding_updates(
 
     if duplicate_ids:
         logger.warning(
-            "CompressedResearchReview returned duplicate updates for finding ids (using last update): %s",
+            "Research review returned duplicate updates for finding ids (using last update): %s",
             sorted(duplicate_ids),
         )
 
@@ -404,7 +414,7 @@ def _apply_finding_updates(
 
     if unknown_ids:
         logger.warning(
-            "CompressedResearchReview referenced unknown finding ids: %s",
+            "Research review referenced unknown finding ids: %s",
             sorted(unknown_ids),
         )
 
@@ -422,7 +432,7 @@ def _apply_finding_updates(
 
             if update.source_ids is not None and not update.source_ids:
                 logger.warning(
-                    "CompressedResearchReview provided no valid source_ids for finding %s; preserving existing source_ids.",
+                    "Research review provided no valid source_ids for finding %s; preserving existing source_ids.",
                     finding.id,
                 )
 

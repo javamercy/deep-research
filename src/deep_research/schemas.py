@@ -496,12 +496,34 @@ class ResearchFindingUpdate(FrozenBaseModel):
         return _normalize_source_ids(value)
 
 
-class CompressedResearchReview(FrozenBaseModel):
-    """Audit result listing only the finding updates or removals needed for `<compressed_research>`."""
+class ResearchSynthesisOutput(FrozenBaseModel):
+    """Structured output shared by research compression (`sections`) and review (`updates`).
 
-    updates: list[ResearchFindingUpdate] = Field(
-        description="List of finding updates or removals. Leave empty if all findings in <compressed_research> are already accurate and properly attributed."
+    Populate `sections` with `updates: null` during compression, or populate
+    `updates` with `sections: null` during verification/review.
+    """
+
+    sections: list[ResearchSection] | None = Field(
+        description=(
+            "Compression stage only: thematic sections organizing all relevant "
+            "research findings and their source IDs. Set to null during verification/review."
+        )
     )
+    updates: list[ResearchFindingUpdate] | None = Field(
+        description=(
+            "Verification/review stage only: list of finding updates or removals "
+            "(empty list [] if all findings in <compressed_research> are already accurate "
+            "and properly attributed). Set to null during compression."
+        )
+    )
+
+    @field_validator("sections")
+    @classmethod
+    def filter_sections(cls, value: list[ResearchSection] | None) -> list[ResearchSection] | None:
+        """Drop sections that contain no remaining findings while preserving `None`."""
+        if value is None:
+            return None
+        return [section for section in value if section.findings]
 
 
 # =============================================================================
