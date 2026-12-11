@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Final
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from deep_research.configuration import format_prompt_date
-from deep_research.prompts.research import (
+from deep_research.prompts.researcher import (
     SUMMARIZE_WEBPAGE_SYSTEM_PROMPT,
     SUMMARIZE_WEBPAGE_USER_PROMPT,
 )

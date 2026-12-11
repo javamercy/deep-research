@@ -1,6 +1,6 @@
 """Prompt templates for search summarization and the research workflow.
 
-Templates are formatted with `str.format(...)` by `deep_research.search.processing`
+Templates are formatted with `str.format(...)` by `deep_research.search.summarization`
 and nodes in `deep_research.workflows.researcher`:
 
 - `SUMMARIZE_WEBPAGE_SYSTEM_PROMPT`: Instructs query-focused webpage

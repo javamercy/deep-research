@@ -9,4 +9,4 @@ async def supervisor_target(inputs: dict) -> dict[str, object]:
     config = create_eval_config()
     graph = build_supervisor_graph(checkpointer=None)
 
-    return await graph.nodes["supervisor"].ainvoke(inputs, config=config)
+    return await graph.nodes["supervise_research"].ainvoke(inputs, config=config)

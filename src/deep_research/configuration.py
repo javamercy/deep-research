@@ -128,7 +128,7 @@ class Configuration(BaseAppModel):
             clarifying question.
         max_concurrent_researchers: Maximum number of parallel researchers
             dispatched per supervisor iteration (advertised in the prompt and
-            enforced in `supervisor_tools`).
+            enforced in `delegate_research`).
         max_concurrent_llm_calls: Maximum simultaneous in-flight LLM calls per
             run across all roles (bounded further by the process-wide LLM
             ceiling in `concurrency.py`).
@@ -150,12 +150,12 @@ class Configuration(BaseAppModel):
         research_brief_llm_config: Model settings for `write_research_brief`.
         recon_queries_llm_config: Model settings for `create_recon_queries`.
         research_plan_llm_config: Model settings for `create_plan`.
-        researcher_llm_config: Model settings for `researcher`.
+        researcher_llm_config: Model settings for `conduct_research`.
         summarization_llm_config: Model settings for webpage summarization in
             `tavily_search`.
         compression_llm_config: Model settings for `compress_research`.
         research_reviewer_llm_config: Model settings for `review_research`.
-        supervisor_llm_config: Model settings for the `supervisor` node.
+        supervisor_llm_config: Model settings for `supervise_research`.
         writer_llm_config: Model settings for `write_report`.
         report_reviewer_llm_config: Model settings for `review_report`.
     """

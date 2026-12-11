@@ -206,6 +206,30 @@ def compressed_research_to_xml(research: CompressedResearch) -> str:
     return serialize_xml(root)
 
 
+def compressed_researches_to_xml(compressed_researches: Sequence[tuple[str, str]]) -> str:
+    """Serialize `(topic, content)` research tuples into an indented `<findings>` XML string.
+
+    Preserves tuple order and relies on `ElementTree` text escaping to isolate
+    untrusted finding content inside `<topic>` and `<content>` elements, using
+    explicit closing tags even when empty.
+
+    Args:
+        compressed_researches: Verified `(research_topic, rendered_findings)` pairs
+            produced by `supervisor_graph`.
+
+    Returns:
+        Indented XML string rooted at `<findings>` using explicit closing tags.
+    """
+    root = ET.Element("findings")
+
+    for topic, content in compressed_researches:
+        finding_element = ET.SubElement(root, "finding")
+        ET.SubElement(finding_element, "topic").text = topic
+        ET.SubElement(finding_element, "content").text = content
+
+    return serialize_xml(root)
+
+
 def report_to_xml(report: Report) -> str:
     """Serialize a `Report` into an indented `<report>` XML string for auditing.
 

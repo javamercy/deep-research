@@ -28,8 +28,8 @@ class SupervisorState(TypedDict):
     """Internal state for `supervisor_graph` coordinating parallel researchers.
 
     Attributes:
-        supervisor_messages: Tool-calling conversation between `supervisor` and
-            `supervisor_tools`, merged via `add_messages`.
+        supervisor_messages: Tool-calling conversation between `supervise_research`
+            and `delegate_research`, merged via `add_messages`.
         research_brief: Detailed research question carried from
             `SupervisorInputState`.
         research_plan: Active `ResearchPlan` mutated in place via
@@ -38,8 +38,8 @@ class SupervisorState(TypedDict):
         compressed_researches: `(research_topic, compressed_research)` pairs
             returned by `ConductResearch` subgraphs, accumulated with
             `operator.add` across iterations.
-        supervisor_iterations: Number of `supervisor` turns executed; stops the
-            loop when `max_supervisor_iterations` is reached.
+        supervisor_iterations: Number of `supervise_research` turns executed; stops
+            the loop when `max_supervisor_iterations` is reached.
         added_plan_tasks: Cumulative count of emergent tasks added via
             `UpdateResearchPlan.additions`; enforces `max_added_plan_tasks`.
         previous_research_plan: Snapshot of `research_plan` last rendered into

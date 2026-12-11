@@ -1,6 +1,6 @@
 """Prompt templates for the supervisor workflow (`workflows.supervisor`).
 
-All templates are formatted with `str.format(...)` by the `supervisor` node in
+All templates are formatted with `str.format(...)` by nodes in
 `deep_research.workflows.supervisor` and paired with tools in
 `deep_research.tools.supervisor`:
 
@@ -14,6 +14,8 @@ All templates are formatted with `str.format(...)` by the `supervisor` node in
 - `SUPERVISOR_USER_PROMPT`: Presents `<research_brief>` above the initial
   `<research_plan>` XML as the first user message in `supervisor_messages`.
   Requires `{research_brief}` and `{research_plan}`.
+- `SUPERVISOR_NO_TOOL_CALLS_USER_PROMPT`: Corrective user prompt sent by
+  `delegate_research` when `supervise_research` returns prose without tool calls.
 """
 
 from typing import Final
@@ -202,3 +204,10 @@ Review the `<research_brief>` and the initial `<research_plan>` below.
 
 {research_plan}
 """
+
+SUPERVISOR_NO_TOOL_CALLS_USER_PROMPT: Final[str] = (
+    "No tool calls were issued. Continue by calling `ConductResearch` "
+    "to investigate remaining gaps, `UpdateResearchPlan` to update or "
+    "revise the plan, or `ResearchComplete` if the research plan is "
+    "fully addressed."
+)

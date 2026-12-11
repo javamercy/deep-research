@@ -1,23 +1,36 @@
 """Final report writer and single-pass surgical review workflow with citation numbering."""
 
 import logging
-import re
 from collections.abc import Sequence
-from typing import Final, NamedTuple
-from xml.etree import ElementTree
+from collections.abc import Set as AbstractSet
+from logging import Logger
+from typing import Final, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.constants import END, START
 from langgraph.graph import StateGraph
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer
 from pydantic import BaseModel
 
+from deep_research.citations import (
+    CitationIssues,
+    extract_findings_source_ids,
+    extract_source_ids,
+    find_citation_issues,
+    format_report_citations,
+    remove_sources_sections,
+)
 from deep_research.configuration import Configuration, get_session_id
-from deep_research.formatting import citation_issues_to_xml, report_to_xml
-from deep_research.markdown import apply_outside_code, split_markdown_report
+from deep_research.formatting import (
+    citation_issues_to_xml,
+    compressed_researches_to_xml,
+    report_to_xml,
+)
+from deep_research.markdown import split_markdown_report
 from deep_research.memory.sources import get_sources_by_ids
 from deep_research.models import init_model, init_tool_structured_model
 from deep_research.prompts.writer import (
@@ -26,69 +39,48 @@ from deep_research.prompts.writer import (
     WRITER_CONTEXT_USER_PROMPT,
     WRITER_SYSTEM_PROMPT,
 )
-from deep_research.schemas.sources import SOURCE_ID_LENGTH, StoredSource
 from deep_research.schemas.writer import (
     Report,
     ReportReview,
     ReportSection,
+    ReportSectionInsertion,
     ReportSectionUpdate,
 )
 from deep_research.state.writer import WriterInputState, WriterOutputState, WriterState
 
-logger = logging.getLogger(__name__)
+logger: Logger = logging.getLogger(__name__)
 
 _WRITER_TOOLS: Final[tuple[type[BaseModel], ...]] = (ReportReview,)
-
-_HEX_ID_PATTERN: Final[str] = rf"[0-9a-fA-F]{{{SOURCE_ID_LENGTH}}}"
-_CITATION_RUN_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?P<lead>[ \t]*)"
-    rf"(?P<run>\[{_HEX_ID_PATTERN}(?:[\s,;]+{_HEX_ID_PATTERN})*\]"
-    rf"(?:[ \t]*\[{_HEX_ID_PATTERN}(?:[\s,;]+{_HEX_ID_PATTERN})*\])*)"
-    r"(?!\()"
-    r"(?P<trail>[ \t]*)"
-)
-_HEX_ID_RE: Final[re.Pattern[str]] = re.compile(_HEX_ID_PATTERN)
-
-_NUMBERED_CITATION_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|(?<=[\s(]))(\[\d{1,3}(?:\s*[,;-]\s*\d{1,3})*\])(?!\()"
-)
-_SOURCES_HEADING_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:sources|references|bibliography|works\s+cited)\s*:?$",
-    re.IGNORECASE,
-)
+_DEFAULT_TARGET_LANGUAGE: Final[str] = "English"
+_LEAD_ANCHOR_ID: Final[str] = "s0"
 
 
-class _CitationIssues(NamedTuple):
-    unknown_ids_by_location: dict[str, list[str]]
-    numbered_citations_by_location: dict[str, list[str]]
-    sources_sections: list[tuple[str, str]]
+class _DraftReportUpdate(TypedDict):
+    draft_report: Report
 
 
-def _compressed_researches_to_xml(compressed_researches: list[tuple[str, str]]) -> str:
-    """Serialize `(topic, content)` research tuples into an indented `<findings>` XML string.
+class _ReviewedReportUpdate(TypedDict):
+    draft_report: Report
+    final_report: str
+    messages: list[BaseMessage]
 
-    Preserves tuple order and relies on `ElementTree` text escaping to isolate
-    untrusted finding content inside `<topic>` and `<content>` elements, using
-    explicit closing tags even when empty.
-    """
-    root = ElementTree.Element("findings")
 
-    for finding in compressed_researches:
-        topic, content = finding
-        finding_element = ElementTree.SubElement(root, "finding")
-        ElementTree.SubElement(finding_element, "topic").text = topic
-        ElementTree.SubElement(finding_element, "content").text = content
-
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+# Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.
+# pyrefly: ignore [bad-specialization]
+type _WriterGraph = CompiledStateGraph[
+    WriterState,
+    Configuration,
+    WriterInputState,
+    WriterOutputState,
+]
 
 
 def _parse_report(markdown: str) -> Report:
     """Parse raw writer Markdown into an indexed `Report` with `s1`..`sN` section IDs."""
     title, lead, raw_sections = split_markdown_report(markdown)
     sections = [
-        ReportSection(id=f"s{i}", heading=heading, body=body)
-        for i, (heading, body) in enumerate(raw_sections, start=1)
+        ReportSection(id=f"s{index}", heading=heading, body=body)
+        for index, (heading, body) in enumerate(raw_sections, start=1)
     ]
     return Report(title=title, lead=lead, sections=sections)
 
@@ -104,32 +96,21 @@ def _render_report(report: Report) -> str:
     for section in report.sections:
         heading = section.heading.strip()
         body = section.body.strip()
-        if body:
-            parts.append(f"## {heading}\n\n{body}")
-        else:
-            parts.append(f"## {heading}")
+        parts.append(f"## {heading}\n\n{body}" if body else f"## {heading}")
 
     return "\n\n".join(parts)
 
 
-def _apply_report_review(report: Report, review: ReportReview) -> Report:
-    """Apply a sparse `ReportReview` patch to `report` and re-index sections sequentially.
-
-    Preserves `report` without mutation and leaves untouched sections verbatim.
-    Logs warnings and recovers from non-fatal patch conflicts: duplicate
-    `updates` keep the last entry, `removals` take precedence over overlapping
-    `updates`, unknown `section_id`s or `after_section_id` anchors are ignored,
-    insertions anchored after removed sections or with blank headings are
-    skipped. Inserts `"s0"`-anchored sections before existing sections, omits
-    removed sections, applies partial heading/body updates, appends insertions
-    anchored to surviving sections, and re-indexes all resulting sections
-    sequentially as `"s1"`, `"s2"`, ....
-    """
-    known_ids = {section.id for section in report.sections}
-
+def _index_section_updates(
+    known_ids: AbstractSet[str],
+    *,
+    updates: Sequence[ReportSectionUpdate],
+    removed_ids: AbstractSet[str],
+) -> dict[str, ReportSectionUpdate]:
+    """Index review updates by `section_id` (last wins) and log patch conflicts."""
     updates_by_id: dict[str, ReportSectionUpdate] = {}
     duplicate_update_ids: set[str] = set()
-    for update in review.updates:
+    for update in updates:
         if update.section_id in updates_by_id:
             duplicate_update_ids.add(update.section_id)
         updates_by_id[update.section_id] = update
@@ -147,7 +128,6 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
             sorted(unknown_update_ids),
         )
 
-    removed_ids = set(review.removals)
     unknown_removal_ids = removed_ids - known_ids
     if unknown_removal_ids:
         logger.warning(
@@ -162,11 +142,22 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
             sorted(overlapping_ids),
         )
 
+    return updates_by_id
+
+
+def _index_section_insertions(
+    known_ids: AbstractSet[str],
+    *,
+    removed_ids: AbstractSet[str],
+    insertions: Sequence[ReportSectionInsertion],
+) -> dict[str, list[ReportSection]]:
+    """Group valid review insertions by `after_section_id` anchor and log skipped entries."""
     insertions_by_anchor: dict[str, list[ReportSection]] = {}
-    valid_anchors = known_ids | {"s0"}
+    valid_anchors = known_ids | {_LEAD_ANCHOR_ID}
     unknown_anchors: set[str] = set()
     removed_anchors: set[str] = set()
-    for insertion in review.insertions:
+
+    for insertion in insertions:
         if insertion.after_section_id not in valid_anchors:
             unknown_anchors.add(insertion.after_section_id)
             continue
@@ -182,6 +173,7 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
         insertions_by_anchor.setdefault(insertion.after_section_id, []).append(
             ReportSection(id="", heading=insertion.heading, body=insertion.body)
         )
+
     if unknown_anchors:
         logger.warning(
             "ReportReview referenced unknown insertion after_section_ids: %s",
@@ -193,7 +185,36 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
             sorted(removed_anchors),
         )
 
-    patched_sections: list[ReportSection] = list(insertions_by_anchor.get("s0", ()))
+    return insertions_by_anchor
+
+
+def _apply_report_review(report: Report, review: ReportReview) -> Report:
+    """Apply a sparse `ReportReview` patch to `report` and re-index sections sequentially.
+
+    Preserves `report` without mutation and leaves untouched sections verbatim.
+    Logs warnings and recovers from non-fatal patch conflicts: duplicate
+    `updates` keep the last entry, `removals` take precedence over overlapping
+    `updates`, unknown `section_id`s or `after_section_id` anchors are ignored,
+    insertions anchored after removed sections or with blank headings are
+    skipped. Inserts `"s0"`-anchored sections before existing sections, omits
+    removed sections, applies partial heading/body updates, appends insertions
+    anchored to surviving sections, and re-indexes all resulting sections
+    sequentially as `"s1"`, `"s2"`, ....
+    """
+    known_ids = {section.id for section in report.sections}
+    removed_ids = set(review.removals)
+    updates_by_id = _index_section_updates(
+        known_ids,
+        updates=review.updates,
+        removed_ids=removed_ids,
+    )
+    insertions_by_anchor = _index_section_insertions(
+        known_ids,
+        removed_ids=removed_ids,
+        insertions=review.insertions,
+    )
+
+    patched_sections: list[ReportSection] = list(insertions_by_anchor.get(_LEAD_ANCHOR_ID, ()))
     for section in report.sections:
         if section.id in removed_ids:
             continue
@@ -203,227 +224,73 @@ def _apply_report_review(report: Report, review: ReportReview) -> Report:
             patched_sections.append(section)
         else:
             patched_sections.append(
-                section.model_copy(
-                    update={
-                        "heading": update.heading
-                        if update.heading is not None
-                        else section.heading,
-                        "body": update.body if update.body is not None else section.body,
-                    }
+                section.with_updates(
+                    heading=update.heading if update.heading is not None else section.heading,
+                    body=update.body if update.body is not None else section.body,
                 )
             )
 
         patched_sections.extend(insertions_by_anchor.get(section.id, ()))
 
     reindexed_sections = [
-        section.model_copy(update={"id": f"s{i}"})
-        for i, section in enumerate(patched_sections, start=1)
+        section.with_updates(id=f"s{index}")
+        for index, section in enumerate(patched_sections, start=1)
     ]
-
-    return report.model_copy(
-        update={
-            "title": review.title if review.title is not None else report.title,
-            "lead": review.lead if review.lead is not None else report.lead,
-            "sections": reindexed_sections,
-        }
+    return report.with_updates(
+        title=review.title if review.title is not None else report.title,
+        lead=review.lead if review.lead is not None else report.lead,
+        sections=reindexed_sections,
     )
-
-
-def _extract_source_ids(content: str) -> list[str]:
-    """Extract unique lowercase 8-character hex source IDs outside code blocks and inline code.
-
-    Matches contiguous `[xxxxxxxx]` citation runs (with comma-, semicolon-, or
-    whitespace-separated IDs, excluding Markdown link labels), ignores numbered
-    `[1]` or unbracketed hex strings, and preserves first-appearance order.
-    """
-    extracted: list[str] = []
-
-    def _collect(text: str) -> str:
-        for match in _CITATION_RUN_RE.finditer(text):
-            for s_id in _HEX_ID_RE.findall(match.group("run")):
-                extracted.append(s_id.lower())
-        return text
-
-    apply_outside_code(content, _collect)
-    return list(dict.fromkeys(extracted))
-
-
-def _extract_findings_source_ids(compressed_researches: Sequence[tuple[str, str]]) -> list[str]:
-    """Extract unique lowercase 8-character hex source IDs present in `<findings>`."""
-    source_ids: list[str] = []
-    for _, content in compressed_researches:
-        source_ids.extend(_extract_source_ids(content))
-    return list(dict.fromkeys(source_ids))
-
-
-def _find_numbered_citations(text: str) -> list[str]:
-    """Return unique numbered citation markers (like `[1]`, `[1, 2]`) outside code."""
-    found: list[str] = []
-
-    def _collect(segment: str) -> str:
-        found.extend(_NUMBERED_CITATION_RE.findall(segment))
-        return segment
-
-    apply_outside_code(text, _collect)
-    return list(dict.fromkeys(found))
-
-
-def _find_citation_issues(
-    report: Report,
-    allowed_source_ids: set[str],
-) -> _CitationIssues:
-    """Find unknown source IDs, numbered citations, and manual Sources sections in `report`."""
-    unknown_ids_by_location: dict[str, list[str]] = {}
-    numbered_by_location: dict[str, list[str]] = {}
-    sources_sections: list[tuple[str, str]] = []
-
-    parts: list[tuple[str, str]] = [("title", report.title), ("s0", report.lead)]
-    for section in report.sections:
-        parts.append((section.id, f"{section.heading}\n{section.body}"))
-        if _SOURCES_HEADING_RE.fullmatch(section.heading.strip()):
-            sources_sections.append((section.id, section.heading.strip()))
-
-    for location, text in parts:
-        if not text.strip():
-            continue
-
-        unknown_ids = [s_id for s_id in _extract_source_ids(text) if s_id not in allowed_source_ids]
-        if unknown_ids:
-            unknown_ids_by_location[location] = unknown_ids
-
-        numbered = _find_numbered_citations(text)
-        if numbered:
-            numbered_by_location[location] = numbered
-
-    return _CitationIssues(
-        unknown_ids_by_location=unknown_ids_by_location,
-        numbered_citations_by_location=numbered_by_location,
-        sources_sections=sources_sections,
-    )
-
-
-def _remove_sources_sections(report: Report) -> Report:
-    """Drop any surviving manual `Sources` / `References` section before compiling."""
-    kept = [
-        section
-        for section in report.sections
-        if not _SOURCES_HEADING_RE.fullmatch(section.heading.strip())
-    ]
-    if len(kept) == len(report.sections):
-        return report
-
-    logger.warning(
-        "Removed %d surviving manual Sources/References section(s) before bibliography compilation.",
-        len(report.sections) - len(kept),
-    )
-    reindexed = [
-        section.model_copy(update={"id": f"s{i}"}) for i, section in enumerate(kept, start=1)
-    ]
-    return report.model_copy(update={"sections": reindexed})
-
-
-def _format_source_line(index: int, source: StoredSource) -> str:
-    """Format one clickable CommonMark bibliography bullet."""
-    url = (
-        source.url.strip()
-        .replace(" ", "%20")
-        .replace("<", "%3C")
-        .replace(">", "%3E")
-        .replace("\r", "")
-        .replace("\n", "")
-    )
-    raw_title = " ".join(source.title.split())
-    safe_title = raw_title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-    label = safe_title or url
-    return f"- [{index}] [{label}](<{url}>)"
-
-
-def _format_report_citations(
-    report: str,
-    report_source_ids: list[str],
-    sources_by_id: dict[str, StoredSource],
-) -> str:
-    """Replace inline `[source_id]` runs outside code with `[n]` and append `## Sources`.
-
-    Filters `report_source_ids` (expected as unique lowercase IDs from
-    `_extract_source_ids`) to IDs present in `sources_by_id`, preserving order
-    for 1-based numbering. Within each matched citation run, known IDs are
-    deduplicated in run order and rendered as adjacent brackets (`[1][2]`),
-    while runs containing only unknown IDs are removed with local whitespace
-    cleanup. Appends a clickable CommonMark `## Sources` bibliography only when
-    at least one valid source was cited.
-    """
-    valid_source_ids = [s_id for s_id in report_source_ids if s_id in sources_by_id]
-    index_by_id = {source_id: index for index, source_id in enumerate(valid_source_ids, start=1)}
-
-    def _replace_in_text(text: str) -> str:
-        def _replace_run(match: re.Match[str]) -> str:
-            lead = match.group("lead")
-            run = match.group("run")
-            trail = match.group("trail")
-            raw_ids = (s_id.lower() for s_id in _HEX_ID_RE.findall(run))
-            valid_ids = list(dict.fromkeys(s_id for s_id in raw_ids if s_id in index_by_id))
-            if valid_ids:
-                markers = "".join(f"[{index_by_id[s_id]}]" for s_id in valid_ids)
-                return f"{lead}{markers}{trail}"
-
-            before = match.string[match.start() - 1 : match.start()] if match.start() > 0 else ""
-            after = match.string[match.end() : match.end() + 1]
-            if not lead:
-                return "" if after and after != "\n" else trail
-            if not before or before == "\n":
-                return lead
-            if not after or after in ".,;:!?)]\n":
-                return ""
-            return " "
-
-        return _CITATION_RUN_RE.sub(_replace_run, text)
-
-    formatted_report = apply_outside_code(report, _replace_in_text)
-    if not valid_source_ids:
-        return formatted_report
-
-    sources_lines = "\n".join(
-        _format_source_line(index, sources_by_id[source_id])
-        for index, source_id in enumerate(valid_source_ids, start=1)
-    )
-    return f"{formatted_report}\n\n## Sources\n\n{sources_lines}"
 
 
 def _resolve_target_language(state: WriterState) -> str:
     """Return the report target language from state, defaulting to `'English'`."""
     raw = state.get("target_language", "")
-    return raw.strip() or "English"
+    return raw.strip() or _DEFAULT_TARGET_LANGUAGE
 
 
 def _build_writer_prefix_messages(
     state: WriterState,
     *,
-    date_str: str,
+    prompt_date: str,
     target_language: str,
 ) -> list[BaseMessage]:
     """Build the shared `[WRITER_SYSTEM_PROMPT, WRITER_CONTEXT_USER_PROMPT]` KV prefix."""
     return [
         SystemMessage(
             content=WRITER_SYSTEM_PROMPT.format(
-                date=date_str,
+                date=prompt_date,
                 target_language=target_language,
             )
         ),
         HumanMessage(
             content=WRITER_CONTEXT_USER_PROMPT.format(
                 research_question=state["research_brief"],
-                findings=_compressed_researches_to_xml(state["compressed_researches"]),
+                findings=compressed_researches_to_xml(state["compressed_researches"]),
             )
         ),
     ]
+
+
+def _build_review_report_message(
+    draft_report: Report,
+    citation_issues: CitationIssues,
+) -> str:
+    """Serialize `draft_report` to XML and append `<citation_issues>` when defects exist."""
+    report_xml = report_to_xml(draft_report)
+    issues_xml = citation_issues_to_xml(
+        unknown_ids_by_location=citation_issues.unknown_ids_by_location,
+        numbered_citations_by_location=citation_issues.numbered_citations_by_location,
+        sources_sections=citation_issues.sources_sections,
+    )
+    return f"{report_xml}\n\n{issues_xml}" if issues_xml else report_xml
 
 
 async def write_report(
     state: WriterState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> dict:
+) -> _DraftReportUpdate:
     """Synthesize verified findings into a structured `Report` draft.
 
     Reads `research_brief`, optional `target_language` (defaulting to
@@ -456,27 +323,23 @@ async def write_report(
     messages: list[BaseMessage] = [
         *_build_writer_prefix_messages(
             state,
-            date_str=configuration.today_str,
+            prompt_date=configuration.today_str,
             target_language=target_language,
         ),
         HumanMessage(
             content=WRITE_REPORT_USER_PROMPT.format(target_language=target_language),
         ),
     ]
+    ai_message = await model.ainvoke(messages, config=config)
 
-    response = await model.ainvoke(messages, config=config)
-    draft_report = _parse_report(response.text)
-
-    return {
-        "draft_report": draft_report,
-    }
+    return {"draft_report": _parse_report(ai_message.text)}
 
 
 async def review_report(
     state: WriterState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> dict:
+) -> _ReviewedReportUpdate:
     """Audit `draft_report`, apply sparse patches deterministically, and finalize citations.
 
     Reads `draft_report`, `research_brief`, optional `target_language`
@@ -490,7 +353,7 @@ async def review_report(
     `write_report` to emit `ReportReview`, applies returned patches via
     `_apply_report_review`, renders Markdown via `_render_report`, logs any
     remaining unknown/out-of-scope IDs, and formats numbered citations and the
-    `## Sources` bibliography via `_format_report_citations`.
+    `## Sources` bibliography via `format_report_citations`.
 
     Returns:
         Partial state update setting the patched `draft_report`, finalized
@@ -507,25 +370,15 @@ async def review_report(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
     draft_report = state["draft_report"]
-    allowed_ids = _extract_findings_source_ids(state["compressed_researches"])
+
+    allowed_ids = extract_findings_source_ids(state["compressed_researches"])
     allowed_sources_by_id = await get_sources_by_ids(
         runtime.store,
         session_id=session_id,
         source_ids=allowed_ids,
     )
-    citation_issues = _find_citation_issues(
-        draft_report,
-        set(allowed_sources_by_id),
-    )
-
-    report_message = report_to_xml(draft_report)
-    issues_xml = citation_issues_to_xml(
-        unknown_ids_by_location=citation_issues.unknown_ids_by_location,
-        numbered_citations_by_location=citation_issues.numbered_citations_by_location,
-        sources_sections=citation_issues.sources_sections,
-    )
-    if issues_xml:
-        report_message = f"{report_message}\n\n{issues_xml}"
+    citation_issues = find_citation_issues(draft_report, set(allowed_sources_by_id))
+    report_message = _build_review_report_message(draft_report, citation_issues)
 
     model = init_tool_structured_model(
         configuration.report_reviewer_llm_config,
@@ -540,7 +393,7 @@ async def review_report(
     messages: list[BaseMessage] = [
         *_build_writer_prefix_messages(
             state,
-            date_str=configuration.today_str,
+            prompt_date=configuration.today_str,
             target_language=target_language,
         ),
         HumanMessage(
@@ -550,12 +403,12 @@ async def review_report(
             ),
         ),
     ]
-
     review = await model.ainvoke(messages, config=config)
-    reviewed_report = _remove_sources_sections(_apply_report_review(draft_report, review))
+
+    reviewed_report = remove_sources_sections(_apply_report_review(draft_report, review))
     rendered_report = _render_report(reviewed_report)
 
-    report_source_ids = _extract_source_ids(rendered_report)
+    report_source_ids = extract_source_ids(rendered_report)
     unknown_source_ids = [
         source_id for source_id in report_source_ids if source_id not in allowed_sources_by_id
     ]
@@ -565,10 +418,10 @@ async def review_report(
             unknown_source_ids,
         )
 
-    formatted_report = _format_report_citations(
+    formatted_report = format_report_citations(
         rendered_report,
-        report_source_ids,
-        allowed_sources_by_id,
+        report_source_ids=report_source_ids,
+        sources_by_id=allowed_sources_by_id,
     )
 
     return {
@@ -578,7 +431,10 @@ async def review_report(
     }
 
 
-def build_writer_graph(checkpointer: Checkpointer, store: BaseStore | None = None):
+def build_writer_graph(
+    checkpointer: Checkpointer,
+    store: BaseStore | None = None,
+) -> _WriterGraph:
     """Compile the single-pass writer `StateGraph` (`WriterInputState` -> `WriterOutputState`).
 
     Uses `WriterState` internally with `Configuration` as `context_schema`.
@@ -611,6 +467,7 @@ def build_writer_graph(checkpointer: Checkpointer, store: BaseStore | None = Non
         output_schema=WriterOutputState,
     )
 
+    # Pyrefly rejects async nodes accepting `(state, config, runtime)` against LangGraph's add_node stubs.
     builder.add_node("write_report", write_report)  # pyrefly: ignore [bad-argument-type]
     builder.add_node("review_report", review_report)  # pyrefly: ignore [bad-argument-type]
 

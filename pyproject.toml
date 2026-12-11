@@ -87,6 +87,9 @@ runtime-evaluated-base-classes = [
     "pydantic.BaseModel",
     "deep_research.schemas.base.BaseAppModel",
 ]
+runtime-evaluated-decorators = [
+    "langchain_core.tools.tool",
+]
 
 [tool.pyrefly]
 python-version = "3.13"

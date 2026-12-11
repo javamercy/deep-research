@@ -47,7 +47,7 @@ class ConductResearch(BaseAppModel):
     @field_validator("task_id")
     @classmethod
     def validate_task_id(cls, value: str) -> str:
-        """Require a non-empty task_id without internal whitespace."""
+        """Strip outer whitespace and require a non-empty task_id without whitespace."""
         return validate_non_blank_task_id(value, label="task_id")
 
     @field_validator("research_topic")
@@ -111,7 +111,7 @@ class UpdateResearchTask(BaseAppModel):
     @field_validator("task_id")
     @classmethod
     def validate_task_id(cls, value: str) -> str:
-        """Require a non-empty task_id without internal whitespace."""
+        """Strip outer whitespace and require a non-empty task_id without whitespace."""
         return validate_non_blank_task_id(value, label="task_id")
 
     @field_validator("objective", "success_criteria")
@@ -141,13 +141,13 @@ class UpdateResearchTask(BaseAppModel):
                 "UpdateResearchTask must specify at least one change (status, objective, success_criteria, or depends_on)."
             )
 
-        if self.status == "canceled" and has_scope_edit:
+        if self.status == TaskStatus.CANCELED and has_scope_edit:
             raise ValueError(
                 "Canceled tasks cannot simultaneously revise objective, success_criteria, or depends_on."
             )
 
-        requires_reason = self.status == "canceled" or has_scope_edit
-        if requires_reason and (self.reason is None or not self.reason.strip()):
+        needs_reason = self.status == TaskStatus.CANCELED or has_scope_edit
+        if needs_reason and (self.reason is None or not self.reason.strip()):
             raise ValueError(
                 "A non-empty reason is required when cancelling a task or revising objective, success_criteria, or depends_on."
             )
@@ -183,7 +183,7 @@ class AddResearchTask(BaseAppModel):
     @field_validator("id")
     @classmethod
     def validate_id(cls, value: str) -> str:
-        """Require a unique snake_case task identifier."""
+        """Strip outer whitespace and require a non-empty task identifier without whitespace."""
         return validate_non_blank_task_id(value)
 
     @field_validator("objective", "success_criteria")
@@ -197,15 +197,6 @@ class AddResearchTask(BaseAppModel):
     def validate_depends_on(cls, value: list[str]) -> list[str]:
         """Normalize prerequisite IDs without duplicates."""
         return normalize_depends_on(value)
-
-    @field_validator("reason")
-    @classmethod
-    def validate_reason(cls, value: str) -> str:
-        """Require a non-empty justification for adding an emergent task."""
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("reason must be non-empty when adding a research task.")
-        return cleaned
 
 
 class UpdateResearchPlan(BaseAppModel):

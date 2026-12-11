@@ -1,15 +1,13 @@
 """Web search tool with query-focused summaries and per-URL caching."""
 
+from __future__ import annotations
+
 import asyncio
-import logging
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Final
 from weakref import WeakValueDictionary
 
-from langchain_core.language_models import LanguageModelInput
-from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_core.tools import InjectedToolArg, tool
 from langgraph.prebuilt import ToolRuntime
-from langgraph.store.base import BaseStore
 
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import processed_search_results_to_xml
@@ -23,17 +21,29 @@ from deep_research.schemas.sources import (
     ContentSummary,
     ProcessedSearchResult,
     SourceExtraction,
-    TavilySearchResult,
 )
 from deep_research.search.summarization import summarize_search_result
-from deep_research.search.tavily import search_tavily
+from deep_research.search.tavily import TavilyTopic, search_tavily
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from langchain_core.language_models import LanguageModelInput
+    from langchain_core.runnables import Runnable, RunnableConfig
+    from langgraph.store.base import BaseStore
+
+    from deep_research.schemas.sources import TavilySearchResult
+
+_DEFAULT_MAX_RESULTS: Final[int] = 5
+_DEFAULT_TOPIC: Final[TavilyTopic] = "general"
 
 _EXTRACTION_LOCKS: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
 
 
-def _get_extraction_lock(session_id: str, source_id: str, query_key: str) -> asyncio.Lock:
+def _get_extraction_lock(
+    *,
+    session_id: str,
+    source_id: str,
+    query_key: str,
+) -> asyncio.Lock:
     """Return the lock that avoids duplicate summaries for one `(session_id, source_id, query_key)`."""
     key = (session_id, source_id, query_key)
     lock = _EXTRACTION_LOCKS.get(key)
@@ -44,29 +54,33 @@ def _get_extraction_lock(session_id: str, source_id: str, query_key: str) -> asy
     return lock
 
 
-async def _get_or_process_source(
+async def _get_or_summarize_source(
     store: BaseStore,
-    result: TavilySearchResult,
+    search_result: TavilySearchResult,
     *,
     query: str,
     session_id: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
-    max_content_length: int,
-    date_str: str | None = None,
+    max_content_chars: int,
+    prompt_date: str | None = None,
     config: RunnableConfig | None = None,
 ) -> ProcessedSearchResult:
     """Return a cached query summary or summarize the result and save it in `store`.
 
-    Locks on `(session_id, result.id, query_key)` so identical concurrent queries
-    do not summarize the same URL twice, while different queries on the same URL
-    run in parallel and merge safely inside `append_source_extraction`.
+    Locks on `(session_id, search_result.id, query_key)` so identical concurrent
+    queries do not summarize the same URL twice, while different queries on the
+    same URL run in parallel and merge safely inside `append_source_extraction`.
     """
     cleaned_query = query.strip()
     query_key = normalize_query_key(cleaned_query)
-    lock = _get_extraction_lock(session_id, result.id, query_key)
+    lock = _get_extraction_lock(
+        session_id=session_id,
+        source_id=search_result.id,
+        query_key=query_key,
+    )
 
     async with lock:
-        existing = await get_source_by_id(store, session_id=session_id, source_id=result.id)
+        existing = await get_source_by_id(store, session_id=session_id, source_id=search_result.id)
         if existing is not None and (cached := existing.extractions.get(query_key)) is not None:
             return ProcessedSearchResult(
                 id=existing.id,
@@ -76,35 +90,35 @@ async def _get_or_process_source(
                 key_excerpts=cached.key_excerpts,
             )
 
-        processed = await summarize_search_result(
-            result,
+        summarized = await summarize_search_result(
+            search_result,
             query=cleaned_query,
             summarization_model=summarization_model,
-            max_content_chars=max_content_length,
-            prompt_date=date_str,
+            max_content_chars=max_content_chars,
+            prompt_date=prompt_date,
             config=config,
         )
         await append_source_extraction(
             store,
             session_id=session_id,
-            source_id=processed.id,
-            url=processed.url,
-            title=processed.title,
+            source_id=summarized.id,
+            url=summarized.url,
+            title=summarized.title,
             extraction=SourceExtraction(
                 query=cleaned_query,
-                summary=processed.summary,
-                key_excerpts=processed.key_excerpts,
+                summary=summarized.summary,
+                key_excerpts=summarized.key_excerpts,
             ),
         )
-        return processed
+        return summarized
 
 
 @tool(parse_docstring=True)
 async def tavily_search(
     query: str,
     runtime: ToolRuntime[Configuration],
-    max_results: Annotated[int, InjectedToolArg] = 5,
-    topic: Annotated[Literal["general", "news", "finance"], InjectedToolArg] = "general",
+    max_results: Annotated[int, InjectedToolArg] = _DEFAULT_MAX_RESULTS,
+    topic: Annotated[TavilyTopic, InjectedToolArg] = _DEFAULT_TOPIC,
 ) -> str:
     """Search the web and return query-focused source summaries with citation IDs.
 
@@ -151,20 +165,20 @@ async def tavily_search(
         max_concurrent_tavily_calls=configuration.max_concurrent_tavily_calls,
     )
 
-    processed_results = await asyncio.gather(
+    summarized_results = await asyncio.gather(
         *(
-            _get_or_process_source(
+            _get_or_summarize_source(
                 runtime.store,
                 search_result,
                 query=query,
                 session_id=session_id,
                 summarization_model=summarization_model,
-                max_content_length=configuration.max_content_length,
-                date_str=configuration.today_str,
+                max_content_chars=configuration.max_content_length,
+                prompt_date=configuration.today_str,
                 config=runtime.config,
             )
             for search_result in search_results
         )
     )
 
-    return processed_search_results_to_xml(list(processed_results))
+    return processed_search_results_to_xml(summarized_results)
