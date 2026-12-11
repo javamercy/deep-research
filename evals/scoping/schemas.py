@@ -1,4 +1,4 @@
-from typing import Literal
+"""Structured-output schemas for scoping evaluations."""
 
 from pydantic import Field
 
@@ -10,21 +10,4 @@ class SimulatedUserReply(BaseAppModel):
 
     answer: str = Field(
         description="Concise reply (1-3 sentences) answering only what was asked.",
-    )
-
-
-class JudgeVerdict(BaseAppModel):
-    """Structured binary verdict for one scoping evaluation check."""
-
-    evidence: str = Field(
-        description=(
-            "Short exact quote from the evaluated output that decides the verdict, "
-            "or 'none' if nothing matches."
-        ),
-    )
-    reasoning: str = Field(
-        description="One or two short, plain sentences explaining why it passed or failed.",
-    )
-    verdict: Literal["pass", "fail"] = Field(
-        description="'pass' if clearly met, 'fail' if missing or broken.",
     )

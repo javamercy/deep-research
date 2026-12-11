@@ -1,11 +1,18 @@
-"""Shared callable type aliases for evaluation targets and evaluators."""
+"""Shared callable type aliases for LangSmith evaluation targets and evaluators."""
 
 from collections.abc import Awaitable, Callable
+from typing import Any
 
-from langsmith import EvaluationResult
+from langsmith.evaluation import EvaluationResult, EvaluationResults
 
-type TargetFunc = Callable[[dict], Awaitable[dict]]
+# Any: LangSmith example inputs, outputs, and reference outputs are heterogeneous JSON-like dicts.
+type EvalPayload = dict[str, Any]
 
-type EvaluatorFunc = Callable[..., EvaluationResult] | Callable[..., Awaitable[EvaluationResult]]
+type TargetFunc = Callable[[EvalPayload], Awaitable[EvalPayload]]
 
-type SummaryEvaluatorFunc = Callable[..., EvaluationResult]
+type EvaluatorFunc = (
+    Callable[..., EvaluationResult | EvaluationResults]
+    | Callable[..., Awaitable[EvaluationResult | EvaluationResults]]
+)
+
+type SummaryEvaluatorFunc = Callable[..., EvaluationResult | EvaluationResults]
