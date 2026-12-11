@@ -77,6 +77,7 @@ async def run_scoping_e2e(inputs: dict[str, Any]) -> dict[str, Any]:
             "hit_clarification_limit": hit_clarification_limit,
             "messages": serialized_messages,
             "research_brief": values.get("research_brief"),
+            "target_language": values.get("target_language"),
             "recon_queries": values.get("recon_queries"),
             "landscape_context": values.get("landscape_context"),
             "research_plan": serialized_plan,
@@ -88,7 +89,7 @@ async def run_scoping_e2e(inputs: dict[str, Any]) -> dict[str, Any]:
 async def run_write_research_brief(inputs: dict[str, Any]) -> dict[str, Any]:
     """Turn example messages into a brief using the example's optional as-of date.
 
-    Returns the generated brief, model usage, and elapsed seconds.
+    Returns the generated brief, target language, model usage, and elapsed seconds.
     """
     messages = convert_to_messages(inputs["messages"])
     as_of: date | None = inputs.get("as_of")
@@ -107,6 +108,7 @@ async def run_write_research_brief(inputs: dict[str, Any]) -> dict[str, Any]:
 
         return {
             "research_brief": result["research_brief"],
+            "target_language": result["target_language"],
             "usage": dict(usage.usage_metadata),
             "duration": duration,
         }

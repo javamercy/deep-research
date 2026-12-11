@@ -105,7 +105,9 @@ class ReconQueries(FrozenBaseModel):
     queries: list[str] = Field(
         description=(
             "0 to 3 concise, keyword-focused web search queries (roughly 5-10 words each) "
-            "in the target language. Return an empty list if reconnaissance adds no planning value."
+            "in English, or in a relevant local primary-source language when the research "
+            "question prioritizes local-language sources. Return an empty list if "
+            "reconnaissance adds no planning value."
         ),
     )
 

@@ -31,6 +31,8 @@ from evals.scoping.prompts import (
     RESEARCH_BRIEF_CONSTRAINT_USER_PROMPT,
     RESEARCH_BRIEF_MUST_COVER_SYSTEM_PROMPT,
     RESEARCH_BRIEF_MUST_COVER_USER_PROMPT,
+    RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_SYSTEM_PROMPT,
+    RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_USER_PROMPT,
     RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_SYSTEM_PROMPT,
     RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_USER_PROMPT,
     RESEARCH_PLAN_CONSTRAINT_SYSTEM_PROMPT,
@@ -319,6 +321,80 @@ def research_brief_no_prompt_or_meta_leak(outputs: dict[str, Any]) -> Evaluation
         key="research_brief_no_prompt_or_meta_leak",
         score=1,
         comment="Research brief does not contain prompt or meta information.",
+    )
+
+
+def research_brief_target_language(
+    outputs: dict[str, Any],
+    reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Check that `target_language` matches `expected_target_language` exactly.
+
+    Compares stripped values case-insensitively so canonical English language
+    names (such as `"English"`, `"Turkish"`, or `"Spanish"`) pass while missing
+    values, wrong languages, ISO codes, or native names fail.
+    """
+    expected = reference_outputs.get("expected_target_language")
+    if not isinstance(expected, str) or not expected.strip():
+        return EvaluationResult(
+            key="research_brief_target_language",
+            score=0,
+            comment="Reference example is missing a non-empty 'expected_target_language'.",
+        )
+
+    actual = outputs.get("target_language")
+    if not isinstance(actual, str) or not actual.strip():
+        return EvaluationResult(
+            key="research_brief_target_language",
+            score=0,
+            comment="Output is missing a non-empty 'target_language'.",
+        )
+
+    expected_clean = expected.strip()
+    actual_clean = actual.strip()
+    if actual_clean.casefold() != expected_clean.casefold():
+        return EvaluationResult(
+            key="research_brief_target_language",
+            score=0,
+            comment=f"Expected target_language '{expected_clean}', got '{actual_clean}'.",
+        )
+
+    return EvaluationResult(
+        key="research_brief_target_language",
+        score=1,
+        comment=f"target_language '{actual_clean}' matches expected '{expected_clean}'.",
+    )
+
+
+async def research_brief_no_embedded_report_language(
+    outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Check that `research_brief` does not embed final-report language instructions.
+
+    Uses a single-rule LLM judge to distinguish forbidden final-report output
+    language directives (which belong in `target_language`) from allowed
+    primary-source language guidance.
+    """
+    brief = _extract_brief(outputs)
+    if brief is None:
+        return EvaluationResult(
+            key="research_brief_no_embedded_report_language",
+            score=0,
+            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+        )
+
+    result = await _invoke_judge(
+        RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_SYSTEM_PROMPT,
+        RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_USER_PROMPT.format(
+            research_brief=brief,
+        ),
+    )
+
+    score = 1 if result.verdict == "pass" else 0
+    return EvaluationResult(
+        key="research_brief_no_embedded_report_language",
+        score=score,
+        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
     )
 
 
