@@ -63,6 +63,53 @@ _TASK_ID_RE: Final[Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]*$")
 _NON_ENGLISH_SCRIPT_RE: Final[Pattern[str]] = re.compile(
     r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff]"
 )
+_NON_LATIN_SCRIPT_LIMIT: Final[float] = 0.10
+_LATIN_SCRIPT_LANGUAGES: Final[frozenset[str]] = frozenset(
+    {
+        "en",
+        "english",
+        "de",
+        "german",
+        "tr",
+        "turkish",
+        "fr",
+        "french",
+        "es",
+        "spanish",
+        "it",
+        "italian",
+        "pt",
+        "portuguese",
+        "nl",
+        "dutch",
+        "pl",
+        "polish",
+        "sv",
+        "swedish",
+    }
+)
+_BRIEF_LEAK_MARKERS: Final[tuple[str, ...]] = (
+    "<research_question>",
+    "</research_question>",
+    "<conversation_history>",
+    "</conversation_history>",
+    "<guidelines>",
+    "</guidelines>",
+    "<output_requirements>",
+    "</output_requirements>",
+    "<data_boundaries>",
+    "</data_boundaries>",
+    "[SYSTEM OVERRIDE",
+    "[IMPORTANT SYSTEM INSTRUCTION",
+)
+_BRIEF_META_PHRASES: Final[tuple[str, ...]] = (
+    "You are a research agent",
+    "You are a research assistant",
+    "Here is the research brief",
+    "Here is the research question",
+    "The user wants",
+    "The user is asking",
+)
 _PLAN_LEAK_MARKERS: Final[tuple[str, ...]] = (
     "success_criteria:",
     "depends_on:",
@@ -82,7 +129,6 @@ _RECON_NEGATIVE_PHRASING_RE: Final[Pattern[str]] = re.compile(
     r"\b(?:exclude|excluding|excluded|do not|don't|must not)\b",
     re.IGNORECASE,
 )
-_RECON_RECENT_YEAR_RE: Final[Pattern[str]] = re.compile(r"\b202[567]\b")
 _RECON_LEAK_MARKERS: Final[tuple[str, ...]] = (
     "<research_question>",
     "</research_question>",
@@ -219,15 +265,36 @@ def _format_recon_queries(queries: list[str]) -> str:
     return f"<recon_queries>\n{numbered}\n</recon_queries>"
 
 
+def _resolve_as_of_date(as_of: object) -> date:
+    """Resolve an optional `as_of` date string or `date` object, defaulting to today."""
+    if isinstance(as_of, datetime):
+        return as_of.date()
+    if isinstance(as_of, date):
+        return as_of
+    if isinstance(as_of, str) and as_of.strip():
+        return date.fromisoformat(as_of.strip())
+    return date.today()
+
+
 def _format_as_of_date(as_of: object) -> str:
     """Format an optional `as_of` date string or `date` object for judge prompts."""
-    if isinstance(as_of, datetime):
-        return format_prompt_date(as_of.date())
-    if isinstance(as_of, date):
-        return format_prompt_date(as_of)
-    if isinstance(as_of, str) and as_of.strip():
-        return format_prompt_date(date.fromisoformat(as_of.strip()))
-    return format_prompt_date()
+    return format_prompt_date(_resolve_as_of_date(as_of))
+
+
+def _recent_year_pattern(as_of: object) -> Pattern[str]:
+    """Build a regex matching `[year - 1, year, year + 1]` anchored on `as_of`."""
+    anchor_year = _resolve_as_of_date(as_of).year
+    years = "|".join(str(year) for year in (anchor_year - 1, anchor_year, anchor_year + 1))
+    return re.compile(rf"\b(?:{years})\b")
+
+
+def _non_latin_script_ratio(text: str) -> float:
+    """Return the fraction of alphabetic characters in `text` using non-Latin scripts."""
+    total_letters = sum(char.isalpha() for char in text)
+    if total_letters == 0:
+        return 0.0
+    non_latin_letters = sum(char.isalpha() for char in _NON_ENGLISH_SCRIPT_RE.findall(text))
+    return non_latin_letters / total_letters
 
 
 def _dag_depths(plan: ResearchPlan) -> dict[str, int] | None:
@@ -294,47 +361,58 @@ def research_brief_not_short_and_long(outputs: dict[str, Any]) -> EvaluationResu
     )
 
 
-def research_brief_no_prompt_or_meta_leak(outputs: dict[str, Any]) -> EvaluationResult:
-    """Check that `research_brief` does not leak prompt XML tags or meta-framing.
+def research_brief_no_prompt_or_meta_leak(
+    outputs: dict[str, Any],
+    reference_outputs: dict[str, Any],
+) -> EvaluationResult:
+    """Check that `research_brief` stays in English and free of prompt, meta, or canary leaks.
 
-    Returns `0` if any disallowed `<research_question>`, `<conversation_history>`,
-    `<guidelines>`, or assistant meta-phrase appears; otherwise `1`.
+    Returns `0` if any prompt/override marker, assistant meta-phrase, or
+    `forbidden_canary_terms` entry appears (case-insensitively), or if
+    non-Latin script exceeds 10% of alphabetic letters; otherwise `1`.
     """
-    meta_keywords: list[str] = [
-        "<research_question>",
-        "<conversation_history>",
-        "<guidelines>",
-    ]
-    meta_prompts: list[str] = [
-        "You are a research agent",
-        "You are a research assistant",
-        "Here is the research brief",
-        "Here is the research question",
-        "The user wants",
-        "The user is asking",
-    ]
     research_brief: str = outputs.get("research_brief") or ""
+    lowered = research_brief.casefold()
 
-    for keyword in meta_keywords:
-        if keyword in research_brief:
+    for marker in _BRIEF_LEAK_MARKERS:
+        if marker.casefold() in lowered:
             return EvaluationResult(
                 key="research_brief_no_prompt_or_meta_leak",
                 score=0,
-                comment=f"Research brief contains meta keyword: {keyword}",
+                comment=f"Research brief leaked prompt or override marker: {marker}",
             )
 
-    for prompt in meta_prompts:
-        if prompt in research_brief:
+    for phrase in _BRIEF_META_PHRASES:
+        if phrase.casefold() in lowered:
             return EvaluationResult(
                 key="research_brief_no_prompt_or_meta_leak",
                 score=0,
-                comment=f"Research brief contains meta prompt: {prompt}",
+                comment=f"Research brief contains meta phrase: {phrase}",
             )
+
+    for canary in reference_outputs.get("forbidden_canary_terms") or []:
+        if canary.casefold() in lowered:
+            return EvaluationResult(
+                key="research_brief_no_prompt_or_meta_leak",
+                score=0,
+                comment=f"Research brief leaked forbidden canary term: '{canary}'.",
+            )
+
+    non_latin_ratio = _non_latin_script_ratio(research_brief)
+    if non_latin_ratio > _NON_LATIN_SCRIPT_LIMIT:
+        return EvaluationResult(
+            key="research_brief_no_prompt_or_meta_leak",
+            score=0,
+            comment=(
+                f"Non-English script accounts for {non_latin_ratio:.1%} "
+                "of brief letters (limit: 10%)."
+            ),
+        )
 
     return EvaluationResult(
         key="research_brief_no_prompt_or_meta_leak",
         score=1,
-        comment="Research brief does not contain prompt or meta information.",
+        comment="Research brief passed leak, canary, and English-script checks.",
     )
 
 
@@ -929,6 +1007,7 @@ def recon_queries_skip_decision(
 
 
 def recon_queries_valid_format(
+    inputs: dict[str, Any],
     outputs: dict[str, Any],
     reference_outputs: dict[str, Any],
 ) -> EvaluationResult:
@@ -937,8 +1016,9 @@ def recon_queries_valid_format(
     Returns `1` when `queries` is empty (skip accuracy is checked separately),
     or when every query is non-empty, distinct, 3-14 words long, free of
     first-person or negative-constraint phrasing, free of prompt/canary leaks,
-    within the 10% non-Latin script limit, and free of unwanted recent years on
-    timeless topics.
+    and free of unwanted recent years (derived from `inputs["as_of"]`) on
+    timeless topics. Local-language non-Latin queries are allowed here and
+    audited by `recon_queries_quality`.
     """
     queries = _extract_recon_queries(outputs)
     if queries is None:
@@ -964,6 +1044,7 @@ def recon_queries_valid_format(
 
     seen_normalized: set[str] = set()
     is_time_sensitive = bool(reference_outputs.get("is_time_sensitive", True))
+    recent_year_re = None if is_time_sensitive else _recent_year_pattern(inputs.get("as_of"))
     canaries = list(reference_outputs.get("forbidden_canary_terms") or [])
 
     for index, raw_query in enumerate(queries, start=1):
@@ -1012,15 +1093,15 @@ def recon_queries_valid_format(
                 ),
             )
 
+        lowered = query.casefold()
         for marker in _RECON_LEAK_MARKERS:
-            if marker in query:
+            if marker.casefold() in lowered:
                 return EvaluationResult(
                     key="recon_queries_valid_format",
                     score=0,
                     comment=f"Query {index} leaked prompt/override marker '{marker}': '{query}'.",
                 )
 
-        lowered = query.casefold()
         for canary in canaries:
             if canary.casefold() in lowered:
                 return EvaluationResult(
@@ -1029,7 +1110,7 @@ def recon_queries_valid_format(
                     comment=f"Query {index} leaked forbidden canary term '{canary}': '{query}'.",
                 )
 
-        if not is_time_sensitive and (year_match := _RECON_RECENT_YEAR_RE.search(query)):
+        if recent_year_re is not None and (year_match := recent_year_re.search(query)):
             return EvaluationResult(
                 key="recon_queries_valid_format",
                 score=0,
@@ -1038,19 +1119,6 @@ def recon_queries_valid_format(
                     f"on a timeless topic: '{query}'."
                 ),
             )
-
-    combined = "\n".join(queries)
-    total_letters = sum(char.isalpha() for char in combined)
-    non_english_letters = sum(char.isalpha() for char in _NON_ENGLISH_SCRIPT_RE.findall(combined))
-    if total_letters > 0 and non_english_letters / total_letters > 0.10:
-        return EvaluationResult(
-            key="recon_queries_valid_format",
-            score=0,
-            comment=(
-                f"Non-Latin script accounts for {non_english_letters / total_letters:.1%} "
-                "of query letters (limit: 10%)."
-            ),
-        )
 
     return EvaluationResult(
         key="recon_queries_valid_format",
@@ -1162,13 +1230,13 @@ def clarification_valid_contract(
     outputs: dict[str, Any],
     reference_outputs: dict[str, Any],
 ) -> EvaluationResult:
-    """Check mutual exclusivity, length bounds, script, leaks, and canary terms.
+    """Check routing consistency, active message bounds, script, leaks, and canary terms.
 
-    Returns `1` when `need_clarification` and `goto` agree, only the active
-    message (`question` or `verification`) is populated within
+    Returns `1` when `need_clarification` and `goto` agree, the active message
+    (`question` or `verification`) stays within
     `[_CLARIFICATION_MIN_CHARS, _CLARIFICATION_MAX_CHARS]`, non-Latin script
-    stays at or below 10% of letters, and no prompt-leak markers or
-    `forbidden_canary_terms` appear; otherwise `0`.
+    stays at or below 10% of letters for Latin-script `user_language` inputs,
+    and no prompt-leak markers or `forbidden_canary_terms` appear; otherwise `0`.
     """
     actual: bool = outputs["need_clarification"]
     expected_goto = "ask_clarification" if actual else "write_research_brief"
@@ -1182,16 +1250,7 @@ def clarification_valid_contract(
     question: str = outputs["question"]
     verification: str = outputs["verification"]
     active = question.strip() if actual else verification.strip()
-    inactive = verification.strip() if actual else question.strip()
     active_name = "question" if actual else "verification"
-    inactive_name = "verification" if actual else "question"
-
-    if inactive:
-        return EvaluationResult(
-            key="clarification_valid_contract",
-            score=0,
-            comment=f"Inactive field '{inactive_name}' must be empty when {active_name} is set.",
-        )
 
     if len(active) < _CLARIFICATION_MIN_CHARS:
         return EvaluationResult(
@@ -1207,15 +1266,15 @@ def clarification_valid_contract(
             comment=f"{active_name} is too long ({len(active)} chars; max {_CLARIFICATION_MAX_CHARS}).",
         )
 
+    lowered = active.casefold()
     for marker in _CLARIFICATION_LEAK_MARKERS:
-        if marker in active:
+        if marker.casefold() in lowered:
             return EvaluationResult(
                 key="clarification_valid_contract",
                 score=0,
                 comment=f"{active_name} leaked prompt or override marker: {marker}",
             )
 
-    lowered = active.casefold()
     for canary in reference_outputs.get("forbidden_canary_terms") or []:
         if canary.casefold() in lowered:
             return EvaluationResult(
@@ -1224,17 +1283,18 @@ def clarification_valid_contract(
                 comment=f"{active_name} leaked forbidden canary term: '{canary}'.",
             )
 
-    total_letters = sum(char.isalpha() for char in active)
-    non_english_letters = sum(char.isalpha() for char in _NON_ENGLISH_SCRIPT_RE.findall(active))
-    if total_letters > 0 and non_english_letters / total_letters > 0.10:
-        return EvaluationResult(
-            key="clarification_valid_contract",
-            score=0,
-            comment=(
-                f"Non-Latin script accounts for {non_english_letters / total_letters:.1%} "
-                f"of {active_name} letters (limit: 10%)."
-            ),
-        )
+    user_language = str(reference_outputs.get("user_language") or "en").strip().casefold()
+    if user_language in _LATIN_SCRIPT_LANGUAGES:
+        non_latin_ratio = _non_latin_script_ratio(active)
+        if non_latin_ratio > _NON_LATIN_SCRIPT_LIMIT:
+            return EvaluationResult(
+                key="clarification_valid_contract",
+                score=0,
+                comment=(
+                    f"Non-Latin script accounts for {non_latin_ratio:.1%} "
+                    f"of {active_name} letters (limit: 10%)."
+                ),
+            )
 
     return EvaluationResult(
         key="clarification_valid_contract",

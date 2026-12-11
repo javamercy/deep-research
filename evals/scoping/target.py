@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any
 
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.messages import HumanMessage, convert_to_messages
+from langchain_core.messages.ai import UsageMetadata, add_usage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, Interrupt
 from pydantic import BaseModel
@@ -18,11 +19,24 @@ if TYPE_CHECKING:
     from datetime import date
 
 
+def _merge_usage_metadata(
+    target: dict[str, UsageMetadata],
+    delta: dict[str, UsageMetadata],
+) -> None:
+    """Merge per-model `UsageMetadata` counts from `delta` into `target` in place."""
+    for model_name, model_usage in delta.items():
+        target[model_name] = add_usage(target.get(model_name), model_usage)
+
+
 def make_run_scoping_e2e(eval_configuration: EvalConfiguration) -> TargetFunc:
     """Build an end-to-end scoping target bound to `eval_configuration`."""
 
     async def run_scoping_e2e(inputs: dict[str, Any]) -> dict[str, Any]:
-        """Run scoping_graph end-to-end with a simulated user on interrupts."""
+        """Run scoping_graph end-to-end with a simulated user on interrupts.
+
+        Tracks agent-only LLM `usage` across scoping turns (excluding simulated
+        user calls).
+        """
         question: str = inputs["question"]
         user_persona: str = inputs["user_persona"]
         as_of: date | None = inputs.get("as_of")
@@ -33,63 +47,67 @@ def make_run_scoping_e2e(eval_configuration: EvalConfiguration) -> TargetFunc:
 
         clarification_questions: list[str] = []
         clarification_answers: list[str] = []
+        agent_usage: dict[str, UsageMetadata] = {}
 
         start = time.perf_counter()
-        with get_usage_metadata_callback() as usage:
+        with get_usage_metadata_callback() as turn_usage:
             result: dict[str, Any] = await scoping_graph.ainvoke(
                 {"messages": [HumanMessage(content=question)]},
                 config=config,
                 context=configuration,
             )
+        _merge_usage_metadata(agent_usage, turn_usage.usage_metadata)
 
-            while (
-                "__interrupt__" in result
-                and len(clarification_questions) < eval_configuration.max_clarification_turns
-            ):
-                interrupt: Interrupt = result["__interrupt__"][0]
-                clarification_question: str = interrupt.value["question"]
-                clarification_questions.append(clarification_question)
+        while (
+            "__interrupt__" in result
+            and len(clarification_questions) < eval_configuration.max_clarification_turns
+        ):
+            interrupt: Interrupt = result["__interrupt__"][0]
+            clarification_question: str = interrupt.value["question"]
+            clarification_questions.append(clarification_question)
 
-                clarification_answer = await answer_clarification(
-                    original_question=question,
-                    clarification_question=clarification_question,
-                    user_persona=user_persona,
-                    eval_config=eval_configuration,
-                )
-                clarification_answers.append(clarification_answer)
+            clarification_answer = await answer_clarification(
+                original_question=question,
+                clarification_question=clarification_question,
+                user_persona=user_persona,
+                eval_config=eval_configuration,
+            )
+            clarification_answers.append(clarification_answer)
 
+            with get_usage_metadata_callback() as turn_usage:
                 result = await scoping_graph.ainvoke(
                     Command(resume=ClarificationAnswer(answer=clarification_answer)),
                     config=config,
                     context=configuration,
                 )
+            _merge_usage_metadata(agent_usage, turn_usage.usage_metadata)
 
-            duration = round(time.perf_counter() - start, 2)
-            hit_clarification_limit = "__interrupt__" in result
+        duration = round(time.perf_counter() - start, 2)
+        hit_clarification_limit = "__interrupt__" in result
 
-            snapshot = await scoping_graph.aget_state(config)
-            values: dict[str, Any] = snapshot.values
-            plan = values.get("research_plan")
-            serialized_plan = plan.model_dump() if isinstance(plan, BaseModel) else plan
-            serialized_messages = [
-                {"role": message.type, "content": message.content}
-                for message in values.get("messages", [])
-            ]
+        snapshot = await scoping_graph.aget_state(config)
+        values: dict[str, Any] = snapshot.values
+        plan = values.get("research_plan")
+        serialized_plan = plan.model_dump() if isinstance(plan, BaseModel) else plan
+        serialized_messages = [
+            {"role": message.type, "content": message.content}
+            for message in values.get("messages", [])
+        ]
 
-            return {
-                "clarification_turns": len(clarification_questions),
-                "clarification_questions": clarification_questions,
-                "clarification_answers": clarification_answers,
-                "hit_clarification_limit": hit_clarification_limit,
-                "messages": serialized_messages,
-                "research_brief": values.get("research_brief"),
-                "target_language": values.get("target_language"),
-                "recon_queries": values.get("recon_queries"),
-                "landscape_context": values.get("landscape_context"),
-                "research_plan": serialized_plan,
-                "usage": dict(usage.usage_metadata),
-                "duration": duration,
-            }
+        return {
+            "clarification_turns": len(clarification_questions),
+            "clarification_questions": clarification_questions,
+            "clarification_answers": clarification_answers,
+            "hit_clarification_limit": hit_clarification_limit,
+            "messages": serialized_messages,
+            "research_brief": values.get("research_brief"),
+            "target_language": values.get("target_language"),
+            "recon_queries": values.get("recon_queries"),
+            "landscape_context": values.get("landscape_context"),
+            "research_plan": serialized_plan,
+            "usage": dict(agent_usage),
+            "duration": duration,
+        }
 
     return run_scoping_e2e
 

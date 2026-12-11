@@ -39,8 +39,6 @@ Active templates formatted with `str.format(...)`:
   `{date}` on the system prompt and `{decision}`, `{user_language}`,
   `{expected_focus}`, `{conversation}`, and `{assistant_message}` on the user
   prompt.
-
-Legacy templates (`BRIEF_*`, `PLAN_ADEQUACY_*`) remain below for reference.
 """
 
 from typing import Final
