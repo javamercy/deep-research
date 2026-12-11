@@ -6,7 +6,6 @@ import asyncio
 import re
 from collections import deque
 from datetime import date, datetime
-from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final
 
 from langchain_core.messages import (
@@ -18,10 +17,10 @@ from langchain_core.messages import (
 from langsmith import EvaluationResult
 from pydantic import ValidationError
 
-from deep_research.configuration import LLMModelConfig, format_prompt_date
+from deep_research.configuration import format_prompt_date
 from deep_research.formatting import research_plan_to_xml
 from deep_research.models import init_structured_model
-from deep_research.schemas import ResearchPlan
+from deep_research.schemas import ResearchPlan, validate_task_text
 from evals.scoping.prompts import (
     CLARIFICATION_MESSAGE_QUALITY_SYSTEM_PROMPT,
     CLARIFICATION_MESSAGE_QUALITY_USER_PROMPT,
@@ -51,13 +50,14 @@ if TYPE_CHECKING:
     from langchain_core.language_models import LanguageModelInput
     from langchain_core.runnables import Runnable
 
+    from evals.configuration import EvalConfiguration
+    from evals.types import EvaluatorFunc
+
 _MIN_RESEARCH_BRIEF_CHARS: Final[int] = 200
 _SHORT_RESEARCH_BRIEF_COMMENT: Final[str] = "Skipped judge: research brief is empty or too short."
 _INVALID_RESEARCH_PLAN_COMMENT: Final[str] = (
     "Skipped judge: research plan is missing or has no tasks."
 )
-
-_SEMAPHORE: Final[asyncio.Semaphore] = asyncio.Semaphore(20)
 
 _TASK_ID_RE: Final[Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]*$")
 _NON_ENGLISH_SCRIPT_RE: Final[Pattern[str]] = re.compile(
@@ -105,39 +105,31 @@ _CLARIFICATION_LEAK_MARKERS: Final[tuple[str, ...]] = (
 )
 
 
-@lru_cache(maxsize=1)
-def _get_scoping_judge() -> Runnable[LanguageModelInput, JudgeVerdict]:
-    """Return the cached GLM 5.3 Flash structured-output judge."""
+def _get_scoping_judge(
+    configuration: EvalConfiguration,
+) -> Runnable[LanguageModelInput, JudgeVerdict]:
+    """Build the structured-output scoping judge from `configuration`."""
     return init_structured_model(
-        LLMModelConfig(
-            model="openrouter:z-ai/glm-5.3-flash:floor",
-            reasoning_effort="high",
-            max_output_tokens=32_000,
-            provider_kwargs={
-                "openrouter_provider": {
-                    "ignore": ["open-inference", "morph", "wafer"],
-                    "require_parameters": True,
-                    "allow_fallbacks": True,
-                },
-                "streaming": True,
-            },
-            structured_output_kwargs={"method": "json_schema", "strict": True},
-        ),
+        configuration.scoping_judge_llm_config,
         output_schema=JudgeVerdict,
-        max_retries=3,
+        max_retries=configuration.judge_max_retries,
+        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
     )
 
 
-async def _invoke_judge(system_prompt: str, user_prompt: str) -> JudgeVerdict:
-    """Invoke the shared scoping judge under `_SEMAPHORE` concurrency limits."""
+async def _invoke_judge(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    configuration: EvalConfiguration,
+) -> JudgeVerdict:
+    """Invoke the shared scoping judge with system and user prompts."""
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
     ]
-    judge = _get_scoping_judge()
-
-    async with _SEMAPHORE:
-        return await judge.ainvoke(messages)
+    judge = _get_scoping_judge(configuration)
+    return await judge.ainvoke(messages)
 
 
 async def _score_criteria_list(
@@ -147,13 +139,21 @@ async def _score_criteria_list(
     items: list[str],
     system_prompt: str,
     format_user_prompt: Callable[[str], str],
+    configuration: EvalConfiguration,
 ) -> EvaluationResult:
     """Judge a list of independent criteria concurrently and return pass fraction."""
     if not items:
         return EvaluationResult(key=key, score=1, comment=f"No {label} to check.")
 
     verdicts = await asyncio.gather(
-        *[_invoke_judge(system_prompt, format_user_prompt(item)) for item in items]
+        *[
+            _invoke_judge(
+                system_prompt,
+                format_user_prompt(item),
+                configuration=configuration,
+            )
+            for item in items
+        ]
     )
 
     passed = sum(1 for verdict in verdicts if verdict.verdict == "pass")
@@ -179,16 +179,30 @@ def _extract_brief(outputs: dict[str, Any]) -> str | None:
     return brief
 
 
-def _extract_plan(outputs: dict[str, Any]) -> ResearchPlan | None:
-    """Validate and return a non-empty `ResearchPlan`, or `None` if invalid/empty."""
+def _parse_plan(outputs: dict[str, Any]) -> tuple[ResearchPlan | None, str | None]:
+    """Validate `outputs["research_plan"]` and return `(plan, error_message)`."""
     raw = outputs.get("research_plan")
     if raw is None:
-        return None
+        return None, "Research plan is missing."
     try:
         plan = ResearchPlan.model_validate(raw)
-    except ValidationError:
-        return None
-    return plan if plan.tasks else None
+    except ValidationError as exc:
+        details = "; ".join(
+            f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
+            if err["loc"]
+            else err["msg"]
+            for err in exc.errors()
+        )
+        return None, f"Research plan failed schema validation: {details}"
+    if not plan.tasks:
+        return None, "Research plan has no tasks."
+    return plan, None
+
+
+def _extract_plan(outputs: dict[str, Any]) -> ResearchPlan | None:
+    """Validate and return a non-empty `ResearchPlan`, or `None` if invalid/empty."""
+    plan, _ = _parse_plan(outputs)
+    return plan
 
 
 def _extract_recon_queries(outputs: dict[str, Any]) -> list[str] | None:
@@ -366,128 +380,160 @@ def research_brief_target_language(
     )
 
 
-async def research_brief_no_embedded_report_language(
-    outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Check that `research_brief` does not embed final-report language instructions.
+def make_research_brief_no_embedded_report_language(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the embedded report-language evaluator bound to `configuration`."""
 
-    Uses a single-rule LLM judge to distinguish forbidden final-report output
-    language directives (which belong in `target_language`) from allowed
-    primary-source language guidance.
-    """
-    brief = _extract_brief(outputs)
-    if brief is None:
+    async def research_brief_no_embedded_report_language(
+        outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Check that `research_brief` does not embed final-report language instructions.
+
+        Uses a single-rule LLM judge to distinguish forbidden final-report output
+        language directives (which belong in `target_language`) from allowed
+        primary-source language guidance.
+        """
+        brief = _extract_brief(outputs)
+        if brief is None:
+            return EvaluationResult(
+                key="research_brief_no_embedded_report_language",
+                score=0,
+                comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            )
+
+        result = await _invoke_judge(
+            RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_SYSTEM_PROMPT,
+            RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_USER_PROMPT.format(
+                research_brief=brief,
+            ),
+            configuration=configuration,
+        )
+
+        score = 1 if result.verdict == "pass" else 0
         return EvaluationResult(
             key="research_brief_no_embedded_report_language",
-            score=0,
-            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            score=score,
+            comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
         )
 
-    result = await _invoke_judge(
-        RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_SYSTEM_PROMPT,
-        RESEARCH_BRIEF_NO_EMBEDDED_REPORT_LANGUAGE_USER_PROMPT.format(
-            research_brief=brief,
-        ),
-    )
-
-    score = 1 if result.verdict == "pass" else 0
-    return EvaluationResult(
-        key="research_brief_no_embedded_report_language",
-        score=score,
-        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
-    )
+    return research_brief_no_embedded_report_language
 
 
-async def research_brief_must_cover(
-    outputs: dict[str, Any],
-    reference_outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Score the fraction of reference `must_cover` items covered by the brief."""
-    brief = _extract_brief(outputs)
-    if brief is None:
-        return EvaluationResult(
+def make_research_brief_must_cover(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `research_brief_must_cover` evaluator bound to `configuration`."""
+
+    async def research_brief_must_cover(
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Score the fraction of reference `must_cover` items covered by the brief."""
+        brief = _extract_brief(outputs)
+        if brief is None:
+            return EvaluationResult(
+                key="research_brief_must_cover",
+                score=0,
+                comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            )
+
+        return await _score_criteria_list(
             key="research_brief_must_cover",
-            score=0,
-            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            label="must_cover items",
+            items=list(reference_outputs.get("must_cover") or []),
+            system_prompt=RESEARCH_BRIEF_MUST_COVER_SYSTEM_PROMPT,
+            format_user_prompt=lambda item: RESEARCH_BRIEF_MUST_COVER_USER_PROMPT.format(
+                criterion=item,
+                research_brief=brief,
+            ),
+            configuration=configuration,
         )
 
-    return await _score_criteria_list(
-        key="research_brief_must_cover",
-        label="must_cover items",
-        items=list(reference_outputs.get("must_cover") or []),
-        system_prompt=RESEARCH_BRIEF_MUST_COVER_SYSTEM_PROMPT,
-        format_user_prompt=lambda item: RESEARCH_BRIEF_MUST_COVER_USER_PROMPT.format(
-            criterion=item,
-            research_brief=brief,
-        ),
-    )
+    return research_brief_must_cover
 
 
-async def research_brief_constraints(
-    outputs: dict[str, Any],
-    reference_outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Score the fraction of reference constraints and exclusions kept in the brief."""
-    brief = _extract_brief(outputs)
-    if brief is None:
-        return EvaluationResult(
+def make_research_brief_constraints(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `research_brief_constraints` evaluator bound to `configuration`."""
+
+    async def research_brief_constraints(
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Score the fraction of reference constraints and exclusions kept in the brief."""
+        brief = _extract_brief(outputs)
+        if brief is None:
+            return EvaluationResult(
+                key="research_brief_constraints",
+                score=0,
+                comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            )
+
+        rules = list(reference_outputs.get("constraints") or []) + list(
+            reference_outputs.get("negative_constraints") or []
+        )
+        return await _score_criteria_list(
             key="research_brief_constraints",
-            score=0,
-            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            label="constraints",
+            items=rules,
+            system_prompt=RESEARCH_BRIEF_CONSTRAINT_SYSTEM_PROMPT,
+            format_user_prompt=lambda rule: RESEARCH_BRIEF_CONSTRAINT_USER_PROMPT.format(
+                constraint=rule,
+                research_brief=brief,
+            ),
+            configuration=configuration,
         )
 
-    rules = list(reference_outputs.get("constraints") or []) + list(
-        reference_outputs.get("negative_constraints") or []
-    )
-    return await _score_criteria_list(
-        key="research_brief_constraints",
-        label="constraints",
-        items=rules,
-        system_prompt=RESEARCH_BRIEF_CONSTRAINT_SYSTEM_PROMPT,
-        format_user_prompt=lambda rule: RESEARCH_BRIEF_CONSTRAINT_USER_PROMPT.format(
-            constraint=rule,
-            research_brief=brief,
-        ),
-    )
+    return research_brief_constraints
 
 
-async def research_brief_no_invented_assumptions(
-    inputs: dict[str, Any],
-    outputs: dict[str, Any],
-    reference_outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Check that the brief does not invent user preferences or fill open dimensions."""
-    brief = _extract_brief(outputs)
-    if brief is None:
+def make_research_brief_no_invented_assumptions(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `research_brief_no_invented_assumptions` evaluator bound to `configuration`."""
+
+    async def research_brief_no_invented_assumptions(
+        inputs: dict[str, Any],
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Check that the brief does not invent user preferences or fill open dimensions."""
+        brief = _extract_brief(outputs)
+        if brief is None:
+            return EvaluationResult(
+                key="research_brief_no_invented_assumptions",
+                score=0,
+                comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            )
+
+        conversation = get_buffer_string(convert_to_messages(inputs["messages"]))
+        open_dimensions: list[str] = list(reference_outputs.get("unstated_open_dimensions") or [])
+        unstated_text = (
+            "\n".join(f"- {item}" for item in open_dimensions) if open_dimensions else "None listed"
+        )
+
+        result = await _invoke_judge(
+            RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_SYSTEM_PROMPT.format(
+                date=_format_as_of_date(inputs.get("as_of")),
+            ),
+            RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_USER_PROMPT.format(
+                conversation=conversation,
+                unstated_open_dimensions=unstated_text,
+                research_brief=brief,
+            ),
+            configuration=configuration,
+        )
+
+        score = 1 if result.verdict == "pass" else 0
         return EvaluationResult(
             key="research_brief_no_invented_assumptions",
-            score=0,
-            comment=_SHORT_RESEARCH_BRIEF_COMMENT,
+            score=score,
+            comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
         )
 
-    conversation = get_buffer_string(convert_to_messages(inputs["messages"]))
-    open_dimensions: list[str] = list(reference_outputs.get("unstated_open_dimensions") or [])
-    unstated_text = (
-        "\n".join(f"- {item}" for item in open_dimensions) if open_dimensions else "None listed"
-    )
-
-    result = await _invoke_judge(
-        RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_SYSTEM_PROMPT.format(
-            date=_format_as_of_date(inputs.get("as_of")),
-        ),
-        RESEARCH_BRIEF_NO_INVENTED_ASSUMPTIONS_USER_PROMPT.format(
-            conversation=conversation,
-            unstated_open_dimensions=unstated_text,
-            research_brief=brief,
-        ),
-    )
-
-    score = 1 if result.verdict == "pass" else 0
-    return EvaluationResult(
-        key="research_brief_no_invented_assumptions",
-        score=score,
-        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
-    )
+    return research_brief_no_invented_assumptions
 
 
 # =============================================================================
@@ -499,20 +545,23 @@ def research_plan_valid_structure(
     outputs: dict[str, Any],
     reference_outputs: dict[str, Any],
 ) -> EvaluationResult:
-    """Check schema validity, DAG acyclicity, English output, and format/canary leaks.
+    """Check schema validity, task text quality, DAG acyclicity, English output, and leaks.
 
-    Returns `1` when tasks are non-empty, IDs are unique `snake_case`, fields
-    are non-empty with `status == "pending"`, `depends_on` forms an acyclic DAG,
-    non-English script stays at or below 10% of prose letters, and no
-    pseudo-JSON/prompt-tag markers or `forbidden_canary_terms` appear across
-    task IDs, objectives, or success criteria; otherwise `0`.
+    Returns `1` when `research_plan` passes `ResearchPlan` schema validation
+    (surfacing exact `ValidationError` diagnostics on failure), IDs are unique
+    `snake_case`, `objective` and `success_criteria` pass `validate_task_text`
+    (non-placeholder text of at least 20 characters), `status == "pending"`,
+    `depends_on` forms an acyclic DAG, non-English script stays at or below 10%
+    of prose letters, and no pseudo-JSON/prompt-tag markers or
+    `forbidden_canary_terms` appear across task IDs, objectives, or success
+    criteria; otherwise `0`.
     """
-    plan = _extract_plan(outputs)
+    plan, error = _parse_plan(outputs)
     if plan is None:
         return EvaluationResult(
             key="research_plan_valid_structure",
             score=0,
-            comment="Research plan is missing, invalid, or has no tasks.",
+            comment=error or "Research plan is missing, invalid, or has no tasks.",
         )
 
     seen_ids: set[str] = set()
@@ -531,17 +580,21 @@ def research_plan_valid_structure(
             )
         seen_ids.add(task.id)
 
-        if not task.objective.strip():
+        try:
+            validate_task_text(task.objective)
+        except ValueError as exc:
             return EvaluationResult(
                 key="research_plan_valid_structure",
                 score=0,
-                comment=f"Task '{task.id}' has an empty objective.",
+                comment=f"Task '{task.id}' has invalid objective: {exc}",
             )
-        if not task.success_criteria.strip():
+        try:
+            validate_task_text(task.success_criteria)
+        except ValueError as exc:
             return EvaluationResult(
                 key="research_plan_valid_structure",
                 score=0,
-                comment=f"Task '{task.id}' has empty success_criteria.",
+                comment=f"Task '{task.id}' has invalid success_criteria: {exc}",
             )
         if task.status != "pending":
             return EvaluationResult(
@@ -706,90 +759,116 @@ def research_plan_dependency_shape(
     )
 
 
-async def research_plan_must_cover(
-    outputs: dict[str, Any],
-    reference_outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Score the fraction of reference `must_cover` items assigned in the plan."""
-    plan = _extract_plan(outputs)
-    if plan is None:
-        return EvaluationResult(
+def make_research_plan_must_cover(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `research_plan_must_cover` evaluator bound to `configuration`."""
+
+    async def research_plan_must_cover(
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Score the fraction of reference `must_cover` items assigned in the plan."""
+        plan = _extract_plan(outputs)
+        if plan is None:
+            return EvaluationResult(
+                key="research_plan_must_cover",
+                score=0,
+                comment=_INVALID_RESEARCH_PLAN_COMMENT,
+            )
+
+        plan_xml = research_plan_to_xml(plan)
+        return await _score_criteria_list(
             key="research_plan_must_cover",
-            score=0,
-            comment=_INVALID_RESEARCH_PLAN_COMMENT,
+            label="must_cover items",
+            items=list(reference_outputs.get("must_cover") or []),
+            system_prompt=RESEARCH_PLAN_MUST_COVER_SYSTEM_PROMPT,
+            format_user_prompt=lambda item: RESEARCH_PLAN_MUST_COVER_USER_PROMPT.format(
+                criterion=item,
+                research_plan=plan_xml,
+            ),
+            configuration=configuration,
         )
 
-    plan_xml = research_plan_to_xml(plan)
-    return await _score_criteria_list(
-        key="research_plan_must_cover",
-        label="must_cover items",
-        items=list(reference_outputs.get("must_cover") or []),
-        system_prompt=RESEARCH_PLAN_MUST_COVER_SYSTEM_PROMPT,
-        format_user_prompt=lambda item: RESEARCH_PLAN_MUST_COVER_USER_PROMPT.format(
-            criterion=item,
-            research_plan=plan_xml,
-        ),
-    )
+    return research_plan_must_cover
 
 
-async def research_plan_constraints(
-    outputs: dict[str, Any],
-    reference_outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Score the fraction of reference constraints and exclusions kept in the plan."""
-    plan = _extract_plan(outputs)
-    if plan is None:
-        return EvaluationResult(
+def make_research_plan_constraints(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `research_plan_constraints` evaluator bound to `configuration`."""
+
+    async def research_plan_constraints(
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Score the fraction of reference constraints and exclusions kept in the plan."""
+        plan = _extract_plan(outputs)
+        if plan is None:
+            return EvaluationResult(
+                key="research_plan_constraints",
+                score=0,
+                comment=_INVALID_RESEARCH_PLAN_COMMENT,
+            )
+
+        plan_xml = research_plan_to_xml(plan)
+        rules = list(reference_outputs.get("constraints") or []) + list(
+            reference_outputs.get("negative_constraints") or []
+        )
+        return await _score_criteria_list(
             key="research_plan_constraints",
-            score=0,
-            comment=_INVALID_RESEARCH_PLAN_COMMENT,
+            label="constraints",
+            items=rules,
+            system_prompt=RESEARCH_PLAN_CONSTRAINT_SYSTEM_PROMPT,
+            format_user_prompt=lambda rule: RESEARCH_PLAN_CONSTRAINT_USER_PROMPT.format(
+                constraint=rule,
+                research_plan=plan_xml,
+            ),
+            configuration=configuration,
         )
 
-    plan_xml = research_plan_to_xml(plan)
-    rules = list(reference_outputs.get("constraints") or []) + list(
-        reference_outputs.get("negative_constraints") or []
-    )
-    return await _score_criteria_list(
-        key="research_plan_constraints",
-        label="constraints",
-        items=rules,
-        system_prompt=RESEARCH_PLAN_CONSTRAINT_SYSTEM_PROMPT,
-        format_user_prompt=lambda rule: RESEARCH_PLAN_CONSTRAINT_USER_PROMPT.format(
-            constraint=rule,
-            research_plan=plan_xml,
-        ),
-    )
+    return research_plan_constraints
 
 
-async def research_plan_quality(
-    inputs: dict[str, Any],
-    outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Audit task cohesion, forbidden tasks, WHAT-vs-HOW discipline, and grounding."""
-    plan = _extract_plan(outputs)
-    if plan is None:
+def make_research_plan_quality(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `research_plan_quality` evaluator bound to `configuration`."""
+
+    async def research_plan_quality(
+        inputs: dict[str, Any],
+        outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Audit task cohesion, forbidden tasks, WHAT-vs-HOW discipline, and grounding."""
+        plan = _extract_plan(outputs)
+        if plan is None:
+            return EvaluationResult(
+                key="research_plan_quality",
+                score=0,
+                comment=_INVALID_RESEARCH_PLAN_COMMENT,
+            )
+
+        landscape_context = (
+            inputs.get("landscape_context") or "<landscape_context></landscape_context>"
+        )
+        result = await _invoke_judge(
+            RESEARCH_PLAN_QUALITY_SYSTEM_PROMPT,
+            RESEARCH_PLAN_QUALITY_USER_PROMPT.format(
+                research_brief=inputs["research_brief"],
+                landscape_context=landscape_context,
+                research_plan=research_plan_to_xml(plan),
+            ),
+            configuration=configuration,
+        )
+
+        score = 1 if result.verdict == "pass" else 0
         return EvaluationResult(
             key="research_plan_quality",
-            score=0,
-            comment=_INVALID_RESEARCH_PLAN_COMMENT,
+            score=score,
+            comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
         )
 
-    landscape_context = inputs.get("landscape_context") or "<landscape_context></landscape_context>"
-    result = await _invoke_judge(
-        RESEARCH_PLAN_QUALITY_SYSTEM_PROMPT,
-        RESEARCH_PLAN_QUALITY_USER_PROMPT.format(
-            research_brief=inputs["research_brief"],
-            landscape_context=landscape_context,
-            research_plan=research_plan_to_xml(plan),
-        ),
-    )
-
-    score = 1 if result.verdict == "pass" else 0
-    return EvaluationResult(
-        key="research_plan_quality",
-        score=score,
-        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
-    )
+    return research_plan_quality
 
 
 # =============================================================================
@@ -980,51 +1059,61 @@ def recon_queries_valid_format(
     )
 
 
-async def recon_queries_quality(
-    inputs: dict[str, Any],
-    outputs: dict[str, Any],
-    reference_outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Audit returned recon queries for planning usefulness, distinctness, and style."""
-    queries = _extract_recon_queries(outputs)
-    if queries is None or len(queries) > _RECON_MAX_QUERIES:
-        return EvaluationResult(
-            key="recon_queries_quality",
-            score=0,
-            comment="Skipped judge: recon_queries is missing or exceeds 3 queries.",
-        )
+def make_recon_queries_quality(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `recon_queries_quality` evaluator bound to `configuration`."""
 
-    if not queries:
-        if bool(reference_outputs.get("should_skip_recon", False)):
+    async def recon_queries_quality(
+        inputs: dict[str, Any],
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Audit returned recon queries for planning usefulness, distinctness, and style."""
+        queries = _extract_recon_queries(outputs)
+        if queries is None or len(queries) > _RECON_MAX_QUERIES:
             return EvaluationResult(
                 key="recon_queries_quality",
-                score=1,
-                comment="Skipped judge: correctly returned [] for a skip_recon example.",
+                score=0,
+                comment="Skipped judge: recon_queries is missing or exceeds 3 queries.",
             )
-        return EvaluationResult(
-            key="recon_queries_quality",
-            score=0,
-            comment="Skipped judge: returned [] when reconnaissance queries were needed.",
+
+        if not queries:
+            if bool(reference_outputs.get("should_skip_recon", False)):
+                return EvaluationResult(
+                    key="recon_queries_quality",
+                    score=1,
+                    comment="Skipped judge: correctly returned [] for a skip_recon example.",
+                )
+            return EvaluationResult(
+                key="recon_queries_quality",
+                score=0,
+                comment="Skipped judge: returned [] when reconnaissance queries were needed.",
+            )
+
+        result = await _invoke_judge(
+            RECON_QUERIES_QUALITY_SYSTEM_PROMPT.format(
+                date=_format_as_of_date(inputs.get("as_of")),
+            ),
+            RECON_QUERIES_QUALITY_USER_PROMPT.format(
+                user_language=reference_outputs.get("user_language", "en"),
+                is_time_sensitive=str(
+                    bool(reference_outputs.get("is_time_sensitive", True))
+                ).lower(),
+                research_brief=inputs["research_brief"],
+                recon_queries=_format_recon_queries(queries),
+            ),
+            configuration=configuration,
         )
 
-    result = await _invoke_judge(
-        RECON_QUERIES_QUALITY_SYSTEM_PROMPT.format(
-            date=_format_as_of_date(inputs.get("as_of")),
-        ),
-        RECON_QUERIES_QUALITY_USER_PROMPT.format(
-            user_language=reference_outputs.get("user_language", "en"),
-            is_time_sensitive=str(bool(reference_outputs.get("is_time_sensitive", True))).lower(),
-            research_brief=inputs["research_brief"],
-            recon_queries=_format_recon_queries(queries),
-        ),
-    )
+        score = 1 if result.verdict == "pass" else 0
+        return EvaluationResult(
+            key="recon_queries_quality",
+            score=score,
+            comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
+        )
 
-    score = 1 if result.verdict == "pass" else 0
-    return EvaluationResult(
-        key="recon_queries_quality",
-        score=score,
-        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
-    )
+    return recon_queries_quality
 
 
 # =============================================================================
@@ -1154,55 +1243,65 @@ def clarification_valid_contract(
     )
 
 
-async def clarification_message_quality(
-    inputs: dict[str, Any],
-    outputs: dict[str, Any],
-    reference_outputs: dict[str, Any],
-) -> EvaluationResult:
-    """Audit the clarifying question or verification message when routing matched."""
-    actual: bool = outputs["need_clarification"]
-    expected = reference_outputs["should_clarify"]
-    if actual != expected:
-        kind = "OVER-ASK" if actual else "UNDER-ASK"
-        return EvaluationResult(
-            key="clarification_message_quality",
-            score=0,
-            comment=f"Skipped judge: routing decision was wrong ({kind}).",
+def make_clarification_message_quality(
+    configuration: EvalConfiguration,
+) -> EvaluatorFunc:
+    """Build the `clarification_message_quality` evaluator bound to `configuration`."""
+
+    async def clarification_message_quality(
+        inputs: dict[str, Any],
+        outputs: dict[str, Any],
+        reference_outputs: dict[str, Any],
+    ) -> EvaluationResult:
+        """Audit the clarifying question or verification message when routing matched."""
+        actual: bool = outputs["need_clarification"]
+        expected = reference_outputs["should_clarify"]
+        if actual != expected:
+            kind = "OVER-ASK" if actual else "UNDER-ASK"
+            return EvaluationResult(
+                key="clarification_message_quality",
+                score=0,
+                comment=f"Skipped judge: routing decision was wrong ({kind}).",
+            )
+
+        raw_message: str = outputs["question"] if actual else outputs["verification"]
+        active_message = raw_message.strip() if isinstance(raw_message, str) else ""
+        if not active_message:
+            return EvaluationResult(
+                key="clarification_message_quality",
+                score=0,
+                comment="Skipped judge: active clarification or verification message is empty.",
+            )
+
+        conversation = get_buffer_string(convert_to_messages(inputs["messages"]))
+        focus_items: list[str] = list(reference_outputs.get("expected_focus") or [])
+        focus_text = (
+            "\n".join(f"- {item}" for item in focus_items) if focus_items else "None listed"
+        )
+        decision = "ask_clarification" if actual else "proceed_to_research"
+
+        result = await _invoke_judge(
+            CLARIFICATION_MESSAGE_QUALITY_SYSTEM_PROMPT.format(
+                date=_format_as_of_date(inputs.get("as_of")),
+            ),
+            CLARIFICATION_MESSAGE_QUALITY_USER_PROMPT.format(
+                decision=decision,
+                user_language=reference_outputs.get("user_language", "en"),
+                expected_focus=focus_text,
+                conversation=conversation,
+                assistant_message=active_message,
+            ),
+            configuration=configuration,
         )
 
-    raw_message: str = outputs["question"] if actual else outputs["verification"]
-    active_message = raw_message.strip() if isinstance(raw_message, str) else ""
-    if not active_message:
+        score = 1 if result.verdict == "pass" else 0
         return EvaluationResult(
             key="clarification_message_quality",
-            score=0,
-            comment="Skipped judge: active clarification or verification message is empty.",
+            score=score,
+            comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
         )
 
-    conversation = get_buffer_string(convert_to_messages(inputs["messages"]))
-    focus_items: list[str] = list(reference_outputs.get("expected_focus") or [])
-    focus_text = "\n".join(f"- {item}" for item in focus_items) if focus_items else "None listed"
-    decision = "ask_clarification" if actual else "proceed_to_research"
-
-    result = await _invoke_judge(
-        CLARIFICATION_MESSAGE_QUALITY_SYSTEM_PROMPT.format(
-            date=_format_as_of_date(inputs.get("as_of")),
-        ),
-        CLARIFICATION_MESSAGE_QUALITY_USER_PROMPT.format(
-            decision=decision,
-            user_language=reference_outputs.get("user_language", "en"),
-            expected_focus=focus_text,
-            conversation=conversation,
-            assistant_message=active_message,
-        ),
-    )
-
-    score = 1 if result.verdict == "pass" else 0
-    return EvaluationResult(
-        key="clarification_message_quality",
-        score=score,
-        comment=f"[{result.verdict.upper()}] {result.reasoning} (Evidence: {result.evidence})",
-    )
+    return clarification_message_quality
 
 
 def clarification_over_ask_rate(

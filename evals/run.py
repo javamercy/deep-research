@@ -8,6 +8,7 @@ from uuid import uuid5
 from dotenv import load_dotenv
 from langsmith import Client
 
+from evals.configuration import EvalConfiguration
 from evals.scoping.suite import (
     create_clarification_spec,
     create_recon_queries_spec,
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 
     from evals.spec import EvalSpec
 
-SUITES: Final["Mapping[str, Callable[[], EvalSpec]]"] = {
+SUITES: Final["Mapping[str, Callable[[EvalConfiguration], EvalSpec]]"] = {
     "clarification": create_clarification_spec,
     "research_brief": create_research_brief_spec,
     "research_plan": create_research_plan_spec,
@@ -30,6 +31,7 @@ SUITES: Final["Mapping[str, Callable[[], EvalSpec]]"] = {
 
 async def main() -> None:
     """Parse CLI arguments and run the selected evaluation suite against LangSmith."""
+    configuration = EvalConfiguration()
     parser = argparse.ArgumentParser(description="Run an evaluation suite.")
     parser.add_argument(
         "suite",
@@ -40,13 +42,13 @@ async def main() -> None:
     parser.add_argument(
         "--repetitions",
         type=int,
-        default=1,
+        default=configuration.experiment_repetitions,
         help="Number of times to repeat the evaluation for each example.",
     )
     parser.add_argument(
         "--concurrency",
         type=int,
-        default=6,
+        default=configuration.concurrent_evaluations,
         help="Number of concurrent evaluations to run.",
     )
     parser.add_argument(
@@ -72,7 +74,7 @@ async def main() -> None:
     load_dotenv()
 
     ls_client = Client()
-    spec = SUITES[args.suite]()
+    spec = SUITES[args.suite](configuration)
 
     dataset = ls_client.read_dataset(dataset_name=spec.dataset_name)
     example_ids = [uuid5(dataset.id, example_id) for example_id in args.ids] if args.ids else None

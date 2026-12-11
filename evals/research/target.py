@@ -1,7 +1,7 @@
 from langchain_core.messages import BaseMessage, convert_to_messages
 
 from deep_research.workflows.researcher import build_researcher_graph
-from evals.config import create_eval_config
+from evals.configuration import create_eval_config
 
 
 async def research_target(inputs: dict) -> dict[str, list[BaseMessage]]:

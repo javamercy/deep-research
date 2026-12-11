@@ -1,3 +1,4 @@
+from evals.configuration import EvalConfiguration
 from evals.scoping.dataset import (
     CLARIFICATION_DATASET_NAME,
     CLARIFICATION_DATASET_TAG,
@@ -10,24 +11,24 @@ from evals.scoping.dataset import (
 )
 from evals.scoping.evaluators import (
     clarification_decision_accuracy,
-    clarification_message_quality,
     clarification_over_ask_rate,
     clarification_under_ask_rate,
     clarification_valid_contract,
-    recon_queries_quality,
+    make_clarification_message_quality,
+    make_recon_queries_quality,
+    make_research_brief_constraints,
+    make_research_brief_must_cover,
+    make_research_brief_no_embedded_report_language,
+    make_research_brief_no_invented_assumptions,
+    make_research_plan_constraints,
+    make_research_plan_must_cover,
+    make_research_plan_quality,
     recon_queries_skip_decision,
     recon_queries_valid_format,
-    research_brief_constraints,
-    research_brief_must_cover,
-    research_brief_no_embedded_report_language,
-    research_brief_no_invented_assumptions,
     research_brief_no_prompt_or_meta_leak,
     research_brief_not_short_and_long,
     research_brief_target_language,
-    research_plan_constraints,
     research_plan_dependency_shape,
-    research_plan_must_cover,
-    research_plan_quality,
     research_plan_task_count_in_range,
     research_plan_valid_structure,
 )
@@ -40,7 +41,7 @@ from evals.scoping.target import (
 from evals.spec import EvalSpec
 
 
-def create_research_brief_spec() -> EvalSpec:
+def create_research_brief_spec(configuration: EvalConfiguration) -> EvalSpec:
     """Build the evaluation spec for the `write_research_brief` scoping node."""
     return EvalSpec(
         name="research_brief",
@@ -52,16 +53,16 @@ def create_research_brief_spec() -> EvalSpec:
             research_brief_not_short_and_long,
             research_brief_no_prompt_or_meta_leak,
             research_brief_target_language,
-            research_brief_no_embedded_report_language,
-            research_brief_must_cover,
-            research_brief_constraints,
-            research_brief_no_invented_assumptions,
+            make_research_brief_no_embedded_report_language(configuration),
+            make_research_brief_must_cover(configuration),
+            make_research_brief_constraints(configuration),
+            make_research_brief_no_invented_assumptions(configuration),
         ],
         experiment_prefix="research_brief",
     )
 
 
-def create_research_plan_spec() -> EvalSpec:
+def create_research_plan_spec(configuration: EvalConfiguration) -> EvalSpec:
     """Build the evaluation spec for the `create_plan` scoping node."""
     return EvalSpec(
         name="research_plan",
@@ -73,15 +74,15 @@ def create_research_plan_spec() -> EvalSpec:
             research_plan_valid_structure,
             research_plan_task_count_in_range,
             research_plan_dependency_shape,
-            research_plan_must_cover,
-            research_plan_constraints,
-            research_plan_quality,
+            make_research_plan_must_cover(configuration),
+            make_research_plan_constraints(configuration),
+            make_research_plan_quality(configuration),
         ],
         experiment_prefix="research_plan",
     )
 
 
-def create_recon_queries_spec() -> EvalSpec:
+def create_recon_queries_spec(configuration: EvalConfiguration) -> EvalSpec:
     """Build the evaluation spec for the `recon_queries` scoping node."""
     return EvalSpec(
         name="recon_queries",
@@ -92,13 +93,13 @@ def create_recon_queries_spec() -> EvalSpec:
         evaluators=[
             recon_queries_skip_decision,
             recon_queries_valid_format,
-            recon_queries_quality,
+            make_recon_queries_quality(configuration),
         ],
         experiment_prefix="recon_queries",
     )
 
 
-def create_clarification_spec() -> EvalSpec:
+def create_clarification_spec(configuration: EvalConfiguration) -> EvalSpec:
     """Build the evaluation spec for the `assess_clarification` scoping node."""
     return EvalSpec(
         name="clarification",
@@ -109,7 +110,7 @@ def create_clarification_spec() -> EvalSpec:
         evaluators=[
             clarification_decision_accuracy,
             clarification_valid_contract,
-            clarification_message_quality,
+            make_clarification_message_quality(configuration),
         ],
         summary_evaluators=[
             clarification_over_ask_rate,

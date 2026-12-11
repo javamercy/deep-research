@@ -1,5 +1,5 @@
 from deep_research.workflows.deep_research import build_deep_research_graph
-from evals.config import create_eval_config
+from evals.configuration import create_eval_config
 
 
 async def final_report_target(inputs: dict) -> dict[str, object]:

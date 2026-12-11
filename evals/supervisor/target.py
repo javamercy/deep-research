@@ -1,5 +1,5 @@
 from deep_research.workflows.supervisor import build_supervisor_graph
-from evals.config import create_eval_config
+from evals.configuration import create_eval_config
 
 
 async def supervisor_target(inputs: dict) -> dict[str, object]:

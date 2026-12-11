@@ -1,5 +1,5 @@
 import time
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.messages import HumanMessage, convert_to_messages
@@ -10,80 +10,91 @@ from pydantic import BaseModel
 from deep_research.configuration import Configuration
 from deep_research.schemas import ClarificationAnswer
 from deep_research.workflows.scoping import build_scoping_graph
-from evals.config import create_eval_config, create_eval_runtime
+from evals.configuration import EvalConfiguration, create_eval_config, create_eval_runtime
 from evals.scoping.user_sim import answer_clarification
+from evals.types import TargetFunc
 
 if TYPE_CHECKING:
     from datetime import date
 
-_MAX_CLARIFICATION_TURNS: Final[int] = 3
 
+def make_run_scoping_e2e(eval_configuration: EvalConfiguration) -> TargetFunc:
+    """Build an end-to-end scoping target bound to `eval_configuration`."""
 
-async def run_scoping_e2e(inputs: dict[str, Any]) -> dict[str, Any]:
-    """Run scoping_graph end-to-end with a simulated user on interrupts."""
-    question: str = inputs["question"]
-    user_persona: str = inputs["user_persona"]
-    as_of: date | None = inputs.get("as_of")
+    async def run_scoping_e2e(inputs: dict[str, Any]) -> dict[str, Any]:
+        """Run scoping_graph end-to-end with a simulated user on interrupts."""
+        question: str = inputs["question"]
+        user_persona: str = inputs["user_persona"]
+        as_of: date | None = inputs.get("as_of")
 
-    scoping_graph = build_scoping_graph(checkpointer=InMemorySaver())
-    config = create_eval_config()
-    configuration = Configuration(as_of=as_of)
+        scoping_graph = build_scoping_graph(checkpointer=InMemorySaver())
+        config = create_eval_config()
+        configuration = Configuration(as_of=as_of)
 
-    clarification_questions: list[str] = []
-    clarification_answers: list[str] = []
+        clarification_questions: list[str] = []
+        clarification_answers: list[str] = []
 
-    start = time.perf_counter()
-    with get_usage_metadata_callback() as usage:
-        result: dict[str, Any] = await scoping_graph.ainvoke(
-            {"messages": [HumanMessage(content=question)]},
-            config=config,
-            context=configuration,
-        )
-
-        while "__interrupt__" in result and len(clarification_questions) < _MAX_CLARIFICATION_TURNS:
-            interrupt: Interrupt = result["__interrupt__"][0]
-            clarification_question: str = interrupt.value["question"]
-            clarification_questions.append(clarification_question)
-
-            clarification_answer = await answer_clarification(
-                original_question=question,
-                clarification_question=clarification_question,
-                user_persona=user_persona,
-            )
-            clarification_answers.append(clarification_answer)
-
-            result = await scoping_graph.ainvoke(
-                Command(resume=ClarificationAnswer(answer=clarification_answer)),
+        start = time.perf_counter()
+        with get_usage_metadata_callback() as usage:
+            result: dict[str, Any] = await scoping_graph.ainvoke(
+                {"messages": [HumanMessage(content=question)]},
                 config=config,
                 context=configuration,
             )
 
-        duration = round(time.perf_counter() - start, 2)
-        hit_clarification_limit = "__interrupt__" in result
+            while (
+                "__interrupt__" in result
+                and len(clarification_questions) < eval_configuration.max_clarification_turns
+            ):
+                interrupt: Interrupt = result["__interrupt__"][0]
+                clarification_question: str = interrupt.value["question"]
+                clarification_questions.append(clarification_question)
 
-        snapshot = await scoping_graph.aget_state(config)
-        values: dict[str, Any] = snapshot.values
-        plan = values.get("research_plan")
-        serialized_plan = plan.model_dump() if isinstance(plan, BaseModel) else plan
-        serialized_messages = [
-            {"role": message.type, "content": message.content}
-            for message in values.get("messages", [])
-        ]
+                clarification_answer = await answer_clarification(
+                    original_question=question,
+                    clarification_question=clarification_question,
+                    user_persona=user_persona,
+                    eval_config=eval_configuration,
+                )
+                clarification_answers.append(clarification_answer)
 
-        return {
-            "clarification_turns": len(clarification_questions),
-            "clarification_questions": clarification_questions,
-            "clarification_answers": clarification_answers,
-            "hit_clarification_limit": hit_clarification_limit,
-            "messages": serialized_messages,
-            "research_brief": values.get("research_brief"),
-            "target_language": values.get("target_language"),
-            "recon_queries": values.get("recon_queries"),
-            "landscape_context": values.get("landscape_context"),
-            "research_plan": serialized_plan,
-            "usage": dict(usage.usage_metadata),
-            "duration": duration,
-        }
+                result = await scoping_graph.ainvoke(
+                    Command(resume=ClarificationAnswer(answer=clarification_answer)),
+                    config=config,
+                    context=configuration,
+                )
+
+            duration = round(time.perf_counter() - start, 2)
+            hit_clarification_limit = "__interrupt__" in result
+
+            snapshot = await scoping_graph.aget_state(config)
+            values: dict[str, Any] = snapshot.values
+            plan = values.get("research_plan")
+            serialized_plan = plan.model_dump() if isinstance(plan, BaseModel) else plan
+            serialized_messages = [
+                {"role": message.type, "content": message.content}
+                for message in values.get("messages", [])
+            ]
+
+            return {
+                "clarification_turns": len(clarification_questions),
+                "clarification_questions": clarification_questions,
+                "clarification_answers": clarification_answers,
+                "hit_clarification_limit": hit_clarification_limit,
+                "messages": serialized_messages,
+                "research_brief": values.get("research_brief"),
+                "target_language": values.get("target_language"),
+                "recon_queries": values.get("recon_queries"),
+                "landscape_context": values.get("landscape_context"),
+                "research_plan": serialized_plan,
+                "usage": dict(usage.usage_metadata),
+                "duration": duration,
+            }
+
+    return run_scoping_e2e
+
+
+run_scoping_e2e: TargetFunc = make_run_scoping_e2e(EvalConfiguration())
 
 
 async def run_write_research_brief(inputs: dict[str, Any]) -> dict[str, Any]:

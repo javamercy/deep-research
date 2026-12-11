@@ -19,9 +19,9 @@ def load_seed_examples() -> list[DatasetExample]:
 
 
 def ensure_seed_dataset(
-        ls_client: Client,
-        *,
-        tag: str | None = SEED_DATASET_TAG,
+    ls_client: Client,
+    *,
+    tag: str | None = SEED_DATASET_TAG,
 ) -> Dataset:
     """Sync the scoping seed dataset in place to LangSmith."""
     return ensure_dataset(
@@ -35,7 +35,7 @@ def ensure_seed_dataset(
 RESEARCH_BRIEF_DATASET_NAME: Final[str] = "deep-research-scoping-brief"
 RESEARCH_BRIEF_DATASET_TAG: Final[str] = "v3"
 RESEARCH_BRIEF_DATASET_PATH: Final[Path] = (
-        Path(__file__).resolve().parent / "data" / "brief_examples.jsonl"
+    Path(__file__).resolve().parent / "data" / "brief_examples.jsonl"
 )
 
 
@@ -45,9 +45,9 @@ def load_research_brief_examples() -> list[DatasetExample]:
 
 
 def ensure_research_brief_dataset(
-        ls_client: Client,
-        *,
-        tag: str | None = RESEARCH_BRIEF_DATASET_TAG,
+    ls_client: Client,
+    *,
+    tag: str | None = RESEARCH_BRIEF_DATASET_TAG,
 ) -> Dataset:
     """Sync the `write_research_brief` dataset in place to LangSmith."""
     return ensure_dataset(
@@ -61,7 +61,7 @@ def ensure_research_brief_dataset(
 RESEARCH_PLAN_DATASET_NAME: Final[str] = "deep-research-scoping-plan"
 RESEARCH_PLAN_DATASET_TAG: Final[str] = "v3"
 RESEARCH_PLAN_DATASET_PATH: Final[Path] = (
-        Path(__file__).resolve().parent / "data" / "plan_examples.jsonl"
+    Path(__file__).resolve().parent / "data" / "plan_examples.jsonl"
 )
 
 
@@ -71,9 +71,9 @@ def load_research_plan_examples() -> list[DatasetExample]:
 
 
 def ensure_research_plan_dataset(
-        ls_client: Client,
-        *,
-        tag: str | None = RESEARCH_PLAN_DATASET_TAG,
+    ls_client: Client,
+    *,
+    tag: str | None = RESEARCH_PLAN_DATASET_TAG,
 ) -> Dataset:
     """Sync the `create_plan` dataset in place to LangSmith."""
     return ensure_dataset(
@@ -87,7 +87,7 @@ def ensure_research_plan_dataset(
 RECON_QUERIES_DATASET_NAME: Final[str] = "deep-research-scoping-recon-queries"
 RECON_QUERIES_DATASET_TAG: Final[str] = "v1"
 RECON_QUERIES_DATASET_PATH: Final[Path] = (
-        Path(__file__).resolve().parent / "data" / "recon_queries_examples.jsonl"
+    Path(__file__).resolve().parent / "data" / "recon_queries_examples.jsonl"
 )
 
 
@@ -97,9 +97,9 @@ def load_recon_queries_examples() -> list[DatasetExample]:
 
 
 def ensure_recon_queries_dataset(
-        ls_client: Client,
-        *,
-        tag: str | None = RECON_QUERIES_DATASET_TAG,
+    ls_client: Client,
+    *,
+    tag: str | None = RECON_QUERIES_DATASET_TAG,
 ) -> Dataset:
     """Sync the `recon_queries` dataset in place to LangSmith."""
     return ensure_dataset(
@@ -113,7 +113,7 @@ def ensure_recon_queries_dataset(
 CLARIFICATION_DATASET_NAME: Final[str] = "deep-research-scoping-clarification"
 CLARIFICATION_DATASET_TAG: Final[str] = "v2"
 CLARIFICATION_DATASET_PATH: Final[Path] = (
-        Path(__file__).resolve().parent / "data" / "clarification_examples.jsonl"
+    Path(__file__).resolve().parent / "data" / "clarification_examples.jsonl"
 )
 
 
@@ -123,9 +123,9 @@ def load_clarification_examples() -> list[DatasetExample]:
 
 
 def ensure_clarification_dataset(
-        ls_client: Client,
-        *,
-        tag: str | None = CLARIFICATION_DATASET_TAG,
+    ls_client: Client,
+    *,
+    tag: str | None = CLARIFICATION_DATASET_TAG,
 ) -> Dataset:
     """Sync the `assess_clarification` dataset in place to LangSmith."""
     return ensure_dataset(
