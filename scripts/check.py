@@ -13,9 +13,10 @@ def run(*command: str) -> None:
 
 
 def main() -> None:
+    run("ruff", "format")
+    run("ruff", "check", "--fix")
     run("ruff", "check")
     run("pyrefly", "check")
-    run("ruff", "format")
 
 
 if __name__ == "__main__":

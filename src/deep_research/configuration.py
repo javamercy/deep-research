@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import os
 from collections.abc import Mapping
 from datetime import date
+from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import Field, field_validator, model_validator
@@ -15,7 +17,7 @@ from deep_research.concurrency import (
     DEFAULT_TAVILY_MAX_CONCURRENCY,
 )
 from deep_research.models import parse_model_spec
-from deep_research.schemas import FrozenBaseModel
+from deep_research.schemas.base import BaseAppModel
 
 if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig
@@ -24,7 +26,8 @@ if TYPE_CHECKING:
 
 _PROMPT_DATE_FORMAT: Final[str] = "%a %b %-d, %Y"
 _DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1017:floor"
-_DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[dict[str, Any]] = {
+# Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
+_DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
     "openrouter_provider": {
         "ignore": ["open-inference", "morph", "wafer"],
         "require_parameters": True,
@@ -32,13 +35,14 @@ _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[dict[str, Any]] = {
     },
     "streaming": True,
 }
-_DEFAULT_STRUCTURED_OUTPUT_KWARGS: Final[dict[str, Any]] = {
+# Any: heterogeneous structured-output kwargs forwarded to `with_structured_output`.
+_DEFAULT_STRUCTURED_OUTPUT_KWARGS: Final[Mapping[str, Any]] = {
     "method": "json_schema",
     "strict": True,
 }
 
 
-class LLMModelConfig(FrozenBaseModel):
+class LLMModelConfig(BaseAppModel):
     """Provider-agnostic model parameters for a single agent role.
 
     Attributes:
@@ -54,8 +58,8 @@ class LLMModelConfig(FrozenBaseModel):
         reasoning_effort: Reasoning effort level (for example `'low'`,
             `'medium'`, `'high'`), translated per provider when set, or
             `None` to omit explicit reasoning settings.
-        timeout: Per-request timeout in seconds (defaults to `60.0`; converted
-            to milliseconds for OpenRouter, merged into
+        timeout_seconds: Per-request timeout in seconds (defaults to `60.0`;
+            converted to milliseconds for OpenRouter, merged into
             `client_kwargs["timeout"]` for Ollama), or `None` to use the
             provider default.
         max_retries: Maximum total attempts per LLM call (defaults to `3`;
@@ -74,9 +78,11 @@ class LLMModelConfig(FrozenBaseModel):
     max_output_tokens: int | None = Field(default=None, gt=0)
     temperature: float | None = None
     reasoning_effort: str | None = None
-    timeout: float | None = Field(default=60.0, gt=0)
+    timeout_seconds: float | None = Field(default=60.0, gt=0)
     max_retries: int | None = Field(default=3, ge=1)
+    # Any: provider-specific kwargs vary freely across LangChain chat model integrations.
     provider_kwargs: dict[str, Any] = Field(default_factory=dict)
+    # Any: structured-output kwargs vary across LangChain provider implementations.
     structured_output_kwargs: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("model")
@@ -87,50 +93,23 @@ class LLMModelConfig(FrozenBaseModel):
         return f"{provider}:{model_id}"
 
 
-def _default_llm_config(
+def _build_default_llm_config(
     *,
     reasoning_effort: str,
     max_output_tokens: int,
-    structured: bool = False,
+    is_structured: bool = False,
 ) -> LLMModelConfig:
-    """Build a default `LLMModelConfig` for a pipeline role."""
+    """Build an isolated default `LLMModelConfig` for a pipeline role."""
     return LLMModelConfig(
         model=_DEFAULT_MODEL,
         reasoning_effort=reasoning_effort,
         max_output_tokens=max_output_tokens,
-        provider_kwargs=dict(_DEFAULT_OPENROUTER_PROVIDER_KWARGS),
-        structured_output_kwargs=(dict(_DEFAULT_STRUCTURED_OUTPUT_KWARGS) if structured else {}),
+        provider_kwargs=copy.deepcopy(_DEFAULT_OPENROUTER_PROVIDER_KWARGS),
+        structured_output_kwargs=(dict(_DEFAULT_STRUCTURED_OUTPUT_KWARGS) if is_structured else {}),
     )
 
 
-def format_prompt_date(as_of: date | None = None) -> str:
-    """Format `as_of` (or today's local date) for prompts (e.g., `Mon Nov 23, 2026`)."""
-    target = as_of if as_of is not None else date.today()
-    return target.strftime(_PROMPT_DATE_FORMAT)
-
-
-def get_session_id(config: RunnableConfig) -> str:
-    """Return the thread-scoped session ID from a `RunnableConfig`.
-
-    Reads `configurable.thread_id` and converts it to `str` for scoping store
-    namespaces and provider session tracking.
-
-    Args:
-        config: LangGraph runnable configuration containing
-            `configurable.thread_id`.
-
-    Raises:
-        ValueError: If `thread_id` is missing or `None` in
-            `config["configurable"]`.
-    """
-    thread_id = config.get("configurable", {}).get("thread_id")
-    if thread_id is None:
-        raise ValueError("thread_id is not set in the configuration")
-
-    return str(thread_id)
-
-
-class Configuration(FrozenBaseModel):
+class Configuration(BaseAppModel):
     """Runtime configuration for the deep research graphs.
 
     When resolved via `from_runtime` or `_from_runnable_config`, values come
@@ -196,56 +175,89 @@ class Configuration(FrozenBaseModel):
     max_researcher_tool_calls_per_turn: int = Field(default=3, ge=1)
     max_content_length: int = Field(default=20_000, ge=1)
 
-    clarification_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="low",
-        max_output_tokens=16_000,
-        structured=True,
+    clarification_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="low",
+            max_output_tokens=16_000,
+            is_structured=True,
+        )
     )
-    research_brief_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="low",
-        max_output_tokens=16_000,
-        structured=True,
+    research_brief_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="low",
+            max_output_tokens=16_000,
+            is_structured=True,
+        )
     )
-    recon_queries_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="low",
-        max_output_tokens=8_000,
-        structured=True,
+    recon_queries_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="low",
+            max_output_tokens=8_000,
+            is_structured=True,
+        )
     )
-    research_plan_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="high",
-        max_output_tokens=64_000,
-        structured=True,
+    research_plan_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="high",
+            max_output_tokens=64_000,
+            is_structured=True,
+        )
     )
-    researcher_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="low",
-        max_output_tokens=16_000,
+    researcher_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="low",
+            max_output_tokens=16_000,
+        )
     )
-    summarization_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="none",
-        max_output_tokens=16_000,
-        structured=True,
+    summarization_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="none",
+            max_output_tokens=16_000,
+            is_structured=True,
+        )
     )
-    compression_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="low",
-        max_output_tokens=32_000,
-        structured=True,
+    compression_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="low",
+            max_output_tokens=32_000,
+            is_structured=True,
+        )
     )
-    research_reviewer_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="low",
-        max_output_tokens=32_000,
-        structured=True,
+    research_reviewer_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="low",
+            max_output_tokens=32_000,
+            is_structured=True,
+        )
     )
-    supervisor_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="high",
-        max_output_tokens=64_000,
+    supervisor_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="high",
+            max_output_tokens=64_000,
+        )
     )
-    writer_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="high",
-        max_output_tokens=64_000,
+    writer_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="high",
+            max_output_tokens=64_000,
+        )
     )
-    report_reviewer_llm_config: LLMModelConfig = _default_llm_config(
-        reasoning_effort="high",
-        max_output_tokens=64_000,
+    report_reviewer_llm_config: LLMModelConfig = Field(
+        default_factory=partial(
+            _build_default_llm_config,
+            reasoning_effort="high",
+            max_output_tokens=64_000,
+        )
     )
 
     @property
@@ -263,12 +275,12 @@ class Configuration(FrozenBaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _apply_env_defaults(cls, data: object) -> object:
+    def _apply_env_defaults(cls, raw_values: object) -> object:
         """Populate omitted fields from uppercased environment variables."""
-        if not isinstance(data, Mapping):
-            return data
+        if not isinstance(raw_values, Mapping):
+            return raw_values
 
-        values = dict(data)
+        values = dict(raw_values)
         for field_name in cls.model_fields:
             if field_name not in values:
                 env_value = os.getenv(field_name.upper())
@@ -313,3 +325,30 @@ class Configuration(FrozenBaseModel):
             return runtime.context
 
         return cls._from_runnable_config(config or {})
+
+
+def format_prompt_date(as_of: date | None = None) -> str:
+    """Format `as_of` (or today's local date) for prompts (e.g., `Mon Nov 23, 2026`)."""
+    target = as_of if as_of is not None else date.today()
+    return target.strftime(_PROMPT_DATE_FORMAT)
+
+
+def get_session_id(config: RunnableConfig) -> str:
+    """Return the thread-scoped session ID from a `RunnableConfig`.
+
+    Reads `configurable.thread_id` and converts it to `str` for scoping store
+    namespaces and provider session tracking.
+
+    Args:
+        config: LangGraph runnable configuration containing
+            `configurable.thread_id`.
+
+    Raises:
+        ValueError: If `thread_id` is missing or `None` in
+            `config["configurable"]`.
+    """
+    thread_id = config.get("configurable", {}).get("thread_id")
+    if thread_id is None:
+        raise ValueError("thread_id is not set in the configuration")
+
+    return str(thread_id)

@@ -2,10 +2,10 @@ from typing import Literal
 
 from pydantic import Field
 
-from deep_research.schemas import FrozenBaseModel
+from deep_research.schemas.base import BaseAppModel
 
 
-class SimulatedUserReply(FrozenBaseModel):
+class SimulatedUserReply(BaseAppModel):
     """Persona-grounded reply to a scoping clarification question."""
 
     answer: str = Field(
@@ -13,7 +13,7 @@ class SimulatedUserReply(FrozenBaseModel):
     )
 
 
-class JudgeVerdict(FrozenBaseModel):
+class JudgeVerdict(BaseAppModel):
     """Structured binary verdict for one scoping evaluation check."""
 
     evidence: str = Field(

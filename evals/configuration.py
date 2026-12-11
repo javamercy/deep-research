@@ -11,7 +11,7 @@ from langsmith import get_current_run_tree
 from pydantic import Field
 
 from deep_research.configuration import Configuration, LLMModelConfig
-from deep_research.schemas import FrozenBaseModel
+from deep_research.schemas.base import BaseAppModel
 
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Mapping[str, Any] = {
     "openrouter_provider": {
@@ -27,7 +27,7 @@ _DEFAULT_OPENROUTER_STRUCTURED_OUTPUT_KWARGS: Mapping[str, Any] = {
 }
 
 
-class EvalConfiguration(FrozenBaseModel):
+class EvalConfiguration(BaseAppModel):
     """Runtime configuration for evaluation judges, simulated users, and runner defaults."""
 
     scoping_judge_llm_config: LLMModelConfig = LLMModelConfig(

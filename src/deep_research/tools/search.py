@@ -19,13 +19,13 @@ from deep_research.memory.sources import (
     normalize_query_key,
 )
 from deep_research.models import init_structured_model
-from deep_research.schemas import (
+from deep_research.schemas.sources import (
     ContentSummary,
     ProcessedSearchResult,
     SourceExtraction,
     TavilySearchResult,
 )
-from deep_research.search.processing import process_search_result
+from deep_research.search.summarization import summarize_search_result
 from deep_research.search.tavily import search_tavily
 
 logger = logging.getLogger(__name__)
@@ -76,12 +76,12 @@ async def _get_or_process_source(
                 key_excerpts=cached.key_excerpts,
             )
 
-        processed = await process_search_result(
+        processed = await summarize_search_result(
             result,
             query=cleaned_query,
             summarization_model=summarization_model,
-            max_content_length=max_content_length,
-            date_str=date_str,
+            max_content_chars=max_content_length,
+            prompt_date=date_str,
             config=config,
         )
         await append_source_extraction(

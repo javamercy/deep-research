@@ -8,18 +8,22 @@ import os
 import random
 import re
 from hashlib import sha256
-from typing import Any, Final, Literal
+from logging import Logger
+from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from weakref import WeakKeyDictionary
 
 from tavily import AsyncTavilyClient
 
-from deep_research.concurrency import acquire_tavily_slot, resolve_tavily_limit
-from deep_research.schemas import TavilySearchResult
+from deep_research.concurrency import acquire_tavily_slot, validate_tavily_limits
+from deep_research.schemas.sources import SOURCE_ID_LENGTH, TavilySearchResult
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
-_PERCENT_HEX_RE: Final[re.Pattern[str]] = re.compile(r"%[0-9a-fA-F]{2}")
+logger: Logger = logging.getLogger(__name__)
+
+_PERCENT_HEX_PATTERN: Final[re.Pattern[str]] = re.compile(r"%[0-9a-fA-F]{2}")
 _TRACKING_PARAM_PREFIXES: Final[tuple[str, ...]] = ("utm_",)
 _TRACKING_PARAMS: Final[frozenset[str]] = frozenset(
     {"gclid", "fbclid", "msclkid", "igshid", "mc_cid", "mc_eid"}
@@ -27,20 +31,19 @@ _TRACKING_PARAMS: Final[frozenset[str]] = frozenset(
 _DEFAULT_PORTS: Final[frozenset[int]] = frozenset({80, 443})
 _MAX_TITLE_WORDS: Final[int] = 20
 
+_TAVILY_API_KEY_ENV: Final[str] = "TAVILY_API_KEY"
 _TAVILY_MAX_ATTEMPTS: Final[int] = 3
-_TAVILY_RETRY_INITIAL_DELAY: Final[float] = 0.5
-_TAVILY_RETRY_MAX_DELAY: Final[float] = 8.0
-_TAVILY_RETRY_JITTER: Final[float] = 0.5
+_TAVILY_RETRY_INITIAL_DELAY_SECONDS: Final[float] = 0.5
+_TAVILY_RETRY_MAX_DELAY_SECONDS: Final[float] = 8.0
+_TAVILY_RETRY_JITTER_SECONDS: Final[float] = 0.5
 
 _LOOP_TAVILY_CLIENTS: WeakKeyDictionary[
     asyncio.AbstractEventLoop,
     AsyncTavilyClient,
 ] = WeakKeyDictionary()
 
-
-def clear_tavily_client_cache() -> None:
-    """Clear all cached event-loop-scoped `AsyncTavilyClient` instances."""
-    _LOOP_TAVILY_CLIENTS.clear()
+TavilyTopic = Literal["general", "news", "finance"]
+TavilySearchDepth = Literal["ultra-fast", "fast", "basic", "advanced"]
 
 
 def _get_tavily_client() -> AsyncTavilyClient:
@@ -52,9 +55,9 @@ def _get_tavily_client() -> AsyncTavilyClient:
     Raises:
         ValueError: If the `TAVILY_API_KEY` environment variable is unset or empty.
     """
-    api_key = os.getenv("TAVILY_API_KEY")
+    api_key = os.getenv(_TAVILY_API_KEY_ENV)
     if not api_key:
-        raise ValueError("TAVILY_API_KEY environment variable is not set.")
+        raise ValueError(f"{_TAVILY_API_KEY_ENV} environment variable is not set.")
 
     loop = asyncio.get_running_loop()
     cached = _LOOP_TAVILY_CLIENTS.get(loop)
@@ -70,6 +73,11 @@ def _is_tracking_param(key: str) -> bool:
     """Return whether a query parameter name is a known tracking parameter."""
     lowered = key.lower()
     return lowered in _TRACKING_PARAMS or lowered.startswith(_TRACKING_PARAM_PREFIXES)
+
+
+def _uppercase_percent_escapes(value: str) -> str:
+    """Normalize percent-encoded hex escapes to uppercase."""
+    return _PERCENT_HEX_PATTERN.sub(lambda match: match.group(0).upper(), value)
 
 
 def _clean_display_url(url: str) -> str:
@@ -119,32 +127,51 @@ def _normalize_url(url: str) -> str:
     if port is not None and port not in _DEFAULT_PORTS:
         host = f"{host}:{port}"
 
-    path = _PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), parts.path.rstrip("/"))
+    path = _uppercase_percent_escapes(parts.path.rstrip("/"))
     query_params = sorted(
         (key, value)
         for key, value in parse_qsl(parts.query, keep_blank_values=True)
         if not _is_tracking_param(key)
     )
-    normalized_query = _PERCENT_HEX_RE.sub(lambda m: m.group(0).upper(), urlencode(query_params))
+    normalized_query = _uppercase_percent_escapes(urlencode(query_params))
 
     return urlunsplit(("", host, path, normalized_query, ""))
 
 
-def _deduplicate_and_map_search_results(
-    search_results: list[dict[str, Any]],
+def _map_search_result(
+    raw_result: Mapping[str, Any],  # Any: Tavily SDK returns untyped JSON result dicts.
+    *,
+    raw_url: str,
+    normalized_url: str,
+) -> TavilySearchResult:
+    """Build a `TavilySearchResult` from a validated raw Tavily result dict."""
+    url_digest = sha256(normalized_url.encode("utf-8")).hexdigest()
+    raw_title = raw_result.get("title")
+    title = " ".join(raw_title.split()[:_MAX_TITLE_WORDS]) if isinstance(raw_title, str) else ""
+
+    return TavilySearchResult(
+        id=url_digest[:SOURCE_ID_LENGTH],
+        url=_clean_display_url(raw_url),
+        title=title,
+        content=raw_result.get("content", ""),
+        score=raw_result.get("score", 0.0),
+        raw_content=raw_result.get("raw_content", None),
+    )
+
+
+def _deduplicate_search_results(
+    raw_results: Sequence[Mapping[str, Any]],  # Any: Tavily SDK returns untyped JSON result dicts.
 ) -> list[TavilySearchResult]:
     """Deduplicate raw Tavily result dicts by normalized URL and map to models.
 
-    Skips entries with missing, blank, hostless, or invalid-port URLs. Keeps the
-    first occurrence of each normalized URL, computes an 8-character SHA-256 hex
-    ID, strips tracking query parameters from `url`, and caps `title` to the
-    first 20 whitespace-delimited words.
+    Skips entries with missing, blank, hostless, or invalid-port URLs and keeps
+    the first occurrence of each normalized URL.
     """
     mapped_results: list[TavilySearchResult] = []
     seen_urls: set[str] = set()
 
-    for result in search_results:
-        raw_url = result.get("url")
+    for raw_result in raw_results:
+        raw_url = raw_result.get("url")
         if not isinstance(raw_url, str) or not raw_url.strip():
             continue
 
@@ -157,24 +184,20 @@ def _deduplicate_and_map_search_results(
             continue
 
         seen_urls.add(normalized_url)
-        url_digest = sha256(normalized_url.encode("utf-8")).hexdigest()
-        raw_title = result.get("title")
-        title: str = (
-            " ".join(raw_title.split()[:_MAX_TITLE_WORDS]) if isinstance(raw_title, str) else ""
-        )
-
         mapped_results.append(
-            TavilySearchResult(
-                id=url_digest[:8],
-                url=_clean_display_url(raw_url),
-                title=title,
-                content=result.get("content", ""),
-                score=result.get("score", 0.0),
-                raw_content=result.get("raw_content", None),
-            )
+            _map_search_result(raw_result, raw_url=raw_url, normalized_url=normalized_url)
         )
 
     return mapped_results
+
+
+def _compute_retry_delay_seconds(attempt: int) -> float:
+    """Compute exponential backoff with jitter in seconds for a failed attempt."""
+    base_delay = min(
+        _TAVILY_RETRY_MAX_DELAY_SECONDS,
+        _TAVILY_RETRY_INITIAL_DELAY_SECONDS * (2 ** (attempt - 1)),
+    )
+    return base_delay + random.uniform(0.0, _TAVILY_RETRY_JITTER_SECONDS)
 
 
 async def _execute_tavily_search(
@@ -182,12 +205,12 @@ async def _execute_tavily_search(
     query: str,
     *,
     max_results: int,
-    topic: Literal["general", "news", "finance"],
+    topic: TavilyTopic,
     include_raw_content: bool,
-    search_depth: Literal["ultra-fast", "fast", "basic", "advanced"],
+    search_depth: TavilySearchDepth,
     session_id: str | None = None,
     max_concurrent_tavily_calls: int | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any]:  # Any: `AsyncTavilyClient.search` returns an untyped JSON response dict.
     """Execute one Tavily search with per-attempt concurrency limiting and retries."""
     for attempt in range(1, _TAVILY_MAX_ATTEMPTS + 1):
         try:
@@ -209,31 +232,27 @@ async def _execute_tavily_search(
             if attempt >= _TAVILY_MAX_ATTEMPTS:
                 raise
 
-            base_delay = min(
-                _TAVILY_RETRY_MAX_DELAY,
-                _TAVILY_RETRY_INITIAL_DELAY * (2 ** (attempt - 1)),
-            )
-            delay = base_delay + random.uniform(0.0, _TAVILY_RETRY_JITTER)
+            delay_seconds = _compute_retry_delay_seconds(attempt)
             logger.warning(
                 "Tavily search error for query %r (attempt %d/%d); retrying in %.2fs: %s",
                 query,
                 attempt,
                 _TAVILY_MAX_ATTEMPTS,
-                delay,
+                delay_seconds,
                 exc,
             )
-            await asyncio.sleep(delay)
+            await asyncio.sleep(delay_seconds)
 
     raise AssertionError("Unreachable: _execute_tavily_search exited retry loop unexpectedly.")
 
 
 async def search_tavily_multiple(
-    queries: list[str],
+    queries: Sequence[str],
     *,
     max_results: int = 5,
-    topic: Literal["general", "news", "finance"] = "general",
+    topic: TavilyTopic = "general",
     include_raw_content: bool = True,
-    search_depth: Literal["ultra-fast", "fast", "basic", "advanced"] = "basic",
+    search_depth: TavilySearchDepth = "basic",
     session_id: str | None = None,
     max_concurrent_tavily_calls: int | None = None,
 ) -> list[TavilySearchResult]:
@@ -262,11 +281,9 @@ async def search_tavily_multiple(
             is invalid.
     """
     client = _get_tavily_client()
-    resolve_tavily_limit()
-    if max_concurrent_tavily_calls is not None and max_concurrent_tavily_calls < 1:
-        raise ValueError(
-            f"max_concurrent_tavily_calls must be a positive integer (>= 1); got {max_concurrent_tavily_calls}."
-        )
+    validate_tavily_limits(max_concurrent_tavily_calls=max_concurrent_tavily_calls)
+
+    # Any: `AsyncTavilyClient.search` returns untyped JSON response dicts.
     responses: list[dict[str, Any] | BaseException] = await asyncio.gather(
         *[
             _execute_tavily_search(
@@ -284,7 +301,8 @@ async def search_tavily_multiple(
         return_exceptions=True,
     )
 
-    search_results: list[dict[str, Any]] = []
+    # Any: Tavily response `"results"` entries are untyped JSON dicts.
+    raw_results: list[dict[str, Any]] = []
     for query, response in zip(queries, responses, strict=True):
         if isinstance(response, BaseException):
             if not isinstance(response, Exception):
@@ -292,20 +310,21 @@ async def search_tavily_multiple(
             logger.warning("Tavily search failed for query %r: %s", query, response)
             continue
 
+        # Any: Tavily response `"results"` list holds untyped JSON dicts.
         results: list[dict[str, Any]] | None = response.get("results")
         if results is not None:
-            search_results.extend(results)
+            raw_results.extend(results)
 
-    return _deduplicate_and_map_search_results(search_results)
+    return _deduplicate_search_results(raw_results)
 
 
 async def search_tavily(
     query: str,
     *,
     max_results: int = 5,
-    topic: Literal["general", "news", "finance"] = "general",
+    topic: TavilyTopic = "general",
     include_raw_content: bool = True,
-    search_depth: Literal["ultra-fast", "fast", "basic", "advanced"] = "basic",
+    search_depth: TavilySearchDepth = "basic",
     session_id: str | None = None,
     max_concurrent_tavily_calls: int | None = None,
 ) -> list[TavilySearchResult]:
@@ -344,4 +363,4 @@ async def search_tavily(
         max_concurrent_tavily_calls=max_concurrent_tavily_calls,
     )
 
-    return _deduplicate_and_map_search_results(response.get("results", []))
+    return _deduplicate_search_results(response.get("results", []))

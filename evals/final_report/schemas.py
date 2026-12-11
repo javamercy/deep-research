@@ -2,10 +2,10 @@ from typing import Literal
 
 from pydantic import Field
 
-from deep_research.schemas import FrozenBaseModel
+from deep_research.schemas.base import BaseAppModel
 
 
-class RequirementEvaluation(FrozenBaseModel):
+class RequirementEvaluation(BaseAppModel):
     """Represents the evaluation result for a single requirement in the final report."""
 
     requirement_id: str = Field(

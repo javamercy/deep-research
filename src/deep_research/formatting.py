@@ -1,23 +1,37 @@
 """XML serialization helpers for inserting structured data into LLM prompts.
 
-All functions build elements with `xml.etree.ElementTree` and serialize with
-`short_empty_elements=False`. Standard XML character escaping applies to element
-text and attributes, without tag stripping or prompt-injection sanitization;
-prompts rely on outer XML tags paired with `<data_boundaries>` instructions to
-isolate untrusted content.
+All functions build elements with `xml.etree.ElementTree` and serialize via
+`serialize_xml` with `short_empty_elements=False`. Standard XML character
+escaping applies to element text and attributes, without tag stripping or
+prompt-injection sanitization; prompts rely on outer XML tags paired with
+`<data_boundaries>` instructions to isolate untrusted content.
 """
 
-from collections.abc import Mapping, Sequence
-from xml.etree import ElementTree
+from __future__ import annotations
 
-from deep_research.schemas import (
-    CompressedResearch,
-    ProcessedSearchResult,
-    Report,
-    ResearchPlan,
-    StoredSource,
-    TavilySearchResult,
-)
+from typing import TYPE_CHECKING, Final
+from xml.etree import ElementTree as ET
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from deep_research.schemas.research_plan import ResearchPlan
+    from deep_research.schemas.researcher import CompressedResearch
+    from deep_research.schemas.sources import (
+        ProcessedSearchResult,
+        StoredSource,
+        TavilySearchResult,
+    )
+    from deep_research.schemas.writer import Report
+
+_XML_INDENT: Final[str] = "  "
+_LEAD_SECTION_ID: Final[str] = "s0"
+
+
+def serialize_xml(root: ET.Element) -> str:
+    """Indent `root` in place and serialize it to Unicode XML with explicit closing tags."""
+    ET.indent(root, space=_XML_INDENT)
+    return ET.tostring(root, encoding="unicode", short_empty_elements=False)
 
 
 def landscape_context_to_xml(results: Sequence[TavilySearchResult]) -> str:
@@ -39,16 +53,15 @@ def landscape_context_to_xml(results: Sequence[TavilySearchResult]) -> str:
         Indented XML string rooted at `<landscape_context>` using explicit
         closing tags.
     """
-    root = ElementTree.Element("landscape_context")
+    root = ET.Element("landscape_context")
 
-    for result in results:
-        result_element = ElementTree.SubElement(root, "result")
-        ElementTree.SubElement(result_element, "title").text = result.title
-        ElementTree.SubElement(result_element, "url").text = result.url
-        ElementTree.SubElement(result_element, "snippet").text = result.content
+    for search_result in results:
+        result_element = ET.SubElement(root, "result")
+        ET.SubElement(result_element, "title").text = search_result.title
+        ET.SubElement(result_element, "url").text = search_result.url
+        ET.SubElement(result_element, "snippet").text = search_result.content
 
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    return serialize_xml(root)
 
 
 def research_plan_to_xml(plan: ResearchPlan) -> str:
@@ -67,26 +80,25 @@ def research_plan_to_xml(plan: ResearchPlan) -> str:
         Indented XML string rooted at `<research_plan>` containing `<tasks>`
         and `<task>` elements.
     """
-    root = ElementTree.Element("research_plan")
-    tasks_element = ElementTree.SubElement(root, "tasks")
+    root = ET.Element("research_plan")
+    tasks_element = ET.SubElement(root, "tasks")
 
-    for i, task in enumerate(plan.tasks, start=1):
-        task_element = ElementTree.SubElement(tasks_element, "task", attrib={"index": str(i)})
-        ElementTree.SubElement(task_element, "id").text = task.id
-        ElementTree.SubElement(task_element, "objective").text = task.objective
-        ElementTree.SubElement(task_element, "success_criteria").text = task.success_criteria
+    for index, task in enumerate(plan.tasks, start=1):
+        task_element = ET.SubElement(tasks_element, "task", attrib={"index": str(index)})
+        ET.SubElement(task_element, "id").text = task.id
+        ET.SubElement(task_element, "objective").text = task.objective
+        ET.SubElement(task_element, "success_criteria").text = task.success_criteria
 
-        depends_on_element = ElementTree.SubElement(task_element, "depends_on")
-        for depends_id in task.depends_on:
-            ElementTree.SubElement(depends_on_element, "task_id").text = depends_id
+        depends_on_element = ET.SubElement(task_element, "depends_on")
+        for dependency_id in task.depends_on:
+            ET.SubElement(depends_on_element, "task_id").text = dependency_id
 
-        ElementTree.SubElement(task_element, "status").text = task.status
+        ET.SubElement(task_element, "status").text = task.status
 
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    return serialize_xml(root)
 
 
-def processed_search_results_to_xml(sources: list[ProcessedSearchResult]) -> str:
+def processed_search_results_to_xml(sources: Sequence[ProcessedSearchResult]) -> str:
     """Serialize processed search results into an indented `<sources>` XML string.
 
     Preserves input order and renders each item as `<source id="...">` with
@@ -104,19 +116,18 @@ def processed_search_results_to_xml(sources: list[ProcessedSearchResult]) -> str
     Returns:
         Indented XML string rooted at `<sources>` using explicit closing tags.
     """
-    root = ElementTree.Element("sources")
+    root = ET.Element("sources")
 
     for source in sources:
-        result_element = ElementTree.SubElement(root, "source", attrib={"id": source.id})
-        ElementTree.SubElement(result_element, "url").text = source.url
-        ElementTree.SubElement(result_element, "title").text = source.title
-        ElementTree.SubElement(result_element, "summary").text = source.summary
+        source_element = ET.SubElement(root, "source", attrib={"id": source.id})
+        ET.SubElement(source_element, "url").text = source.url
+        ET.SubElement(source_element, "title").text = source.title
+        ET.SubElement(source_element, "summary").text = source.summary
 
         if source.key_excerpts is not None:
-            ElementTree.SubElement(result_element, "key_excerpts").text = source.key_excerpts
+            ET.SubElement(source_element, "key_excerpts").text = source.key_excerpts
 
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    return serialize_xml(root)
 
 
 def stored_sources_to_xml(sources: Sequence[StoredSource]) -> str:
@@ -138,28 +149,25 @@ def stored_sources_to_xml(sources: Sequence[StoredSource]) -> str:
     Returns:
         Indented XML string rooted at `<sources>` using explicit closing tags.
     """
-    root = ElementTree.Element("sources")
+    root = ET.Element("sources")
 
     for source in sources:
-        source_element = ElementTree.SubElement(root, "source", attrib={"id": source.id})
-        ElementTree.SubElement(source_element, "url").text = source.url
-        ElementTree.SubElement(source_element, "title").text = source.title
+        source_element = ET.SubElement(root, "source", attrib={"id": source.id})
+        ET.SubElement(source_element, "url").text = source.url
+        ET.SubElement(source_element, "title").text = source.title
 
-        extractions_element = ElementTree.SubElement(source_element, "extractions")
+        extractions_element = ET.SubElement(source_element, "extractions")
         for extraction in source.extractions.values():
-            extraction_element = ElementTree.SubElement(
+            extraction_element = ET.SubElement(
                 extractions_element,
                 "extraction",
                 attrib={"query": extraction.query},
             )
-            ElementTree.SubElement(extraction_element, "summary").text = extraction.summary
+            ET.SubElement(extraction_element, "summary").text = extraction.summary
             if extraction.key_excerpts is not None:
-                ElementTree.SubElement(
-                    extraction_element, "key_excerpts"
-                ).text = extraction.key_excerpts
+                ET.SubElement(extraction_element, "key_excerpts").text = extraction.key_excerpts
 
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    return serialize_xml(root)
 
 
 def compressed_research_to_xml(research: CompressedResearch) -> str:
@@ -179,26 +187,23 @@ def compressed_research_to_xml(research: CompressedResearch) -> str:
         Indented XML string rooted at `<compressed_research>` using explicit
         closing tags.
     """
-    root = ElementTree.Element("compressed_research")
-    sections_element = ElementTree.SubElement(root, "sections")
+    root = ET.Element("compressed_research")
+    sections_element = ET.SubElement(root, "sections")
 
     for section in research.sections:
-        section_element = ElementTree.SubElement(sections_element, "section")
-        ElementTree.SubElement(section_element, "heading").text = section.heading
+        section_element = ET.SubElement(sections_element, "section")
+        ET.SubElement(section_element, "heading").text = section.heading
 
-        findings_element = ElementTree.SubElement(section_element, "findings")
+        findings_element = ET.SubElement(section_element, "findings")
         for finding in section.findings:
-            finding_element = ElementTree.SubElement(
-                findings_element, "finding", attrib={"id": finding.id}
-            )
-            ElementTree.SubElement(finding_element, "statement").text = finding.statement
+            finding_element = ET.SubElement(findings_element, "finding", attrib={"id": finding.id})
+            ET.SubElement(finding_element, "statement").text = finding.statement
 
-            source_ids_element = ElementTree.SubElement(finding_element, "source_ids")
-            for s_id in finding.source_ids:
-                ElementTree.SubElement(source_ids_element, "source_id").text = s_id
+            source_ids_element = ET.SubElement(finding_element, "source_ids")
+            for source_id in finding.source_ids:
+                ET.SubElement(source_ids_element, "source_id").text = source_id
 
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    return serialize_xml(root)
 
 
 def report_to_xml(report: Report) -> str:
@@ -218,26 +223,23 @@ def report_to_xml(report: Report) -> str:
     Returns:
         Indented XML string rooted at `<report>` using explicit closing tags.
     """
-    root = ElementTree.Element("report")
-    ElementTree.SubElement(root, "title").text = report.title
-    ElementTree.SubElement(root, "lead", attrib={"id": "s0"}).text = report.lead
+    root = ET.Element("report")
+    ET.SubElement(root, "title").text = report.title
+    ET.SubElement(root, "lead", attrib={"id": _LEAD_SECTION_ID}).text = report.lead
 
-    sections_element = ElementTree.SubElement(root, "sections")
+    sections_element = ET.SubElement(root, "sections")
     for section in report.sections:
-        section_element = ElementTree.SubElement(
-            sections_element, "section", attrib={"id": section.id}
-        )
-        ElementTree.SubElement(section_element, "heading").text = section.heading
-        ElementTree.SubElement(section_element, "body").text = section.body
+        section_element = ET.SubElement(sections_element, "section", attrib={"id": section.id})
+        ET.SubElement(section_element, "heading").text = section.heading
+        ET.SubElement(section_element, "body").text = section.body
 
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    return serialize_xml(root)
 
 
-def citation_issues_xml(
+def citation_issues_to_xml(
     *,
-    unknown_ids_by_location: Mapping[str, list[str]],
-    numbered_citations_by_location: Mapping[str, list[str]],
+    unknown_ids_by_location: Mapping[str, Sequence[str]],
+    numbered_citations_by_location: Mapping[str, Sequence[str]],
     sources_sections: Sequence[tuple[str, str]],
 ) -> str:
     """Serialize pre-review deterministic citation issues into `<citation_issues>` XML.
@@ -247,11 +249,11 @@ def citation_issues_xml(
     if not unknown_ids_by_location and not numbered_citations_by_location and not sources_sections:
         return ""
 
-    root = ElementTree.Element("citation_issues")
+    root = ET.Element("citation_issues")
 
     for location, source_ids in unknown_ids_by_location.items():
         for source_id in source_ids:
-            ElementTree.SubElement(
+            ET.SubElement(
                 root,
                 "unknown_source_id",
                 attrib={"location": location, "id": source_id},
@@ -259,18 +261,17 @@ def citation_issues_xml(
 
     for location, tokens in numbered_citations_by_location.items():
         for token in tokens:
-            ElementTree.SubElement(
+            ET.SubElement(
                 root,
                 "numbered_citation",
                 attrib={"location": location, "token": token},
             )
 
     for section_id, heading in sources_sections:
-        ElementTree.SubElement(
+        ET.SubElement(
             root,
             "sources_section",
             attrib={"section_id": section_id, "heading": heading},
         )
 
-    ElementTree.indent(root, space="  ")
-    return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    return serialize_xml(root)

@@ -9,7 +9,7 @@ from langgraph.types import Command, Interrupt
 from pydantic import BaseModel
 
 from deep_research.configuration import Configuration
-from deep_research.schemas import ClarificationAnswer
+from deep_research.schemas.scoping import ClarificationAnswer
 from deep_research.workflows.scoping import build_scoping_graph
 from evals.configuration import EvalConfiguration, create_eval_config, create_eval_runtime
 from evals.scoping.user_sim import answer_clarification

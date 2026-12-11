@@ -9,13 +9,15 @@ from pydantic import TypeAdapter
 
 
 @cache
-def _get_type_adapter(typ: Any) -> TypeAdapter[Any]:
-    """Return a cached Pydantic `TypeAdapter` for `typ`.
+def _get_type_adapter(
+    value_type: Any,  # Any: LangGraph channel `typ` can be any runtime type annotation, not just `type`.
+) -> TypeAdapter[Any]:  # Any: adapter element type is only known dynamically from `value_type`.
+    """Return a cached Pydantic `TypeAdapter` for `value_type`.
 
     Caches adapters without bound so channels do not rebuild them on every
     super-step or checkpoint restore.
     """
-    return TypeAdapter(typ)
+    return TypeAdapter(value_type)
 
 
 class ValidatedLastValue[T](LastValue[T]):
@@ -32,7 +34,10 @@ class ValidatedLastValue[T](LastValue[T]):
         """Return whether `value` is a `ValidatedLastValue` for the same type."""
         return isinstance(value, ValidatedLastValue) and self.typ == value.typ
 
-    def _coerce(self, raw: Any) -> T:
+    def _coerce(
+        self,
+        raw: Any,  # Any: channel inputs and checkpoints arrive untyped before Pydantic coercion.
+    ) -> T:
         """Validate and coerce `raw` into `self.typ` unless already an instance."""
         if isinstance(self.typ, type) and isinstance(raw, self.typ):
             return raw
@@ -50,7 +55,10 @@ class ValidatedLastValue[T](LastValue[T]):
         coerced = self._coerce(values[0])
         return super().update((coerced,))
 
-    def from_checkpoint(self, checkpoint: Any) -> Self:
+    def from_checkpoint(
+        self,
+        checkpoint: Any,  # Any: matches LangGraph `BaseChannel.from_checkpoint` signature.
+    ) -> Self:
         """Restore the channel from a checkpoint and coerce any stored value."""
         channel = super().from_checkpoint(checkpoint)
         if channel.is_available():

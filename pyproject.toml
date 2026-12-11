@@ -85,7 +85,7 @@ convention = "google"
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = [
     "pydantic.BaseModel",
-    "deep_research.schemas.FrozenBaseModel",
+    "deep_research.schemas.base.BaseAppModel",
 ]
 
 [tool.pyrefly]

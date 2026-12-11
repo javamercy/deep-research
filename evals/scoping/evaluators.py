@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from deep_research.configuration import format_prompt_date
 from deep_research.formatting import research_plan_to_xml
 from deep_research.models import init_structured_model
-from deep_research.schemas import ResearchPlan, validate_task_text
+from deep_research.schemas.research_plan import ResearchPlan, validate_task_text
 from evals.scoping.prompts import (
     CLARIFICATION_MESSAGE_QUALITY_SYSTEM_PROMPT,
     CLARIFICATION_MESSAGE_QUALITY_USER_PROMPT,

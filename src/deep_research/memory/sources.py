@@ -1,15 +1,20 @@
 """Session store helpers for reading and updating saved web sources."""
 
+from __future__ import annotations
+
 import asyncio
-import logging
-from collections.abc import Iterable
+from typing import TYPE_CHECKING, Final
 from weakref import WeakValueDictionary
 
-from langgraph.store.base import BaseStore, Item
+from deep_research.schemas.sources import SourceExtraction, StoredSource
 
-from deep_research.schemas import SourceExtraction, StoredSource
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
-logger = logging.getLogger(__name__)
+    from langgraph.store.base import BaseStore, Item
+
+_SESSIONS_NAMESPACE_PREFIX: Final[str] = "sessions"
+_SOURCES_NAMESPACE_SUFFIX: Final[str] = "sources"
 
 _SOURCE_LOCKS: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
@@ -25,14 +30,14 @@ def _get_source_lock(session_id: str, source_id: str) -> asyncio.Lock:
     return lock
 
 
+def _build_sources_namespace(session_id: str) -> tuple[str, str, str]:
+    """Return the session-scoped `BaseStore` namespace `("sessions", session_id, "sources")`."""
+    return _SESSIONS_NAMESPACE_PREFIX, session_id, _SOURCES_NAMESPACE_SUFFIX
+
+
 def normalize_query_key(query: str) -> str:
     """Collapse whitespace and lowercase a search query for cache lookup."""
     return " ".join(query.lower().split())
-
-
-def sources_namespace(session_id: str) -> tuple[str, str, str]:
-    """Return the session-scoped `BaseStore` namespace `("sessions", session_id, "sources")`."""
-    return "sessions", session_id, "sources"
 
 
 async def get_source_by_id(
@@ -53,7 +58,7 @@ async def get_source_by_id(
     Returns:
         The validated `StoredSource`, or `None` if `source_id` is missing.
     """
-    namespace = sources_namespace(session_id)
+    namespace = _build_sources_namespace(session_id)
     item = await store.aget(namespace, source_id)
     if item is None:
         return None
@@ -86,7 +91,7 @@ async def get_sources_by_ids(
     if not unique_ids:
         return {}
 
-    namespace = sources_namespace(session_id)
+    namespace = _build_sources_namespace(session_id)
     items: list[Item | None] = await asyncio.gather(
         *(store.aget(namespace, source_id) for source_id in unique_ids)
     )
@@ -148,7 +153,7 @@ async def append_source_extraction(
                 update_fields["title"] = title
             updated = existing.model_copy(update=update_fields)
 
-        namespace = sources_namespace(session_id)
+        namespace = _build_sources_namespace(session_id)
         await store.aput(
             namespace,
             updated.id,

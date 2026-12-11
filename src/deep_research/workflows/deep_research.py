@@ -6,7 +6,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer
 
 from deep_research.configuration import Configuration
-from deep_research.state import AgentInputState, AgentState
+from deep_research.state.deep_research import AgentInputState, AgentState
 from deep_research.workflows.scoping import build_scoping_graph
 from deep_research.workflows.supervisor import build_supervisor_graph
 from deep_research.workflows.writer import build_writer_graph

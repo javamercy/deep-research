@@ -23,15 +23,15 @@ from deep_research.prompts.scoping import (
     WRITE_RESEARCH_BRIEF_SYSTEM_PROMPT,
     WRITE_RESEARCH_BRIEF_USER_PROMPT,
 )
-from deep_research.schemas import (
+from deep_research.schemas.research_plan import ResearchPlan
+from deep_research.schemas.scoping import (
     ClarificationAnswer,
     ClarificationDecision,
     ReconQueries,
-    ResearchPlan,
     ResearchQuestion,
 )
 from deep_research.search.tavily import search_tavily_multiple
-from deep_research.state import ScopingInputState, ScopingOutputState, ScopingState
+from deep_research.state.scoping import ScopingInputState, ScopingOutputState, ScopingState
 
 logger = logging.getLogger(__name__)
 

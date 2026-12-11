@@ -12,68 +12,17 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
 DEFAULT_LLM_MAX_CONCURRENCY: Final[int] = 10
-DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY: Final[int] = 6
+DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY: Final[int] = 10
 DEFAULT_TAVILY_MAX_CONCURRENCY: Final[int] = 5
 
+_LLM_MAX_CONCURRENCY_ENV: Final[str] = "LLM_MAX_CONCURRENCY"
+_LLM_SUMMARIZATION_MAX_CONCURRENCY_ENV: Final[str] = "LLM_SUMMARIZATION_MAX_CONCURRENCY"
+_TAVILY_MAX_CONCURRENCY_ENV: Final[str] = "TAVILY_MAX_CONCURRENCY"
 
-def _validate_positive_int(name: str, value: int) -> int:
-    """Validate that a concurrency limit is at least 1."""
-    if value < 1:
-        raise ValueError(f"{name} must be a positive integer (>= 1); got {value}.")
-    return value
-
-
-def _read_positive_int_env(env_var: str, default: int) -> int:
-    """Read and validate a positive integer environment variable or return `default`."""
-    raw = os.getenv(env_var)
-    if raw is None:
-        return default
-
-    cleaned = raw.strip()
-    try:
-        parsed = int(cleaned)
-    except ValueError as exc:
-        raise ValueError(f"{env_var} must be a positive integer; got {raw!r}.") from exc
-
-    return _validate_positive_int(env_var, parsed)
-
-
-def resolve_llm_limit() -> int:
-    """Return the process-wide LLM concurrency ceiling across all providers.
-
-    Reads `LLM_MAX_CONCURRENCY`, defaulting to `DEFAULT_LLM_MAX_CONCURRENCY`.
-
-    Raises:
-        ValueError: If the configured env var is not a positive integer.
-    """
-    return _read_positive_int_env("LLM_MAX_CONCURRENCY", DEFAULT_LLM_MAX_CONCURRENCY)
-
-
-def resolve_summarization_limit() -> int:
-    """Return the process-wide summarization concurrency ceiling.
-
-    Reads `LLM_SUMMARIZATION_MAX_CONCURRENCY`, defaulting to
-    `DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY`.
-
-    Raises:
-        ValueError: If the configured env var is not a positive integer.
-    """
-    return _read_positive_int_env(
-        "LLM_SUMMARIZATION_MAX_CONCURRENCY",
-        DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY,
-    )
-
-
-def resolve_tavily_limit() -> int:
-    """Return the process-wide Tavily concurrency ceiling.
-
-    Reads `TAVILY_MAX_CONCURRENCY`, defaulting to
-    `DEFAULT_TAVILY_MAX_CONCURRENCY`.
-
-    Raises:
-        ValueError: If the configured env var is not a positive integer.
-    """
-    return _read_positive_int_env("TAVILY_MAX_CONCURRENCY", DEFAULT_TAVILY_MAX_CONCURRENCY)
+_LLM_LANE: Final[str] = "llm"
+_SUMMARIZATION_LANE: Final[str] = "summarization"
+_PROCESS_SUMMARIZATION_KEY: Final[str] = "llm:summarization"
+_TAVILY_LANE: Final[str] = "tavily"
 
 
 class _LoopConcurrencyRegistry:
@@ -94,7 +43,13 @@ class _LoopConcurrencyRegistry:
             self.process_semaphores[cache_key] = semaphore
         return semaphore
 
-    def get_session_semaphore(self, lane: str, session_id: str, limit: int) -> asyncio.Semaphore:
+    def get_session_semaphore(
+        self,
+        *,
+        lane: str,
+        session_id: str,
+        limit: int,
+    ) -> asyncio.Semaphore:
         """Return or create a weak-referenced session semaphore for `(lane, session_id, limit)`."""
         cache_key = (lane, session_id, limit)
         semaphore = self.session_semaphores.get(cache_key)
@@ -109,6 +64,46 @@ _LOOP_REGISTRIES: WeakKeyDictionary[asyncio.AbstractEventLoop, _LoopConcurrencyR
 )
 
 
+def _validate_positive_int(name: str, value: int) -> int:
+    """Validate that a concurrency limit is at least 1."""
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer (>= 1); got {value}.")
+    return value
+
+
+def _read_positive_int_env(variable_name: str, default: int) -> int:
+    """Read and validate a positive integer environment variable or return `default`."""
+    raw = os.getenv(variable_name)
+    if raw is None:
+        return default
+
+    cleaned = raw.strip()
+    try:
+        parsed = int(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"{variable_name} must be a positive integer; got {raw!r}.") from exc
+
+    return _validate_positive_int(variable_name, parsed)
+
+
+def _resolve_llm_limit() -> int:
+    """Return the process-wide LLM concurrency ceiling across all providers."""
+    return _read_positive_int_env(_LLM_MAX_CONCURRENCY_ENV, DEFAULT_LLM_MAX_CONCURRENCY)
+
+
+def _resolve_summarization_limit() -> int:
+    """Return the process-wide summarization concurrency ceiling."""
+    return _read_positive_int_env(
+        _LLM_SUMMARIZATION_MAX_CONCURRENCY_ENV,
+        DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY,
+    )
+
+
+def _resolve_tavily_limit() -> int:
+    """Return the process-wide Tavily concurrency ceiling."""
+    return _read_positive_int_env(_TAVILY_MAX_CONCURRENCY_ENV, DEFAULT_TAVILY_MAX_CONCURRENCY)
+
+
 def _get_registry() -> _LoopConcurrencyRegistry:
     """Return the bulkhead registry for the currently running event loop."""
     loop = asyncio.get_running_loop()
@@ -119,9 +114,16 @@ def _get_registry() -> _LoopConcurrencyRegistry:
     return registry
 
 
-def clear_concurrency_state() -> None:
-    """Clear all cached event-loop semaphore registries."""
-    _LOOP_REGISTRIES.clear()
+def validate_tavily_limits(*, max_concurrent_tavily_calls: int | None = None) -> None:
+    """Validate process-wide and optional per-run Tavily concurrency limits.
+
+    Raises:
+        ValueError: If `TAVILY_MAX_CONCURRENCY` or `max_concurrent_tavily_calls`
+            is not a positive integer (>= 1).
+    """
+    _resolve_tavily_limit()
+    if max_concurrent_tavily_calls is not None:
+        _validate_positive_int("max_concurrent_tavily_calls", max_concurrent_tavily_calls)
 
 
 @asynccontextmanager
@@ -153,8 +155,8 @@ async def acquire_llm_slot(
     if max_concurrent_summarizations is not None:
         _validate_positive_int("max_concurrent_summarizations", max_concurrent_summarizations)
 
-    llm_limit = resolve_llm_limit()
-    summarization_limit = resolve_summarization_limit() if is_summarization else None
+    llm_limit = _resolve_llm_limit()
+    summarization_limit = _resolve_summarization_limit() if is_summarization else None
     registry = _get_registry()
 
     semaphores: list[asyncio.Semaphore] = []
@@ -162,22 +164,26 @@ async def acquire_llm_slot(
         if session_id and max_concurrent_summarizations is not None:
             semaphores.append(
                 registry.get_session_semaphore(
-                    "summarization",
-                    session_id,
-                    max_concurrent_summarizations,
+                    lane=_SUMMARIZATION_LANE,
+                    session_id=session_id,
+                    limit=max_concurrent_summarizations,
                 )
             )
         if summarization_limit is not None:
             semaphores.append(
-                registry.get_process_semaphore("llm:summarization", summarization_limit)
+                registry.get_process_semaphore(_PROCESS_SUMMARIZATION_KEY, summarization_limit)
             )
 
     if session_id and max_concurrent_llm_calls is not None:
         semaphores.append(
-            registry.get_session_semaphore("llm", session_id, max_concurrent_llm_calls)
+            registry.get_session_semaphore(
+                lane=_LLM_LANE,
+                session_id=session_id,
+                limit=max_concurrent_llm_calls,
+            )
         )
 
-    semaphores.append(registry.get_process_semaphore("llm", llm_limit))
+    semaphores.append(registry.get_process_semaphore(_LLM_LANE, llm_limit))
 
     async with AsyncExitStack() as stack:
         for semaphore in semaphores:
@@ -208,19 +214,19 @@ async def acquire_tavily_slot(
     if max_concurrent_tavily_calls is not None:
         _validate_positive_int("max_concurrent_tavily_calls", max_concurrent_tavily_calls)
 
-    tavily_limit = resolve_tavily_limit()
+    tavily_limit = _resolve_tavily_limit()
     registry = _get_registry()
 
     semaphores: list[asyncio.Semaphore] = []
     if session_id and max_concurrent_tavily_calls is not None:
         semaphores.append(
             registry.get_session_semaphore(
-                "tavily",
-                session_id,
-                max_concurrent_tavily_calls,
+                lane=_TAVILY_LANE,
+                session_id=session_id,
+                limit=max_concurrent_tavily_calls,
             )
         )
-    semaphores.append(registry.get_process_semaphore("tavily", tavily_limit))
+    semaphores.append(registry.get_process_semaphore(_TAVILY_LANE, tavily_limit))
 
     async with AsyncExitStack() as stack:
         for semaphore in semaphores:

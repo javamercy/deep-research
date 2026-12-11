@@ -1,10 +1,10 @@
 from pydantic import Field
 
-from deep_research.schemas import FrozenBaseModel
+from deep_research.schemas.base import BaseAppModel
 from evals.types import EvaluatorFunc, SummaryEvaluatorFunc, TargetFunc
 
 
-class EvalSpec(FrozenBaseModel):
+class EvalSpec(BaseAppModel):
     """Immutable specification wiring a suite's dataset, target, and evaluators."""
 
     name: str

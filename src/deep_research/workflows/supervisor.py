@@ -25,9 +25,11 @@ from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import research_plan_to_xml
 from deep_research.models import init_model
 from deep_research.prompts.supervisor import SUPERVISOR_SYSTEM_PROMPT, SUPERVISOR_USER_PROMPT
-from deep_research.schemas import ResearchPlan, ResearchSection, ResearchTask, StoredSource
-from deep_research.state import (
-    ResearcherInputState,
+from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
+from deep_research.schemas.researcher import ResearchSection
+from deep_research.schemas.sources import StoredSource
+from deep_research.state.researcher import ResearcherInputState
+from deep_research.state.supervisor import (
     SupervisorInputState,
     SupervisorOutputState,
     SupervisorState,

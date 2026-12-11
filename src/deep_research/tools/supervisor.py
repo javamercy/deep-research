@@ -4,24 +4,16 @@ from typing import Self
 
 from pydantic import Field, field_validator, model_validator
 
-from deep_research.schemas import (
-    FrozenBaseModel,
+from deep_research.schemas.base import BaseAppModel
+from deep_research.schemas.research_plan import (
     TaskStatus,
     normalize_depends_on,
-    validate_snake_case_task_id,
+    validate_non_blank_task_id,
     validate_task_text,
 )
 
 
-def _validate_non_blank_task_id(value: str) -> str:
-    """Strip surrounding whitespace and require a non-empty, whitespace-free task ID."""
-    cleaned = value.strip()
-    if not cleaned or any(char.isspace() for char in cleaned):
-        raise ValueError(f"task_id {value!r} must be non-empty and contain no whitespace.")
-    return cleaned
-
-
-class ConductResearch(FrozenBaseModel):
+class ConductResearch(BaseAppModel):
     """Delegate a standalone research assignment for one active plan task.
 
     Provide complete, self-contained plain-English instructions for a single
@@ -56,7 +48,7 @@ class ConductResearch(FrozenBaseModel):
     @classmethod
     def validate_task_id(cls, value: str) -> str:
         """Require a non-empty task_id without internal whitespace."""
-        return _validate_non_blank_task_id(value)
+        return validate_non_blank_task_id(value, label="task_id")
 
     @field_validator("research_topic")
     @classmethod
@@ -65,7 +57,7 @@ class ConductResearch(FrozenBaseModel):
         return validate_task_text(value)
 
 
-class ResearchComplete(FrozenBaseModel):
+class ResearchComplete(BaseAppModel):
     """Declare that all research plan tasks and brief requirements are satisfied.
 
     Call only when every non-canceled task in `<research_plan>` is `'completed'`
@@ -73,7 +65,7 @@ class ResearchComplete(FrozenBaseModel):
     """
 
 
-class UpdateResearchTask(FrozenBaseModel):
+class UpdateResearchTask(BaseAppModel):
     """Patch one existing non-terminal task in `<research_plan>`.
 
     Provide every field. Use null for unchanged mutation fields, and set at
@@ -120,7 +112,7 @@ class UpdateResearchTask(FrozenBaseModel):
     @classmethod
     def validate_task_id(cls, value: str) -> str:
         """Require a non-empty task_id without internal whitespace."""
-        return _validate_non_blank_task_id(value)
+        return validate_non_blank_task_id(value, label="task_id")
 
     @field_validator("objective", "success_criteria")
     @classmethod
@@ -163,7 +155,7 @@ class UpdateResearchTask(FrozenBaseModel):
         return self
 
 
-class AddResearchTask(FrozenBaseModel):
+class AddResearchTask(BaseAppModel):
     """Emergent investigative task added to `<research_plan>` during execution.
 
     Add a task only when findings reveal a critical uncovered gap required by
@@ -192,7 +184,7 @@ class AddResearchTask(FrozenBaseModel):
     @classmethod
     def validate_id(cls, value: str) -> str:
         """Require a unique snake_case task identifier."""
-        return validate_snake_case_task_id(value)
+        return validate_non_blank_task_id(value)
 
     @field_validator("objective", "success_criteria")
     @classmethod
@@ -216,7 +208,7 @@ class AddResearchTask(FrozenBaseModel):
         return cleaned
 
 
-class UpdateResearchPlan(FrozenBaseModel):
+class UpdateResearchPlan(BaseAppModel):
     """Mutate `<research_plan>` through task updates and emergent additions.
 
     Include only tasks that need changes in `updates`, providing every field

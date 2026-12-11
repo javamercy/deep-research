@@ -31,15 +31,19 @@ from deep_research.prompts.research import (
     RESEARCHER_SYSTEM_PROMPT,
     VERIFY_RESEARCH_USER_PROMPT,
 )
-from deep_research.schemas import (
+from deep_research.schemas.researcher import (
     CompressedResearch,
     ResearchFinding,
     ResearchFindingUpdate,
     ResearchSection,
     ResearchSynthesisOutput,
-    StoredSource,
 )
-from deep_research.state import ResearcherInputState, ResearcherOutputState, ResearcherState
+from deep_research.schemas.sources import StoredSource
+from deep_research.state.researcher import (
+    ResearcherInputState,
+    ResearcherOutputState,
+    ResearcherState,
+)
 from deep_research.tools.search import tavily_search
 
 logger = logging.getLogger(__name__)

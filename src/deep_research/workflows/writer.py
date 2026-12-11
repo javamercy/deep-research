@@ -16,7 +16,7 @@ from langgraph.types import Checkpointer
 from pydantic import BaseModel
 
 from deep_research.configuration import Configuration, get_session_id
-from deep_research.formatting import citation_issues_xml, report_to_xml
+from deep_research.formatting import citation_issues_to_xml, report_to_xml
 from deep_research.markdown import apply_outside_code, split_markdown_report
 from deep_research.memory.sources import get_sources_by_ids
 from deep_research.models import init_model, init_tool_structured_model
@@ -26,27 +26,28 @@ from deep_research.prompts.writer import (
     WRITER_CONTEXT_USER_PROMPT,
     WRITER_SYSTEM_PROMPT,
 )
-from deep_research.schemas import (
+from deep_research.schemas.sources import SOURCE_ID_LENGTH, StoredSource
+from deep_research.schemas.writer import (
     Report,
     ReportReview,
     ReportSection,
     ReportSectionUpdate,
-    StoredSource,
 )
-from deep_research.state import WriterInputState, WriterOutputState, WriterState
+from deep_research.state.writer import WriterInputState, WriterOutputState, WriterState
 
 logger = logging.getLogger(__name__)
 
 _WRITER_TOOLS: Final[tuple[type[BaseModel], ...]] = (ReportReview,)
 
+_HEX_ID_PATTERN: Final[str] = rf"[0-9a-fA-F]{{{SOURCE_ID_LENGTH}}}"
 _CITATION_RUN_RE: Final[re.Pattern[str]] = re.compile(
     r"(?P<lead>[ \t]*)"
-    r"(?P<run>\[[0-9a-fA-F]{8}(?:[\s,;]+[0-9a-fA-F]{8})*\]"
-    r"(?:[ \t]*\[[0-9a-fA-F]{8}(?:[\s,;]+[0-9a-fA-F]{8})*\])*)"
+    rf"(?P<run>\[{_HEX_ID_PATTERN}(?:[\s,;]+{_HEX_ID_PATTERN})*\]"
+    rf"(?:[ \t]*\[{_HEX_ID_PATTERN}(?:[\s,;]+{_HEX_ID_PATTERN})*\])*)"
     r"(?!\()"
     r"(?P<trail>[ \t]*)"
 )
-_HEX_ID_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-fA-F]{8}")
+_HEX_ID_RE: Final[re.Pattern[str]] = re.compile(_HEX_ID_PATTERN)
 
 _NUMBERED_CITATION_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:^|(?<=[\s(]))(\[\d{1,3}(?:\s*[,;-]\s*\d{1,3})*\])(?!\()"
@@ -518,7 +519,7 @@ async def review_report(
     )
 
     report_message = report_to_xml(draft_report)
-    issues_xml = citation_issues_xml(
+    issues_xml = citation_issues_to_xml(
         unknown_ids_by_location=citation_issues.unknown_ids_by_location,
         numbered_citations_by_location=citation_issues.numbered_citations_by_location,
         sources_sections=citation_issues.sources_sections,
