@@ -236,10 +236,7 @@ def _emit_tavily_circuit_opened_event(
             impact="absorbed",
             error_category=classified.category,
             action_taken="circuit_breaker_opened",
-            message=(
-                f"Opened session circuit breaker for {_TAVILY_DEPENDENCY_KEY}: "
-                f"{classified.sanitized_message}"
-            ),
+            message=f"Opened session circuit breaker for {_TAVILY_DEPENDENCY_KEY} ({classified.category}).",
         )
     )
 

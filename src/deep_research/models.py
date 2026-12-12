@@ -102,10 +102,7 @@ def _emit_circuit_opened_event(
             impact="absorbed",
             error_category=classified.category,
             action_taken="circuit_breaker_opened",
-            message=(
-                f"Opened session circuit breaker for {dependency_key}: "
-                f"{classified.sanitized_message}"
-            ),
+            message=f"Opened session circuit breaker for {dependency_key} ({classified.category}).",
         )
     )
 

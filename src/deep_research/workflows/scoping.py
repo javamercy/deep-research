@@ -148,7 +148,7 @@ def _build_scoping_failure_update(
             impact="fatal",
             error_category=classified.category,
             action_taken="aborted_run",
-            message=f"Scoping failed in {node}: {classified.sanitized_message}",
+            message=f"Scoping failed in {node} ({classified.category}).",
         )
     )
     events = (

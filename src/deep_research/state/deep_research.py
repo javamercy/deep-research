@@ -1,12 +1,17 @@
 """Top-level LangGraph state schemas for `deep_research_graph`."""
 
 from collections.abc import Sequence
-from typing import Annotated
+from typing import Annotated, NotRequired
 
 from langchain_core.messages import BaseMessage
 from langgraph.graph import MessagesState, add_messages
 
-from deep_research.state.base import CompressedResearches, ValidatedResearchPlan
+from deep_research.state.base import (
+    CompressedResearches,
+    RecoveryEvents,
+    RunStatusChannel,
+    ValidatedResearchPlan,
+)
 
 
 class AgentInputState(MessagesState):
@@ -34,13 +39,16 @@ class AgentState(MessagesState):
         compressed_researches: `(research_topic, compressed_research)` pairs
             accumulated with `operator.add` so successive updates append rather
             than overwrite.
-        final_report: Markdown report produced by `writer_graph`, finalized
-            with numbered citations and a `## Sources` bibliography.
+        final_report: Cited report, clean empty result or failure summary.
+        run_status: Monotonic outcome across completed stages.
+        recovery_events: Audit trail deduplicated across subgraph handoffs.
     """
 
-    research_brief: str
-    target_language: str
-    research_plan: ValidatedResearchPlan
+    research_brief: NotRequired[str]
+    target_language: NotRequired[str]
+    research_plan: NotRequired[ValidatedResearchPlan]
     supervisor_messages: Annotated[Sequence[BaseMessage], add_messages]
     compressed_researches: CompressedResearches
     final_report: str
+    run_status: NotRequired[RunStatusChannel]
+    recovery_events: NotRequired[RecoveryEvents]
