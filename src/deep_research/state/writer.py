@@ -1,17 +1,31 @@
 """LangGraph state schemas for `writer_graph`."""
 
-from typing import Annotated, NotRequired, TypedDict
+from typing import Annotated, NotRequired
 
 from langgraph.graph import MessagesState
+from typing_extensions import TypedDict
 
 from deep_research.channels import ValidatedLastValue
+from deep_research.schemas.sources import StoredSource
 from deep_research.schemas.writer import Report
-from deep_research.state.base import CompressedResearches
+from deep_research.state.base import (
+    CompressedResearches,
+    RecoveryEvents,
+    RunStatusChannel,
+    ValidatedResearchPlan,
+)
 
 _ValidatedReport = Annotated[Report, ValidatedLastValue]
 
 
-class WriterInputState(TypedDict):
+class _WriterRecovery(TypedDict):
+    """Preserve upstream degradations and deduplicate events on graph handoff."""
+
+    run_status: NotRequired[RunStatusChannel]
+    recovery_events: NotRequired[RecoveryEvents]
+
+
+class WriterInputState(_WriterRecovery):
     """Entry input schema for `writer_graph`.
 
     Does not inherit `MessagesState`, so upstream scoping messages are not
@@ -27,48 +41,33 @@ class WriterInputState(TypedDict):
             match `AgentState`.
     """
 
+    research_plan: NotRequired[ValidatedResearchPlan]
     research_brief: str
     target_language: NotRequired[str]
     compressed_researches: CompressedResearches
 
 
-class WriterState(MessagesState):
-    """Internal state for `writer_graph` across drafting and single-pass review.
+class WriterState(MessagesState, WriterInputState):
+    """Reuse the drafting source snapshot and context during verification.
 
-    Inherits `messages` (`add_messages` reducer) from `MessagesState`; only the
-    finalized report is appended as an `AIMessage` when `review_report` ends.
-
-    Attributes:
-        research_brief: Target research question read by `write_report` and
-            `review_report`.
-        target_language: Optional target language for the final report; defaults
-            to `"English"` when omitted.
-        compressed_researches: Verified `(research_topic, compressed_research)`
-            pairs annotated with `operator.add` to match `WriterInputState`.
-        draft_report: Structured `Report` parsed from `write_report` and
-            patched in place by `review_report`, coerced via
-            `ValidatedLastValue`.
-        final_report: Finalized Markdown report with numbered citations and an
-            appended `## Sources` bibliography, set once when `review_report`
-            completes.
+    The original findings stay intact for deterministic fallback. Only the
+    final Markdown is appended to messages, including on early termination.
     """
 
-    research_brief: str
-    target_language: NotRequired[str]
-    compressed_researches: CompressedResearches
+    allowed_sources_by_id: Annotated[dict[str, StoredSource], ValidatedLastValue]
+    compacted_findings: NotRequired[list[tuple[str, str]]]
     draft_report: _ValidatedReport
     final_report: str
 
 
-class WriterOutputState(MessagesState):
+class WriterOutputState(MessagesState, _WriterRecovery):
     """Output schema emitted by `writer_graph` when the report is finalized.
 
     Inherits `messages` (`add_messages` reducer) so the finalized report
     `AIMessage` propagates back to `AgentState` alongside `final_report`.
 
     Attributes:
-        final_report: Final Markdown report with numbered citations and an
-            appended `## Sources` bibliography.
+        final_report: Cited Markdown, clean empty result, or failure summary.
     """
 
     final_report: str

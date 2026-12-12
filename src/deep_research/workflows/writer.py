@@ -1,30 +1,40 @@
 """Final report writer and single-pass surgical review workflow with citation numbering."""
 
+import asyncio
 import logging
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from logging import Logger
-from typing import Final, TypedDict
+from typing import Final, Literal, NotRequired, TypedDict
 
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.constants import END, START
+from langgraph.errors import GraphBubbleUp
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
-from langgraph.types import Checkpointer
+from langgraph.types import Checkpointer, Command
 from pydantic import BaseModel
 
 from deep_research.citations import (
     CitationIssues,
-    extract_findings_source_ids,
     extract_source_ids,
     find_citation_issues,
     format_report_citations,
     remove_sources_sections,
 )
+from deep_research.compaction import compact_compressed_researches
 from deep_research.configuration import Configuration, get_session_id
+from deep_research.fallback_report import (
+    build_compiled_fallback_report,
+    build_empty_evidence_report,
+    build_failure_summary_report,
+    extract_evidence_source_ids,
+    inject_partial_report_callout,
+)
 from deep_research.formatting import (
     citation_issues_to_xml,
     compressed_researches_to_xml,
@@ -39,6 +49,14 @@ from deep_research.prompts.writer import (
     WRITER_CONTEXT_USER_PROMPT,
     WRITER_SYSTEM_PROMPT,
 )
+from deep_research.recovery import (
+    ContractViolationError,
+    classify_error,
+    collect_recovery_events,
+    emit_progress_event,
+    emit_recovery_event,
+)
+from deep_research.schemas.recovery import ErrorCategory, RecoveryEvent, RunStatus
 from deep_research.schemas.writer import (
     Report,
     ReportReview,
@@ -55,14 +73,12 @@ _DEFAULT_TARGET_LANGUAGE: Final[str] = "English"
 _LEAD_ANCHOR_ID: Final[str] = "s0"
 
 
-class _DraftReportUpdate(TypedDict):
-    draft_report: Report
-
-
-class _ReviewedReportUpdate(TypedDict):
-    draft_report: Report
+class _FinalReportUpdate(TypedDict):
+    draft_report: NotRequired[Report]
     final_report: str
     messages: list[BaseMessage]
+    run_status: RunStatus
+    recovery_events: list[RecoveryEvent]
 
 
 # Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.
@@ -250,8 +266,9 @@ def _resolve_target_language(state: WriterState) -> str:
 
 
 def _build_writer_prefix_messages(
-    state: WriterState,
+    findings: Sequence[tuple[str, str]],
     *,
+    research_brief: str,
     prompt_date: str,
     target_language: str,
 ) -> list[BaseMessage]:
@@ -265,8 +282,8 @@ def _build_writer_prefix_messages(
         ),
         HumanMessage(
             content=WRITER_CONTEXT_USER_PROMPT.format(
-                research_question=state["research_brief"],
-                findings=compressed_researches_to_xml(state["compressed_researches"]),
+                research_question=research_brief,
+                findings=compressed_researches_to_xml(findings),
             )
         ),
     ]
@@ -286,149 +303,300 @@ def _build_review_report_message(
     return f"{report_xml}\n\n{issues_xml}" if issues_xml else report_xml
 
 
+def _finish_report(
+    report: str,
+    *,
+    state: WriterState,
+    events: list[RecoveryEvent],
+    status: RunStatus = "completed",
+) -> _FinalReportUpdate:
+    """Disclose material losses once, after all model and citation edits."""
+    history = [*state.get("recovery_events", []), *events]
+    if status != "failed" and (
+        state.get("run_status") == "partial" or any(event.impact == "material" for event in history)
+    ):
+        status = "partial"
+        report = inject_partial_report_callout(report, history)
+    return _FinalReportUpdate(
+        final_report=report,
+        messages=[AIMessage(content=report)],
+        run_status=status,
+        recovery_events=events,
+    )
+
+
+def _finish_without_evidence(
+    state: WriterState,
+    events: list[RecoveryEvent],
+    *,
+    category: ErrorCategory | None = None,
+) -> _FinalReportUpdate:
+    """Distinguish clean empty searches from missing evidence after a failure."""
+    history = state.get("recovery_events", [])
+    disrupted = state.get("run_status") in ("partial", "failed") or any(
+        event.impact != "absorbed"
+        or (
+            event.stage in ("research", "supervision")
+            and event.action_taken not in ("fallback_model_used", "compacted_research_input")
+        )
+        for event in history
+    )
+    if not disrupted and category is None:
+        return _finish_report(build_empty_evidence_report(), state=state, events=events)
+    emit_recovery_event(
+        RecoveryEvent(
+            stage="writing",
+            node="write_report",
+            severity="error",
+            impact="fatal",
+            error_category=category or "zero_evidence",
+            action_taken="aborted_run",
+            message="No verified evidence was available for a grounded report.",
+        )
+    )
+    report = build_failure_summary_report([*history, *events], state.get("research_plan"))
+    return _finish_report(report, state=state, events=events, status="failed")
+
+
+def _classify_writer_failure(
+    exc: Exception, *, node: str, session_id: str, attempt: int = 1
+) -> ErrorCategory:
+    failure = classify_error(exc)
+    if failure.error_class in ("control", "contract", "internal"):
+        raise exc
+    logger.warning(
+        "node=%s session=%s category=%s attempt=%d",
+        node,
+        session_id,
+        failure.category,
+        attempt,
+        exc_info=True,
+    )
+    return failure.category
+
+
+def _record_writer_loss(*, node: str, category: ErrorCategory, action: str, message: str) -> None:
+    emit_recovery_event(
+        RecoveryEvent(
+            stage="writing",
+            node=node,
+            severity="warning",
+            impact="material",
+            error_category=category,
+            action_taken=action,
+            message=message,
+        )
+    )
+
+
+async def _draft_with_compaction(
+    model: Runnable[LanguageModelInput, AIMessage],
+    *,
+    config: RunnableConfig,
+    original: list[tuple[str, str]],
+    research_brief: str,
+    prompt_date: str,
+    target_language: str,
+) -> tuple[AIMessage, list[tuple[str, str]]]:
+    """Retry only a changed context, preserving the successful prefix for review."""
+    request = HumanMessage(content=WRITE_REPORT_USER_PROMPT.format(target_language=target_language))
+
+    async def draft(findings: Sequence[tuple[str, str]]) -> AIMessage:
+        prefix = _build_writer_prefix_messages(
+            findings,
+            research_brief=research_brief,
+            prompt_date=prompt_date,
+            target_language=target_language,
+        )
+        return await model.ainvoke([*prefix, request], config=config)
+
+    try:
+        return await draft(original), original
+    except (GraphBubbleUp, asyncio.CancelledError):
+        raise
+    except Exception as exc:
+        if classify_error(exc).error_class != "context_length":
+            raise
+        compact = compact_compressed_researches(original)
+        if compact == original:
+            raise
+        _classify_writer_failure(exc, node="write_report", session_id=get_session_id(config))
+        _record_writer_loss(
+            node="write_report",
+            category="context_length",
+            action="compacted_writer_input",
+            message="Shortened findings to fit the writing model's input limit.",
+        )
+        return await draft(compact), compact
+
+
 async def write_report(
     state: WriterState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> _DraftReportUpdate:
-    """Synthesize verified findings into a structured `Report` draft.
+) -> Command[Literal["review_report", "__end__"]]:
+    """Gate drafting on evidence, retry overflow once and compile findings on exhaustion.
 
-    Reads `research_brief`, optional `target_language` (defaulting to
-    `'English'`), and `compressed_researches` from `WriterState`, requiring
-    `configurable.thread_id` in `config` for session tagging. Invokes
-    `writer_llm_config` via `init_model` with static `_WRITER_TOOLS`
-    (`tool_choice="auto"`, `reject_tool_calls=True`) and the shared
-    `[WRITER_SYSTEM_PROMPT, WRITER_CONTEXT_USER_PROMPT]` prefix so
-    `review_report` reuses the cached KV prefix while the draft streams as
-    plain Markdown with `[source_id]` hex citations, then parses it
-    deterministically into `Report` via `_parse_report`.
-
-    Returns:
-        Partial state update setting `draft_report` (validated via
-        `ValidatedLastValue`).
+    Load the session sources before drafting so every exit has the same citation
+    scope. Only a successful draft proceeds to review.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
+    node = "write_report"
+    emit_progress_event(stage="writing", node=node, message="Checking research evidence.")
+    original = state["compressed_researches"]
+    with collect_recovery_events() as events:
+        source_ids = extract_evidence_source_ids(original)
+        if not source_ids:
+            return Command(goto="__end__", update=_finish_without_evidence(state, events))
+        if runtime.store is None:
+            raise ContractViolationError("Runtime store is not available.")
+        try:
+            sources = await get_sources_by_ids(
+                runtime.store,
+                session_id=session_id,
+                source_ids=source_ids,
+            )
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            category = _classify_writer_failure(exc, node=node, session_id=session_id)
+            return Command(
+                goto="__end__", update=_finish_without_evidence(state, events, category=category)
+            )
+        if not sources:
+            return Command(
+                goto="__end__",
+                update=_finish_without_evidence(state, events, category="zero_evidence"),
+            )
 
-    model = init_model(
-        llm_config=configuration.writer_llm_config,
-        session_id=session_id,
-        tools=_WRITER_TOOLS,
-        tool_choice="auto",
-        reject_tool_calls=True,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+        try:
+            model = init_model(
+                llm_config=configuration.writer_llm_config,
+                session_id=session_id,
+                tools=_WRITER_TOOLS,
+                tool_choice="auto",
+                reject_tool_calls=True,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                recovery_context=("writing", node),
+            )
+            ai_message, findings = await _draft_with_compaction(
+                model,
+                config=config,
+                original=original,
+                research_brief=state["research_brief"],
+                prompt_date=configuration.today_str,
+                target_language=_resolve_target_language(state),
+            )
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            attempt = (
+                2 if any(event.action_taken == "compacted_writer_input" for event in events) else 1
+            )
+            category = _classify_writer_failure(
+                exc, node=node, session_id=session_id, attempt=attempt
+            )
+            _record_writer_loss(
+                node=node,
+                category=category,
+                action="compiled_findings_fallback",
+                message="Compiled verified findings because drafting was unavailable.",
+            )
+            report = build_compiled_fallback_report(
+                state["research_brief"], compressed_researches=original, sources_by_id=sources
+            )
+            return Command(
+                goto="__end__", update=_finish_report(report, state=state, events=events)
+            )
+
+    return Command(
+        goto="review_report",
+        update={
+            "draft_report": _parse_report(ai_message.text),
+            "allowed_sources_by_id": sources,
+            "recovery_events": events,
+            "run_status": "partial" if findings is not original else "completed",
+            **({"compacted_findings": findings} if findings is not original else {}),
+        },
     )
-
-    target_language = _resolve_target_language(state)
-    messages: list[BaseMessage] = [
-        *_build_writer_prefix_messages(
-            state,
-            prompt_date=configuration.today_str,
-            target_language=target_language,
-        ),
-        HumanMessage(
-            content=WRITE_REPORT_USER_PROMPT.format(target_language=target_language),
-        ),
-    ]
-    ai_message = await model.ainvoke(messages, config=config)
-
-    return {"draft_report": _parse_report(ai_message.text)}
 
 
 async def review_report(
     state: WriterState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> _ReviewedReportUpdate:
-    """Audit `draft_report`, apply sparse patches deterministically, and finalize citations.
+) -> _FinalReportUpdate:
+    """Apply a sparse patch or retain the draft on operational review failure.
 
-    Reads `draft_report`, `research_brief`, optional `target_language`
-    (defaulting to `'English'`), and `compressed_researches` from `WriterState`,
-    requiring `runtime.store` and `configurable.thread_id`.
-    Loads allowed sources scoped to `<findings>` from `runtime.store`, runs
-    deterministic citation pre-checks (`<citation_issues>`) on `draft_report`,
-    invokes `report_reviewer_llm_config` via `init_tool_structured_model` with
-    the identical static `_WRITER_TOOLS` (`tool_choice="auto"`) and shared
-    `[WRITER_SYSTEM_PROMPT, WRITER_CONTEXT_USER_PROMPT]` prefix as
-    `write_report` to emit `ReportReview`, applies returned patches via
-    `_apply_report_review`, renders Markdown via `_render_report`, logs any
-    remaining unknown/out-of-scope IDs, and formats numbered citations and the
-    `## Sources` bibliography via `format_report_citations`.
-
-    Returns:
-        Partial state update setting the patched `draft_report`, finalized
-        `final_report`, and a single `AIMessage` appended to `messages` (via
-        `add_messages`).
-
-    Raises:
-        ValueError: If `runtime.store` is `None` or `configurable.thread_id`
-            is missing.
+    Both paths remove manual bibliographies, scope citations to stored sources,
+    and return the final report as one assistant message.
     """
-    if runtime.store is None:
-        raise ValueError("Runtime store is not available.")
-
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
+    node = "review_report"
+    emit_progress_event(
+        stage="writing", node=node, message="Reviewing the draft and checking citations."
+    )
     draft_report = state["draft_report"]
-
-    allowed_ids = extract_findings_source_ids(state["compressed_researches"])
-    allowed_sources_by_id = await get_sources_by_ids(
-        runtime.store,
-        session_id=session_id,
-        source_ids=allowed_ids,
-    )
-    citation_issues = find_citation_issues(draft_report, set(allowed_sources_by_id))
+    sources = state["allowed_sources_by_id"]
+    citation_issues = find_citation_issues(draft_report, set(sources))
     report_message = _build_review_report_message(draft_report, citation_issues)
-
-    model = init_tool_structured_model(
-        configuration.report_reviewer_llm_config,
-        output_schema=ReportReview,
-        tools=_WRITER_TOOLS,
-        session_id=session_id,
-        max_retries=configuration.max_structured_output_retries,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-    )
-
     target_language = _resolve_target_language(state)
-    messages: list[BaseMessage] = [
+    messages = [
         *_build_writer_prefix_messages(
-            state,
+            state.get("compacted_findings", state["compressed_researches"]),
+            research_brief=state["research_brief"],
             prompt_date=configuration.today_str,
             target_language=target_language,
         ),
         HumanMessage(
             content=REVIEW_REPORT_USER_PROMPT.format(
-                report=report_message,
-                target_language=target_language,
-            ),
+                report=report_message, target_language=target_language
+            )
         ),
     ]
-    review = await model.ainvoke(messages, config=config)
+    with collect_recovery_events() as events:
+        try:
+            model = init_tool_structured_model(
+                configuration.report_reviewer_llm_config,
+                output_schema=ReportReview,
+                tools=_WRITER_TOOLS,
+                session_id=session_id,
+                max_retries=configuration.max_structured_output_retries,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                recovery_context=("writing", node),
+            )
+            review = await model.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            category = _classify_writer_failure(exc, node=node, session_id=session_id)
+            _record_writer_loss(
+                node=node,
+                category=category,
+                action="bypass_report_review",
+                message="Automated review was unavailable. Citations were formatted automatically.",
+            )
+        else:
+            draft_report = _apply_report_review(draft_report, review)
 
-    reviewed_report = remove_sources_sections(_apply_report_review(draft_report, review))
+    reviewed_report = remove_sources_sections(draft_report)
     rendered_report = _render_report(reviewed_report)
-
     report_source_ids = extract_source_ids(rendered_report)
-    unknown_source_ids = [
-        source_id for source_id in report_source_ids if source_id not in allowed_sources_by_id
-    ]
+    unknown_source_ids = [source_id for source_id in report_source_ids if source_id not in sources]
     if unknown_source_ids:
         logger.warning(
-            "Unknown or out-of-scope source IDs found in the report: %s.",
-            unknown_source_ids,
+            "Unknown or out-of-scope source IDs found in the report: %s.", unknown_source_ids
         )
-
     formatted_report = format_report_citations(
-        rendered_report,
-        report_source_ids=report_source_ids,
-        sources_by_id=allowed_sources_by_id,
+        rendered_report, report_source_ids=report_source_ids, sources_by_id=sources
     )
-
-    return {
-        "draft_report": reviewed_report,
-        "final_report": formatted_report,
-        "messages": [AIMessage(content=formatted_report)],
-    }
+    update = _finish_report(formatted_report, state=state, events=events)
+    update["draft_report"] = reviewed_report
+    return update
 
 
 def build_writer_graph(
@@ -438,13 +606,12 @@ def build_writer_graph(
     """Compile the single-pass writer `StateGraph` (`WriterInputState` -> `WriterOutputState`).
 
     Uses `WriterState` internally with `Configuration` as `context_schema`.
-    Fixed edges connect `START -> write_report`, `write_report -> review_report`,
-    and `review_report -> END`.
+    Drafts proceed to review. Empty results and compiled reports terminate directly.
 
     `checkpointer` may be `None` when invoked as a sub-agent or in LangGraph
     Studio. Although `store` defaults to `None` for Studio/sub-agent wiring, a
     `BaseStore` must be provided at compile time or via the parent runtime
-    because `review_report` requires `runtime.store` for source lookups.
+    because `write_report` requires `runtime.store` for source lookups.
 
     Args:
         checkpointer: Checkpointer for graph state persistence, or `None`.
@@ -472,7 +639,6 @@ def build_writer_graph(
     builder.add_node("review_report", review_report)  # pyrefly: ignore [bad-argument-type]
 
     builder.add_edge(START, "write_report")
-    builder.add_edge("write_report", "review_report")
     builder.add_edge("review_report", END)
 
     return builder.compile(checkpointer=checkpointer, store=store)

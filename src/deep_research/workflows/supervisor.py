@@ -24,8 +24,8 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command, Send
 from pydantic import BaseModel, ValidationError
 
-from deep_research.citations import extract_findings_source_ids
 from deep_research.configuration import Configuration, get_session_id
+from deep_research.fallback_report import has_verified_findings
 from deep_research.formatting import research_plan_to_xml
 from deep_research.models import init_model
 from deep_research.plan_updates import (
@@ -538,7 +538,7 @@ def _recover_supervision(
     _audit_coverage(
         state["research_plan"], events=state.get("recovery_events", []), node="supervise_research"
     )
-    has_evidence = bool(extract_findings_source_ids(state.get("compressed_researches", [])))
+    has_evidence = has_verified_findings(state.get("compressed_researches", []))
     emit_recovery_event(
         RecoveryEvent(
             stage="supervision",
