@@ -1,5 +1,6 @@
 """Supervisor workflow for coordinating research delegation, replanning, and plan progress."""
 
+import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from logging import Logger
@@ -15,6 +16,7 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.constants import START
+from langgraph.errors import GraphBubbleUp
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
@@ -22,6 +24,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command, Send
 from pydantic import BaseModel, ValidationError
 
+from deep_research.citations import extract_findings_source_ids
 from deep_research.configuration import Configuration, get_session_id
 from deep_research.formatting import research_plan_to_xml
 from deep_research.models import init_model
@@ -37,10 +40,18 @@ from deep_research.prompts.supervisor import (
     SUPERVISOR_SYSTEM_PROMPT,
     SUPERVISOR_USER_PROMPT,
 )
-from deep_research.schemas.research_plan import ResearchPlan
+from deep_research.recovery import (
+    classify_error,
+    collect_recovery_events,
+    emit_progress_event,
+    emit_recovery_event,
+    scope_research_task,
+)
+from deep_research.schemas.recovery import ErrorCategory, RecoveryEvent, RunStatus
+from deep_research.schemas.research_plan import ResearchPlan, TaskStatus
 from deep_research.schemas.researcher import ResearchSection
 from deep_research.schemas.sources import StoredSource
-from deep_research.state.researcher import ResearcherInputState
+from deep_research.state.researcher import ResearcherInputState, ResearcherOutputState
 from deep_research.state.supervisor import (
     SupervisorInputState,
     SupervisorOutputState,
@@ -55,6 +66,7 @@ from deep_research.workflows.researcher import build_researcher_graph
 
 logger: Logger = logging.getLogger(__name__)
 
+_ISOLATED_ACTION: Final = "researcher_isolated"
 _CONDUCT_RESEARCH_TOOL_NAME: Final[str] = ConductResearch.__name__
 _UPDATE_PLAN_TOOL_NAME: Final[str] = UpdateResearchPlan.__name__
 _RESEARCH_COMPLETE_TOOL_NAME: Final[str] = ResearchComplete.__name__
@@ -76,6 +88,18 @@ class _ResearchTaskInput(TypedDict):
     prerequisite_context: str
     tool_call_id: str
     tool_name: str
+
+
+class _SupervisionExit(TypedDict):
+    run_status: RunStatus
+    recovery_events: list[RecoveryEvent]
+
+
+class _ResearcherUpdate(TypedDict, total=False):
+    supervisor_messages: list[ToolMessage]
+    compressed_researches: list[tuple[str, str]]
+    run_status: RunStatus
+    recovery_events: list[RecoveryEvent]
 
 
 class _SplitToolCalls(NamedTuple):
@@ -464,6 +488,75 @@ def _format_verified_research(
     return "\n\n".join(parts)
 
 
+def _audit_coverage(
+    plan: ResearchPlan, *, events: Sequence[RecoveryEvent], node: str
+) -> _SupervisionExit:
+    """Escalate each unresolved task once, even after several failed attempts."""
+    failures_by_id = {
+        event.task_id: event for event in events if event.action_taken == _ISOLATED_ACTION
+    }
+    uncovered = [
+        emit_recovery_event(
+            RecoveryEvent(
+                stage="supervision",
+                node=node,
+                task_id=task.id,
+                severity="warning",
+                impact="material",
+                error_category=failures_by_id[task.id].error_category,
+                action_taken="incomplete_failed_tasks",
+                message=f"Research task {task.id} remained incomplete after a researcher failure.",
+            )
+        )
+        for task in plan.tasks
+        if task.id in failures_by_id and task.status != TaskStatus.COMPLETED
+    ]
+    return _SupervisionExit(
+        run_status="partial" if uncovered else "completed", recovery_events=uncovered
+    )
+
+
+def _recover_supervision(
+    state: SupervisorState,
+    *,
+    exc: Exception,
+    session_id: str,
+    events: list[RecoveryEvent],
+) -> _SupervisionExit:
+    """Salvage only cited evidence. Empty search observations cannot support a report."""
+    failure = classify_error(exc)
+    if failure.error_class in ("control", "contract", "internal"):
+        raise exc
+    logger.warning(
+        "node=supervise_research session=%s category=%s iteration=%d",
+        session_id,
+        failure.category,
+        state.get("supervisor_iterations", 0) + 1,
+        exc_info=True,
+    )
+    # The active collector includes both coverage warnings and the terminal event.
+    _audit_coverage(
+        state["research_plan"], events=state.get("recovery_events", []), node="supervise_research"
+    )
+    has_evidence = bool(extract_findings_source_ids(state.get("compressed_researches", [])))
+    emit_recovery_event(
+        RecoveryEvent(
+            stage="supervision",
+            node="supervise_research",
+            severity="warning" if has_evidence else "error",
+            impact="material" if has_evidence else "fatal",
+            error_category=failure.category,
+            action_taken="early_exit_to_writer" if has_evidence else "aborted_run",
+            message="Supervision ended early. Previously verified findings were retained."
+            if has_evidence
+            else "Supervision failed before any verified findings were available.",
+        )
+    )
+    return _SupervisionExit(
+        run_status="partial" if has_evidence else "failed", recovery_events=events
+    )
+
+
 async def supervise_research(
     state: SupervisorState,
     config: RunnableConfig,
@@ -492,7 +585,8 @@ async def supervise_research(
         tools: Pydantic tool schemas bound to the supervisor model.
 
     Returns:
-        A `Command` routing to `END` at the iteration limit, or to
+        A `Command` routing to `END` at the iteration limit or after an
+        operational failure (partial with evidence, failed without it), or to
         `delegate_research` with the updated `supervisor_messages`, incremented
         `supervisor_iterations`, and `previous_research_plan` snapshot.
 
@@ -505,13 +599,15 @@ async def supervise_research(
 
     current_iteration = state.get("supervisor_iterations", 0)
     if current_iteration >= configuration.max_supervisor_iterations:
-        return Command(goto="__end__")
+        coverage = _audit_coverage(
+            state["research_plan"],
+            events=state.get("recovery_events", []),
+            node="supervise_research",
+        )
+        return Command(goto="__end__", update=coverage)
 
-    model_with_tools = init_model(
-        llm_config=configuration.supervisor_llm_config,
-        session_id=session_id,
-        tools=tools,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+    emit_progress_event(
+        stage="supervision", node="supervise_research", message="Assessing research coverage."
     )
     system_message = SystemMessage(
         content=SUPERVISOR_SYSTEM_PROMPT.format(
@@ -527,7 +623,23 @@ async def supervise_research(
         max_added_tasks=configuration.max_added_plan_tasks,
     )
 
-    ai_message = await model_with_tools.ainvoke(messages, config=config)
+    with collect_recovery_events() as events:
+        try:
+            model_with_tools = init_model(
+                llm_config=configuration.supervisor_llm_config,
+                session_id=session_id,
+                tools=tools,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                recovery_context=("supervision", "supervise_research"),
+            )
+            ai_message = await model_with_tools.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            outcome = _recover_supervision(state, exc=exc, session_id=session_id, events=events)
+            return Command(goto="__end__", update=outcome)
+
     updated_messages = (
         [message_to_persist, ai_message] if message_to_persist is not None else [ai_message]
     )
@@ -536,6 +648,7 @@ async def supervise_research(
         goto="delegate_research",
         update={
             "supervisor_messages": updated_messages,
+            "recovery_events": events,
             "supervisor_iterations": current_iteration + 1,
             "previous_research_plan": state["research_plan"],
         },
@@ -571,6 +684,9 @@ async def delegate_research(
     Raises:
         ValueError: If the trailing message in `supervisor_messages` is not an `AIMessage`.
     """
+    emit_progress_event(
+        stage="supervision", node="delegate_research", message="Checking research assignments."
+    )
     last_message = state["supervisor_messages"][-1]
     if not isinstance(last_message, AIMessage):
         raise ValueError("Expected an AIMessage before supervisor tool execution.")
@@ -585,7 +701,12 @@ async def delegate_research(
                 "Supervisor returned no tool calls at max_supervisor_iterations=%d; ending.",
                 configuration.max_supervisor_iterations,
             )
-            return Command(goto="__end__")
+            coverage = _audit_coverage(
+                state["research_plan"],
+                events=state.get("recovery_events", []),
+                node="delegate_research",
+            )
+            return Command(goto="__end__", update=coverage)
 
         logger.warning(
             "Supervisor returned no tool calls; prompting to invoke a tool or ResearchComplete."
@@ -608,9 +729,13 @@ async def delegate_research(
     tool_messages.extend(_build_unknown_tool_messages(calls.unknown_calls))
 
     if calls.has_research_complete:
+        coverage = _audit_coverage(
+            research_plan, events=state.get("recovery_events", []), node="delegate_research"
+        )
         return Command(
             goto="__end__",
             update={
+                **coverage,
                 "research_plan": research_plan,
                 "added_plan_tasks": added_plan_tasks,
             },
@@ -644,67 +769,133 @@ async def delegate_research(
     )
 
 
-async def run_researcher(
-    task_input: _ResearchTaskInput,
-    config: RunnableConfig,
+def _isolate_researcher(
+    task: _ResearchTaskInput,
     *,
-    # Any: Compiled researcher subgraph returns an untyped LangGraph output dict.
-    researcher_graph: Runnable[ResearcherInputState, dict[str, Any]],
-) -> dict[str, object]:
-    """Execute a single delegated research task via `researcher_graph`.
-
-    Invoked per `Send` from `delegate_research` with `task_input`, forwarding `config`
-    so runtime configuration and `BaseStore` propagate to the subgraph. Requires
-    `verified_sections` and `sources_by_id` in the subgraph output. Renders the
-    same findings with inline citations and a bibliography for the writer, and
-    without either for the supervisor's task-prefixed observation.
-
-    Because `compressed_researches` uses `operator.add` and `supervisor_messages` uses
-    `add_messages`, only the single `(research_topic, writer_research)` tuple and
-    matching `ToolMessage` for `task_input["tool_call_id"]` are returned.
-
-    Args:
-        task_input: Per-task delegation payload from `delegate_research`.
-        config: LangChain runnable configuration forwarded to the subgraph.
-        researcher_graph: Compiled researcher subgraph runnable.
-
-    Returns:
-        A partial state update appending cited Markdown to `compressed_researches`
-        and the citation-free `ToolMessage` observation to `supervisor_messages`.
-    """
-    message = _format_researcher_message(
-        task_input["research_topic"],
-        task_input["prerequisite_context"],
+    category: ErrorCategory,
+    events: Sequence[RecoveryEvent],
+) -> _ResearcherUpdate:
+    """Allow another attempt without merging a branch failure into run status."""
+    circuit_open = category == "circuit_open" or any(
+        event.action_taken == "circuit_breaker_opened" or event.error_category == "circuit_open"
+        for event in events
     )
-    researcher_input = ResearcherInputState(
-        researcher_messages=[HumanMessage(content=message)],
-        research_topic=task_input["research_topic"],
+    reason = f"Research task {task['task_id']} failed ({category})."
+    if circuit_open:
+        reason += " Dependency circuit open. Avoid repeating this request."
+    event = emit_recovery_event(
+        RecoveryEvent(
+            stage="supervision",
+            node="run_researcher",
+            task_id=task["task_id"],
+            severity="warning",
+            impact="absorbed",
+            error_category=category,
+            action_taken=_ISOLATED_ACTION,
+            message=reason,
+        )
     )
-    output = await researcher_graph.ainvoke(researcher_input, config=config)
+    return _ResearcherUpdate(
+        supervisor_messages=[
+            ToolMessage(
+                content=event.message,
+                name=task["tool_name"],
+                tool_call_id=task["tool_call_id"],
+                status="error",
+            )
+        ],
+        recovery_events=[*events, event],
+    )
 
+
+def _render_researcher_output(
+    task: _ResearchTaskInput, output: ResearcherOutputState
+) -> _ResearcherUpdate:
+    """Keep failed attempts out of writer input and validate citations on successful ones."""
+    events = output.get("recovery_events", [])
+    if output.get("research_failed"):
+        return _isolate_researcher(
+            task, category=output.get("failure_category", "internal"), events=events
+        )
     writer_research = _format_verified_research(
         sections=output["verified_sections"],
         sources_by_id=output["sources_by_id"],
     )
+    if writer_research == _EMPTY_FINDINGS_MARKDOWN:
+        search_error = next(
+            (
+                event
+                for event in events
+                if event.action_taken in ("search_failed", "skipped_failed_source")
+            ),
+            None,
+        )
+        if search_error is not None:
+            return _isolate_researcher(task, category=search_error.error_category, events=events)
+
     supervisor_findings = _format_verified_research(
         sections=output["verified_sections"],
         sources_by_id=output["sources_by_id"],
         include_citations=False,
         include_sources=False,
     )
-
-    return {
-        "compressed_researches": [
-            (researcher_input["research_topic"], writer_research),
-        ],
-        "supervisor_messages": [
+    return _ResearcherUpdate(
+        compressed_researches=[(task["research_topic"], writer_research)],
+        supervisor_messages=[
             ToolMessage(
-                content=f"## Task `{task_input['task_id']}`\n\n{supervisor_findings}",
-                name=task_input["tool_name"],
-                tool_call_id=task_input["tool_call_id"],
+                content=f"## Task `{task['task_id']}`\n\n{supervisor_findings}",
+                name=task["tool_name"],
+                tool_call_id=task["tool_call_id"],
             )
         ],
-    }
+        run_status=output.get("run_status", "completed"),
+        recovery_events=events,
+    )
+
+
+async def run_researcher(
+    task_input: _ResearchTaskInput,
+    config: RunnableConfig,
+    *,
+    researcher_graph: Runnable[ResearcherInputState, ResearcherOutputState],
+) -> _ResearcherUpdate:
+    """Isolate a single Send branch, preserving sibling results and control signals.
+
+    Task-local failures return paired error observations. Only successful
+    attempts contribute findings and status to the parallel reducers.
+    """
+    session_id = get_session_id(config)
+    with scope_research_task(task_input["task_id"]) as branch_events:
+        emit_progress_event(
+            stage="supervision", node="run_researcher", message="Researching an assigned task."
+        )
+        try:
+            message = _format_researcher_message(
+                task_input["research_topic"],
+                task_input["prerequisite_context"],
+            )
+            researcher_input = ResearcherInputState(
+                researcher_messages=[HumanMessage(content=message)],
+                research_topic=task_input["research_topic"],
+            )
+            output = await researcher_graph.ainvoke(researcher_input, config=config)
+            return _render_researcher_output(task_input, output)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            failure = classify_error(exc)
+            if failure.error_class in ("control", "contract"):
+                raise
+            logger.warning(
+                "node=run_researcher session=%s task=%s category=%s attempt=1",
+                session_id,
+                task_input["task_id"],
+                failure.category,
+                exc_info=True,
+            )
+            return _isolate_researcher(
+                task_input, category=failure.category, events=tuple(branch_events)
+            )
 
 
 def build_supervisor_graph(
@@ -744,7 +935,7 @@ def build_supervisor_graph(
     async def run_researcher_node(
         task_input: _ResearchTaskInput,
         config: RunnableConfig,
-    ) -> dict[str, object]:
+    ) -> _ResearcherUpdate:
         return await run_researcher(task_input, config, researcher_graph=researcher_graph)
 
     # Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.

@@ -96,6 +96,9 @@ _MISSING_API_KEY_INDICATORS: Final[tuple[str, ...]] = (
     "no api key",
 )
 
+_RESEARCH_TASK: ContextVar[tuple[str, list[RecoveryEvent]] | None] = ContextVar(
+    "research_task", default=None
+)
 _ACTIVE_RECOVERY_EVENTS: ContextVar[list[RecoveryEvent] | None] = ContextVar(
     "active_recovery_events",
     default=None,
@@ -657,6 +660,17 @@ def _write_custom_stream_event(
 
 
 @contextmanager
+def scope_research_task(task_id: str) -> Generator[list[RecoveryEvent]]:
+    """Tag nested events and retain them if a branch exits without returning state."""
+    events: list[RecoveryEvent] = []
+    token = _RESEARCH_TASK.set((task_id, events))
+    try:
+        yield events
+    finally:
+        _RESEARCH_TASK.reset(token)
+
+
+@contextmanager
 def collect_recovery_events() -> Generator[list[RecoveryEvent]]:
     """Collect `RecoveryEvent`s emitted inside the active async task or block.
 
@@ -674,6 +688,11 @@ def collect_recovery_events() -> Generator[list[RecoveryEvent]]:
 
 def emit_recovery_event(event: RecoveryEvent) -> RecoveryEvent:
     """Record `event` in the active collector (if any) and emit a custom stream event."""
+    if task := _RESEARCH_TASK.get():
+        task_id, task_events = task
+        if event.task_id is None:
+            event = event.with_updates(task_id=task_id)
+        task_events.append(event)
     collector = _ACTIVE_RECOVERY_EVENTS.get()
     if collector is not None:
         collector.append(event)
@@ -701,6 +720,8 @@ def emit_progress_event(
         "node": node,
         "message": message,
     }
+    if task_id is None and (task := _RESEARCH_TASK.get()):
+        task_id = task[0]
     if task_id is not None:
         payload["task_id"] = task_id
 

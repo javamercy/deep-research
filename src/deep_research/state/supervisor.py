@@ -6,7 +6,12 @@ from typing import Annotated, NotRequired, TypedDict
 from langchain_core.messages import BaseMessage
 from langgraph.graph import add_messages
 
-from deep_research.state.base import CompressedResearches, ValidatedResearchPlan
+from deep_research.state.base import (
+    CompressedResearches,
+    RecoveryEvents,
+    RunStatusChannel,
+    ValidatedResearchPlan,
+)
 
 
 class SupervisorInputState(TypedDict):
@@ -24,7 +29,14 @@ class SupervisorInputState(TypedDict):
     research_plan: ValidatedResearchPlan
 
 
-class SupervisorState(TypedDict):
+class _SupervisionRecovery(TypedDict):
+    """Merge branch events by ID and escalate status only for lasting losses."""
+
+    run_status: NotRequired[RunStatusChannel]
+    recovery_events: NotRequired[RecoveryEvents]
+
+
+class SupervisorState(_SupervisionRecovery):
     """Internal state for `supervisor_graph` coordinating parallel researchers.
 
     Attributes:
@@ -57,8 +69,8 @@ class SupervisorState(TypedDict):
     previous_research_plan: NotRequired[ValidatedResearchPlan]
 
 
-class SupervisorOutputState(TypedDict):
-    """Output schema emitted by `supervisor_graph` after `ResearchComplete` or max iterations.
+class SupervisorOutputState(_SupervisionRecovery):
+    """Final plan, evidence and recovery outcome on every supervisor exit.
 
     Attributes:
         research_plan: Final `ResearchPlan` reflecting all status updates,
