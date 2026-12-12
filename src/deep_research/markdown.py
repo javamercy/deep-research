@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 from markdown_it import MarkdownIt
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from markdown_it.token import Token
 
 _COMMONMARK_PARSER: Final[MarkdownIt] = MarkdownIt("commonmark")
+_PARAGRAPH_BREAK: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n")
 _CODE_BLOCK_TOKEN_TYPES: Final[frozenset[str]] = frozenset({"fence", "code_block"})
 _TITLE_HEADING_LEVEL: Final[int] = 1
 _MAJOR_HEADING_MAX_LEVEL: Final[int] = 2
@@ -86,8 +88,8 @@ def _split_inline_code(text: str) -> Iterator[tuple[bool, str]]:
             open_end += 1
         tick_count = open_end - index
 
-        paragraph_break = text.find("\n\n", open_end)
-        search_limit = length if paragraph_break == -1 else paragraph_break
+        paragraph_break = _PARAGRAPH_BREAK.search(text, open_end)
+        search_limit = paragraph_break.start() if paragraph_break else length
         close_end = _find_closing_backticks(
             text,
             start=open_end,

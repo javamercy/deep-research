@@ -281,3 +281,48 @@ async def test_stream_reports_review_bypass_without_credentials(
         "bypass_research_review",
     )
     assert "secret" not in str(chunks)
+
+
+async def test_searches_respect_per_turn_and_total_budgets(
+    *,
+    chat_models: ScriptedChatModels,
+    tavily_client: ScriptedTavilyClient,
+    run_config: RunnableConfig,
+) -> None:
+    """Enforce both researcher tool limits documented by Configuration."""
+    for query in ("first", "second", "third", "fourth", "fifth"):
+        tavily_client.script(query, [])
+    researcher = chat_models.script(
+        "researcher",
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"id": query, "name": "tavily_search", "args": {"query": query}}
+                for query in ("first", "second", "third")
+            ],
+        ),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"id": query, "name": "tavily_search", "args": {"query": query}}
+                for query in ("fourth", "fifth")
+            ],
+        ),
+    )
+    chat_models.script("summarization")
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(
+        _build_input(),
+        run_config,
+        context=build_configuration(
+            max_researcher_tool_calls_per_turn=2, max_researcher_tool_calls=3
+        ),
+    )
+
+    assert sorted(tavily_client.received_queries) == ["first", "fourth", "second"]
+    assert len(researcher.received_prompts) == 2
+    assert "<skipped>" in researcher.received_prompts[1][-1].text
+    assert 'remaining="1"' in researcher.received_prompts[1][-1].text
+    assert output["run_status"] == "completed"
+    assert output["verified_sections"] == []

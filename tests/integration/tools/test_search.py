@@ -1,13 +1,16 @@
 """Resilience of the `tavily_search` tool across store errors and open circuits.
 
 Spec: docs/exception-handling/spec.md §3.1, §4.3, §6.4.
+Spec: docs/architecture/decisions.html, normalized query cache.
 """
 
+import asyncio
 from typing import Any
 from xml.etree import ElementTree as ET
 
 import pytest
 from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import ToolRuntime
 from langgraph.store.memory import InMemoryStore
 from tavily.errors import UsageLimitExceededError
@@ -129,3 +132,49 @@ async def test_missing_store_raises_contract_violation_error(
 
     with pytest.raises(ContractViolationError):
         await tavily_search.coroutine(query="anything", runtime=runtime)
+
+
+@pytest.mark.parametrize(
+    ("second_query", "expected_calls", "expected_summaries"),
+    [
+        pytest.param("RAIL  fares", 1, ["Five euros", "Five euros"], id="same-query"),
+        pytest.param("rail times", 2, ["Five euros", "Hourly"], id="different-query"),
+    ],
+)
+async def test_parallel_searches_share_summaries_only_for_equivalent_queries(
+    chat_models: ScriptedChatModels,
+    tavily_client: ScriptedTavilyClient,
+    run_config: RunnableConfig,
+    second_query: str,
+    expected_calls: int,
+    expected_summaries: list[str],
+) -> None:
+    page = {
+        "url": "https://example.org/train",
+        "title": "Train service",
+        "content": "Rail fares and times",
+        "raw_content": "Tickets cost five euros. Trains leave hourly.",
+        "score": 0.9,
+    }
+    tavily_client.script("rail fares", [page])
+    tavily_client.script(second_query, [page])
+    summarizer = chat_models.script(
+        "summarization",
+        build_tool_response(ContentSummary(summary="Five euros", key_excerpts="five euros")),
+        build_tool_response(ContentSummary(summary="Hourly", key_excerpts="hourly")),
+    )
+    runtime = _build_runtime(run_config=run_config, store=InMemoryStore())
+
+    assert isinstance(tavily_search, StructuredTool)
+    assert tavily_search.coroutine is not None
+
+    responses = await asyncio.gather(
+        tavily_search.coroutine(query="rail fares", runtime=runtime),
+        tavily_search.coroutine(query=second_query, runtime=runtime),
+    )
+
+    assert len(summarizer.received_prompts) == expected_calls
+    assert (
+        sorted(ET.fromstring(xml).findtext("source/summary", "") for xml in responses)
+        == expected_summaries
+    )

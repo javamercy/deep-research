@@ -382,3 +382,49 @@ async def test_crash_after_salvage_keeps_prior_branch_events(
         ("east", "researcher_isolated"),
         ("east", "incomplete_failed_tasks"),
     ]
+
+
+async def test_dependent_assignment_waits_for_completed_prerequisite(
+    *, chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    """Enforce the prerequisite rule documented by ConductResearch."""
+    question = _build_input("timetable", "connections")
+    timetable, connections = question["research_plan"].tasks
+    question["research_plan"] = ResearchPlan(
+        tasks=[timetable, connections.with_updates(depends_on=["timetable"])]
+    )
+    assignment = ConductResearch(
+        task_id="connections",
+        research_topic="Check the onward evening connections from the main station.",
+        prerequisite_context="The last inbound train arrives at 19:40.",
+    )
+    mark_timetable_complete = UpdateResearchTask(
+        task_id="timetable",
+        status=TaskStatus.COMPLETED,
+        objective=None,
+        success_criteria=None,
+        depends_on=None,
+        reason=None,
+    )
+    supervisor = chat_models.script(
+        "supervisor",
+        build_tool_response(assignment),
+        build_tool_response(assignment, UpdateResearchPlan(updates=[mark_timetable_complete])),
+        _complete("connections"),
+    )
+    researcher = chat_models.script("researcher", AIMessage(content="Done"))
+    graph = build_supervisor_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(question, run_config, context=build_configuration())
+
+    (rejected,) = [
+        message for message in supervisor.received_prompts[1] if isinstance(message, ToolMessage)
+    ]
+    assert rejected.tool_call_id == "call_1"
+    assert rejected.status == "error"
+    assert "prerequisite" in rejected.text
+    assert "timetable" in rejected.text
+    (assignment_prompt,) = researcher.received_prompts
+    assert "The last inbound train arrives at 19:40." in assignment_prompt[-1].text
+    assert [task.status for task in output["research_plan"].tasks] == ["completed", "completed"]
+    assert output["run_status"] == "completed"
