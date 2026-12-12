@@ -1,10 +1,13 @@
-"""Provider-agnostic chat and structured-output model factories."""
+"""Provider-agnostic chat and structured-output model factories with selective resilience."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import random
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from weakref import WeakKeyDictionary
 
@@ -12,6 +15,18 @@ from langchain.chat_models import init_chat_model
 from langchain_core.runnables import Runnable, RunnableLambda
 
 from deep_research.concurrency import acquire_llm_slot
+from deep_research.recovery import (
+    CircuitOpenError,
+    ClassifiedError,
+    ContractViolationError,
+    OutputValidationError,
+    check_circuit,
+    classify_error,
+    emit_recovery_event,
+    record_circuit_failure,
+    record_circuit_success,
+)
+from deep_research.schemas.recovery import RecoveryEvent, RecoveryStage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
@@ -24,12 +39,20 @@ if TYPE_CHECKING:
 
     from deep_research.configuration import LLMModelConfig
 
+logger: logging.Logger = logging.getLogger(__name__)
+
 _MAX_MODEL_CACHE_SIZE: Final[int] = 32
 _MILLISECONDS_PER_SECOND: Final[int] = 1000
-# Outer `.with_retry` owns backoff sleeps outside the concurrency bulkhead, so SDK retries stay off.
+# Outer `_ResilientRunnable` owns backoff sleeps outside the concurrency bulkhead, so SDK retries stay off.
 _SDK_RETRIES_DISABLED: Final[int] = 0
 # `ChatGoogleGenerativeAI` counts total attempts, so `1` disables SDK retries.
 _GOOGLE_GENAI_SINGLE_ATTEMPT: Final[int] = 1
+_DEFAULT_CIRCUIT_BREAKER_THRESHOLD: Final[int] = 3
+_DEFAULT_RECOVERY_CONTEXT: Final[tuple[RecoveryStage, str]] = ("research", "llm_call")
+_LLM_RETRY_INITIAL_DELAY_SECONDS: Final[float] = 0.5
+_LLM_RETRY_MAX_DELAY_SECONDS: Final[float] = 8.0
+_LLM_RETRY_JITTER_SECONDS: Final[float] = 0.5
+_IMMEDIATE_PROPAGATE_CLASSES: Final[frozenset[str]] = frozenset({"control", "contract", "internal"})
 
 _LOOP_MODEL_CACHES: WeakKeyDictionary[
     asyncio.AbstractEventLoop,
@@ -37,24 +60,104 @@ _LOOP_MODEL_CACHES: WeakKeyDictionary[
 ] = WeakKeyDictionary()
 
 
-class _ConcurrencyLimitedRunnable[InputT, OutputT](Runnable[InputT, OutputT]):
-    """Runnable wrapper that acquires an LLM bulkhead slot per async attempt."""
+@dataclass(frozen=True, slots=True)
+class _CandidateRunnable[InputT, OutputT]:
+    """Single configured model candidate in a primary-plus-fallbacks chain."""
+
+    provider: str
+    model_id: str
+    runnable: Runnable[InputT, OutputT]
+    attempts: int
+
+
+def _compute_llm_retry_delay_seconds(
+    attempt: int,
+    *,
+    retry_after_seconds: float | None,
+) -> float:
+    """Return the retry delay in seconds, honoring `retry_after_seconds` when present."""
+    if retry_after_seconds is not None:
+        return retry_after_seconds
+
+    base_delay = min(
+        _LLM_RETRY_MAX_DELAY_SECONDS,
+        _LLM_RETRY_INITIAL_DELAY_SECONDS * (2 ** (attempt - 1)),
+    )
+    return base_delay + random.uniform(0.0, _LLM_RETRY_JITTER_SECONDS)
+
+
+def _emit_circuit_opened_event(
+    *,
+    recovery_context: tuple[RecoveryStage, str],
+    dependency_key: str,
+    classified: ClassifiedError,
+) -> None:
+    """Emit a single absorbed `RecoveryEvent` when a provider circuit opens."""
+    stage, node = recovery_context
+    emit_recovery_event(
+        RecoveryEvent(
+            stage=stage,
+            node=node,
+            severity="warning",
+            impact="absorbed",
+            error_category=classified.category,
+            action_taken="circuit_breaker_opened",
+            message=(
+                f"Opened session circuit breaker for {dependency_key}: "
+                f"{classified.sanitized_message}"
+            ),
+        )
+    )
+
+
+def _emit_fallback_used_event(
+    *,
+    recovery_context: tuple[RecoveryStage, str],
+    primary: _CandidateRunnable[Any, Any],  # Any: metadata-only inspection of generic candidate.
+    selected: _CandidateRunnable[Any, Any],  # Any: metadata-only inspection of generic candidate.
+    primary_failure: ClassifiedError | None,
+) -> None:
+    """Emit an absorbed `RecoveryEvent` when a fallback model recovers a call."""
+    stage, node = recovery_context
+    category = primary_failure.category if primary_failure is not None else "provider_5xx"
+    emit_recovery_event(
+        RecoveryEvent(
+            stage=stage,
+            node=node,
+            severity="warning",
+            impact="absorbed",
+            error_category=category,
+            action_taken="fallback_model_used",
+            message=(
+                f"Switched from {primary.provider}:{primary.model_id} to fallback "
+                f"{selected.provider}:{selected.model_id} after {category} error."
+            ),
+        )
+    )
+
+
+class _ResilientRunnable[InputT, OutputT](Runnable[InputT, OutputT]):
+    """Runnable wrapper owning selective retries, bulkheads, fallbacks, and circuit breakers."""
 
     def __init__(
         self,
-        bound: Runnable[InputT, OutputT],
+        candidates: tuple[_CandidateRunnable[InputT, OutputT], ...],
         *,
         session_id: str | None = None,
         max_concurrent_llm_calls: int | None = None,
         max_concurrent_summarizations: int | None = None,
         is_summarization: bool = False,
+        circuit_breaker_failure_threshold: int = _DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+        recovery_context: tuple[RecoveryStage, str] = _DEFAULT_RECOVERY_CONTEXT,
     ) -> None:
         super().__init__()
-        self._bound = bound
+        self._candidates = candidates
         self._session_id = session_id
         self._max_concurrent_llm_calls = max_concurrent_llm_calls
         self._max_concurrent_summarizations = max_concurrent_summarizations
         self._is_summarization = is_summarization
+        self._circuit_breaker_failure_threshold = circuit_breaker_failure_threshold
+        self._recovery_context = recovery_context
 
     def invoke(
         self,
@@ -62,8 +165,8 @@ class _ConcurrencyLimitedRunnable[InputT, OutputT](Runnable[InputT, OutputT]):
         config: RunnableConfig | None = None,
         **kwargs: Any,  # Any: matches LangChain `Runnable.invoke` keyword forwarding.
     ) -> OutputT:
-        """Delegate synchronous calls directly to the bound runnable."""
-        return self._bound.invoke(input, config=config, **kwargs)
+        """Delegate synchronous calls directly to the primary candidate runnable."""
+        return self._candidates[0].runnable.invoke(input, config=config, **kwargs)
 
     async def ainvoke(
         self,
@@ -71,14 +174,83 @@ class _ConcurrencyLimitedRunnable[InputT, OutputT](Runnable[InputT, OutputT]):
         config: RunnableConfig | None = None,
         **kwargs: Any,  # Any: matches LangChain `Runnable.ainvoke` keyword forwarding.
     ) -> OutputT:
-        """Acquire an LLM concurrency slot for the duration of one async call."""
-        async with acquire_llm_slot(
-            session_id=self._session_id,
-            max_concurrent_llm_calls=self._max_concurrent_llm_calls,
-            max_concurrent_summarizations=self._max_concurrent_summarizations,
-            is_summarization=self._is_summarization,
-        ):
-            return await self._bound.ainvoke(input, config=config, **kwargs)
+        """Execute candidates with bulkhead slots, selective retries, and session circuit checks."""
+        last_error: BaseException | None = None
+        primary_failure: ClassifiedError | None = None
+
+        for candidate_index, candidate in enumerate(self._candidates):
+            dependency_key = f"llm:{candidate.provider}"
+            try:
+                check_circuit(self._session_id, dependency_key)
+            except CircuitOpenError as exc:
+                last_error = exc
+                if primary_failure is None:
+                    primary_failure = classify_error(exc)
+                continue
+
+            total_attempts = max(1, candidate.attempts)
+            for attempt in range(1, total_attempts + 1):
+                try:
+                    async with acquire_llm_slot(
+                        session_id=self._session_id,
+                        max_concurrent_llm_calls=self._max_concurrent_llm_calls,
+                        max_concurrent_summarizations=self._max_concurrent_summarizations,
+                        is_summarization=self._is_summarization,
+                    ):
+                        output = await candidate.runnable.ainvoke(input, config=config, **kwargs)
+                except BaseException as exc:
+                    classified = classify_error(exc)
+                    if classified.error_class in _IMMEDIATE_PROPAGATE_CLASSES:
+                        raise
+
+                    last_error = exc
+                    if primary_failure is None:
+                        primary_failure = classified
+
+                    if classified.is_retryable and attempt < total_attempts:
+                        delay = _compute_llm_retry_delay_seconds(
+                            attempt,
+                            retry_after_seconds=classified.retry_after_seconds,
+                        )
+                        logger.warning(
+                            "Transient %s error for %s:%s (attempt %d/%d); retrying in %.2fs: %s",
+                            classified.category,
+                            candidate.provider,
+                            candidate.model_id,
+                            attempt,
+                            total_attempts,
+                            delay,
+                            classified.sanitized_message,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+
+                    if record_circuit_failure(
+                        self._session_id,
+                        dependency_key,
+                        classified=classified,
+                        threshold=self._circuit_breaker_failure_threshold,
+                    ):
+                        _emit_circuit_opened_event(
+                            recovery_context=self._recovery_context,
+                            dependency_key=dependency_key,
+                            classified=classified,
+                        )
+                    break
+
+                record_circuit_success(self._session_id, dependency_key)
+                if candidate_index > 0:
+                    _emit_fallback_used_event(
+                        recovery_context=self._recovery_context,
+                        primary=self._candidates[0],
+                        selected=candidate,
+                        primary_failure=primary_failure,
+                    )
+                return output
+
+        if last_error is not None:
+            raise last_error
+        raise AssertionError("Unreachable: _ResilientRunnable had no configured candidates.")
 
     async def astream(
         self,
@@ -86,15 +258,79 @@ class _ConcurrencyLimitedRunnable[InputT, OutputT](Runnable[InputT, OutputT]):
         config: RunnableConfig | None = None,
         **kwargs: Any,  # Any: matches LangChain `Runnable.astream` keyword forwarding.
     ) -> AsyncIterator[OutputT]:
-        """Acquire an LLM concurrency slot across an async streaming response."""
-        async with acquire_llm_slot(
-            session_id=self._session_id,
-            max_concurrent_llm_calls=self._max_concurrent_llm_calls,
-            max_concurrent_summarizations=self._max_concurrent_summarizations,
-            is_summarization=self._is_summarization,
-        ):
-            async for chunk in self._bound.astream(input, config=config, **kwargs):
-                yield chunk
+        """Stream chunks across candidates, retrying or failing over only before the first chunk."""
+        last_error: BaseException | None = None
+        primary_failure: ClassifiedError | None = None
+
+        for candidate_index, candidate in enumerate(self._candidates):
+            dependency_key = f"llm:{candidate.provider}"
+            try:
+                check_circuit(self._session_id, dependency_key)
+            except CircuitOpenError as exc:
+                last_error = exc
+                if primary_failure is None:
+                    primary_failure = classify_error(exc)
+                continue
+
+            total_attempts = max(1, candidate.attempts)
+            for attempt in range(1, total_attempts + 1):
+                yielded_any = False
+                try:
+                    async with acquire_llm_slot(
+                        session_id=self._session_id,
+                        max_concurrent_llm_calls=self._max_concurrent_llm_calls,
+                        max_concurrent_summarizations=self._max_concurrent_summarizations,
+                        is_summarization=self._is_summarization,
+                    ):
+                        async for chunk in candidate.runnable.astream(
+                            input,
+                            config=config,
+                            **kwargs,
+                        ):
+                            yielded_any = True
+                            yield chunk
+                except BaseException as exc:
+                    classified = classify_error(exc)
+                    if yielded_any or classified.error_class in _IMMEDIATE_PROPAGATE_CLASSES:
+                        raise
+
+                    last_error = exc
+                    if primary_failure is None:
+                        primary_failure = classified
+
+                    if classified.is_retryable and attempt < total_attempts:
+                        delay = _compute_llm_retry_delay_seconds(
+                            attempt,
+                            retry_after_seconds=classified.retry_after_seconds,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+
+                    if record_circuit_failure(
+                        self._session_id,
+                        dependency_key,
+                        classified=classified,
+                        threshold=self._circuit_breaker_failure_threshold,
+                    ):
+                        _emit_circuit_opened_event(
+                            recovery_context=self._recovery_context,
+                            dependency_key=dependency_key,
+                            classified=classified,
+                        )
+                    break
+
+                record_circuit_success(self._session_id, dependency_key)
+                if candidate_index > 0:
+                    _emit_fallback_used_event(
+                        recovery_context=self._recovery_context,
+                        primary=self._candidates[0],
+                        selected=candidate,
+                        primary_failure=primary_failure,
+                    )
+                return
+
+        if last_error is not None:
+            raise last_error
 
 
 def _build_standard_kwargs(
@@ -224,26 +460,32 @@ def _create_chat_model(
     return model
 
 
-def _wrap_runnable_with_concurrency_and_retry[InputT, OutputT](
-    runnable: Runnable[InputT, OutputT],
+def _build_candidates[InputT, OutputT](
+    llm_config: LLMModelConfig,
     *,
-    session_id: str | None,
-    max_concurrent_llm_calls: int | None,
-    max_concurrent_summarizations: int | None,
-    is_summarization: bool,
-    attempts: int | None,
-) -> Runnable[InputT, OutputT]:
-    """Wrap `runnable` with per-attempt concurrency limiting inside outer retries."""
-    limited_runnable: Runnable[InputT, OutputT] = _ConcurrencyLimitedRunnable(
-        runnable,
-        session_id=session_id,
-        max_concurrent_llm_calls=max_concurrent_llm_calls,
-        max_concurrent_summarizations=max_concurrent_summarizations,
-        is_summarization=is_summarization,
-    )
-    if attempts is not None and attempts > 1:
-        return limited_runnable.with_retry(stop_after_attempt=attempts)
-    return limited_runnable
+    build_single: Callable[[LLMModelConfig], Runnable[InputT, OutputT]],
+    max_retries_override: int | None = None,
+) -> tuple[_CandidateRunnable[InputT, OutputT], ...]:
+    """Build isolated candidate runnables for `llm_config` and its `fallback_models`."""
+    candidates: list[_CandidateRunnable[InputT, OutputT]] = []
+    for index, entry in enumerate((llm_config, *llm_config.fallback_models)):
+        provider, model_id = parse_model_spec(entry.model)
+        if index == 0 and max_retries_override is not None:
+            attempts = max_retries_override
+        elif entry.max_retries is not None:
+            attempts = entry.max_retries
+        else:
+            attempts = max_retries_override if max_retries_override is not None else 1
+
+        candidates.append(
+            _CandidateRunnable(
+                provider=provider,
+                model_id=model_id,
+                runnable=build_single(entry),
+                attempts=attempts,
+            )
+        )
+    return tuple(candidates)
 
 
 def _validate_plain_text_response(message: AIMessage) -> AIMessage:
@@ -252,10 +494,12 @@ def _validate_plain_text_response(message: AIMessage) -> AIMessage:
         names = [tool_call["name"] for tool_call in message.tool_calls] + [
             tool_call.get("name") or "unknown" for tool_call in message.invalid_tool_calls
         ]
-        raise ValueError(f"Expected plain text response without tool calls, got {names}.")
+        raise OutputValidationError(
+            f"Expected plain text response without tool calls, got {names}."
+        )
 
     if not message.text.strip():
-        raise ValueError("Expected non-empty plain text response.")
+        raise OutputValidationError("Expected non-empty plain text response.")
 
     return message
 
@@ -277,20 +521,20 @@ def _parse_tool_output[OutputT: BaseModel](
             None,
         )
         if matching_invalid is not None:
-            raise ValueError(
+            raise OutputValidationError(
                 f"Invalid tool call for {expected_name!r}: {matching_invalid.get('error')}"
             )
         invalid_details = [
             f"{tool_call.get('name')}: {tool_call.get('error')}"
             for tool_call in message.invalid_tool_calls
         ]
-        raise ValueError(
+        raise OutputValidationError(
             f"Model emitted invalid tool call(s) instead of {expected_name!r}: {invalid_details}"
         )
 
     if len(message.tool_calls) != 1 or message.tool_calls[0]["name"] != expected_name:
         called_names = [tool_call["name"] for tool_call in message.tool_calls]
-        raise ValueError(
+        raise OutputValidationError(
             f"Expected a single {expected_name!r} tool call, got {called_names or 'none'}."
         )
 
@@ -333,65 +577,51 @@ def init_model(
     max_concurrent_llm_calls: int | None = None,
     max_concurrent_summarizations: int | None = None,
     is_summarization: bool = False,
+    circuit_breaker_failure_threshold: int = _DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+    recovery_context: tuple[RecoveryStage, str] = _DEFAULT_RECOVERY_CONTEXT,
 ) -> Runnable[LanguageModelInput, AIMessage]:
-    """Create a provider-agnostic chat runnable with bulkhead limiting and retries.
+    """Create a provider-agnostic chat runnable with bulkheads, selective retries, and fallbacks.
 
-    Parses `llm_config.model` (`'provider:model'`), reuses a loop-scoped cached
-    `BaseChatModel` with SDK retries disabled, optionally binds `tools` (and
-    `tool_choice`), optionally rejects tool calls or blank text so plain-text
-    stages with static bound tools retry cleanly, wraps each async attempt with
-    `acquire_llm_slot`, and applies outer LangChain
-    `.with_retry(stop_after_attempt=...)` so backoff sleeps occur outside the
-    concurrency bulkhead.
-
-    Args:
-        llm_config: Per-role model configuration.
-        session_id: Optional session identifier forwarded to supporting
-            providers and used to scope per-run concurrency caps.
-        tools: Optional tools bound to the underlying `BaseChatModel`.
-        tool_choice: Optional `tool_choice` forwarded to `bind_tools` when
-            `tools` is provided.
-        reject_tool_calls: When `True`, validate that the response contains
-            non-empty plain text and no tool calls (retrying via `max_retries`
-            on violation). Useful when binding static tools solely for KV cache
-            prefix stability.
-        max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
-        max_concurrent_summarizations: Optional per-run cap on concurrent
-            summarization LLM calls.
-        is_summarization: Whether calls through this runnable count toward the
-            summarization concurrency lane.
-
-    Returns:
-        Configured chat `Runnable` instance.
+    Parses `llm_config.model` (`'provider:model'`) and any configured
+    `fallback_models`, reuses loop-scoped cached `BaseChatModel` instances with
+    SDK retries disabled, optionally binds `tools` (and `tool_choice`),
+    optionally rejects tool calls or blank text via `OutputValidationError`,
+    and wraps execution with session circuit breakers, per-attempt concurrency
+    bulkheads, and classifier-gated retries whose backoff sleeps occur outside
+    the bulkhead.
 
     Raises:
-        ValueError: If `tool_choice` is specified without `tools`.
+        ContractViolationError: If `tool_choice` is specified without `tools`.
     """
     if tools is None and tool_choice is not None:
-        raise ValueError("tool_choice requires tools to be provided.")
+        raise ContractViolationError("tool_choice requires tools to be provided.")
 
-    chat_model = _create_chat_model(llm_config, session_id=session_id)
-    if tools is None:
-        model: Runnable[LanguageModelInput, AIMessage] = chat_model
-    elif tool_choice is not None:
-        model = chat_model.bind_tools(tools, tool_choice=tool_choice)
-    else:
-        model = chat_model.bind_tools(tools)
+    def _build_single(entry: LLMModelConfig) -> Runnable[LanguageModelInput, AIMessage]:
+        chat_model = _create_chat_model(entry, session_id=session_id)
+        if tools is None:
+            model: Runnable[LanguageModelInput, AIMessage] = chat_model
+        elif tool_choice is not None:
+            model = chat_model.bind_tools(tools, tool_choice=tool_choice)
+        else:
+            model = chat_model.bind_tools(tools)
 
-    if reject_tool_calls:
-        validator: Runnable[AIMessage, AIMessage] = RunnableLambda(
-            _validate_plain_text_response,
-            name="validate_plain_text_response",
-        )
-        model = model | validator
+        if reject_tool_calls:
+            validator: Runnable[AIMessage, AIMessage] = RunnableLambda(
+                _validate_plain_text_response,
+                name="validate_plain_text_response",
+            )
+            model = model | validator
+        return model
 
-    return _wrap_runnable_with_concurrency_and_retry(
-        model,
+    candidates = _build_candidates(llm_config, build_single=_build_single)
+    return _ResilientRunnable(
+        candidates,
         session_id=session_id,
         max_concurrent_llm_calls=max_concurrent_llm_calls,
         max_concurrent_summarizations=max_concurrent_summarizations,
         is_summarization=is_summarization,
-        attempts=llm_config.max_retries,
+        circuit_breaker_failure_threshold=circuit_breaker_failure_threshold,
+        recovery_context=recovery_context,
     )
 
 
@@ -406,56 +636,49 @@ def init_tool_structured_model[OutputT: BaseModel](
     max_concurrent_llm_calls: int | None = None,
     max_concurrent_summarizations: int | None = None,
     is_summarization: bool = False,
+    circuit_breaker_failure_threshold: int = _DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+    recovery_context: tuple[RecoveryStage, str] = _DEFAULT_RECOVERY_CONTEXT,
 ) -> Runnable[LanguageModelInput, OutputT]:
-    """Create a structured-output runnable backed by static tool binding for KV caching.
+    """Create a tool-backed structured-output runnable with selective retries and fallbacks.
 
     Binds the full static `tools` sequence with `tool_choice` (defaulting to
-    `"auto"`) so multi-stage paired calls share an identical tool prefix across
-    OpenAI, Anthropic, Gemini, and DeepSeek, then parses and validates the single
-    expected `output_schema` tool call via Pydantic inside outer retries.
-
-    Args:
-        llm_config: Per-role model configuration.
-        output_schema: Pydantic model class expected from the tool call.
-        tools: Static sequence of Pydantic tool schemas bound to the model;
-            must include `output_schema`.
-        tool_choice: Tool-choice directive passed to `bind_tools` (defaults to
-            `"auto"` to preserve KV cache prefix stability across stages).
-        session_id: Optional session identifier forwarded when supported and
-            used to scope per-run concurrency caps.
-        max_retries: Optional override for maximum total attempts in
-            `.with_retry`; defaults to `llm_config.max_retries`.
-        max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
-        max_concurrent_summarizations: Optional per-run cap on concurrent
-            summarization LLM calls.
-        is_summarization: Whether calls through this runnable count toward the
-            summarization concurrency lane.
-
-    Returns:
-        Runnable returning validated `output_schema` instances.
+    `"auto"`) to preserve KV-cache prefix stability, validates the expected
+    `output_schema` tool call via `OutputValidationError`/Pydantic inside
+    selective retries, and supports ordered `fallback_models` and session
+    circuit breakers.
 
     Raises:
-        ValueError: If `output_schema` is not present in `tools`.
+        ContractViolationError: If `output_schema` is not present in `tools`.
     """
     if output_schema not in tools:
-        raise ValueError(f"output_schema {output_schema.__name__!r} must be included in tools.")
+        raise ContractViolationError(
+            f"output_schema {output_schema.__name__!r} must be included in tools."
+        )
 
-    chat_model = _create_chat_model(llm_config, session_id=session_id)
-    bound_model = chat_model.bind_tools(tools, tool_choice=tool_choice)
     parser: Runnable[AIMessage, OutputT] = RunnableLambda(
         lambda message: _parse_tool_output(message, output_schema),
         name=f"parse_{output_schema.__name__}",
     )
-    # cast: LangChain's `|` operator widens `bound_model` output type (`BaseMessage`) vs `AIMessage`.
-    structured_model = cast("Runnable[LanguageModelInput, OutputT]", bound_model | parser)
-    attempts = max_retries if max_retries is not None else llm_config.max_retries
-    return _wrap_runnable_with_concurrency_and_retry(
-        structured_model,
+
+    def _build_single(entry: LLMModelConfig) -> Runnable[LanguageModelInput, OutputT]:
+        chat_model = _create_chat_model(entry, session_id=session_id)
+        bound_model = chat_model.bind_tools(tools, tool_choice=tool_choice)
+        # cast: LangChain's `|` operator widens `bound_model` output type (`BaseMessage`) vs `AIMessage`.
+        return cast("Runnable[LanguageModelInput, OutputT]", bound_model | parser)
+
+    candidates = _build_candidates(
+        llm_config,
+        build_single=_build_single,
+        max_retries_override=max_retries,
+    )
+    return _ResilientRunnable(
+        candidates,
         session_id=session_id,
         max_concurrent_llm_calls=max_concurrent_llm_calls,
         max_concurrent_summarizations=max_concurrent_summarizations,
         is_summarization=is_summarization,
-        attempts=attempts,
+        circuit_breaker_failure_threshold=circuit_breaker_failure_threshold,
+        recovery_context=recovery_context,
     )
 
 
@@ -469,58 +692,50 @@ def init_structured_model[OutputT: BaseModel](
     max_concurrent_summarizations: int | None = None,
     is_summarization: bool = False,
     validator: Callable[[OutputT], OutputT] | None = None,
+    circuit_breaker_failure_threshold: int = _DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+    recovery_context: tuple[RecoveryStage, str] = _DEFAULT_RECOVERY_CONTEXT,
 ) -> Runnable[LanguageModelInput, OutputT]:
-    """Create a structured-output runnable with bulkhead limiting and retries.
+    """Create a structured-output runnable with bulkheads, selective retries, and fallbacks.
 
-    Reuses a loop-scoped cached `BaseChatModel` with SDK retries disabled,
-    forwards `llm_config.structured_output_kwargs` (with `include_raw=False`)
-    to `with_structured_output`, optionally runs `validator` inside each attempt
-    so stage-level checks trigger retries, wraps each async attempt with
-    `acquire_llm_slot`, and applies outer LangChain
-    `.with_retry(stop_after_attempt=...)` so backoff sleeps occur outside the
-    concurrency bulkhead.
-
-    Args:
-        llm_config: Per-role model configuration.
-        output_schema: Pydantic model class enforced as the output schema.
-        session_id: Optional session identifier forwarded when supported and
-            used to scope per-run concurrency caps.
-        max_retries: Optional override for maximum total attempts in
-            `.with_retry`; defaults to `llm_config.max_retries`.
-        max_concurrent_llm_calls: Optional per-run cap on concurrent LLM calls.
-        max_concurrent_summarizations: Optional per-run cap on concurrent
-            summarization LLM calls.
-        is_summarization: Whether calls through this runnable count toward the
-            summarization concurrency lane.
-        validator: Optional post-parse check invoked on each parsed `OutputT`
-            inside outer retries; raising `ValueError` triggers a retry.
-
-    Returns:
-        Runnable returning validated `output_schema` instances.
+    Reuses loop-scoped cached `BaseChatModel` instances with SDK retries
+    disabled, forwards each candidate's `structured_output_kwargs` (with
+    `include_raw=False`) to `with_structured_output`, optionally runs
+    `validator` inside each attempt, and wraps execution with session circuit
+    breakers, concurrency bulkheads, and classifier-gated retries.
     """
-    chat_model = _create_chat_model(llm_config, session_id=session_id)
-    attempts = max_retries if max_retries is not None else llm_config.max_retries
-    # Any: provider-specific kwargs forwarded dynamically to `with_structured_output`.
-    structured_kwargs: dict[str, Any] = {
-        **llm_config.structured_output_kwargs,
-        "include_raw": False,
-    }
-    # cast: `with_structured_output` returns `Runnable[..., dict | BaseModel]` with dynamic kwargs.
-    structured_model = cast(
-        "Runnable[LanguageModelInput, OutputT]",
-        chat_model.with_structured_output(output_schema, **structured_kwargs),
+    post_validator: Runnable[OutputT, OutputT] | None = (
+        RunnableLambda(validator, name=f"validate_{output_schema.__name__}")
+        if validator is not None
+        else None
     )
-    if validator is not None:
-        post_validator: Runnable[OutputT, OutputT] = RunnableLambda(
-            validator,
-            name=f"validate_{output_schema.__name__}",
+
+    def _build_single(entry: LLMModelConfig) -> Runnable[LanguageModelInput, OutputT]:
+        chat_model = _create_chat_model(entry, session_id=session_id)
+        # Any: provider-specific kwargs forwarded dynamically to `with_structured_output`.
+        structured_kwargs: dict[str, Any] = {
+            **entry.structured_output_kwargs,
+            "include_raw": False,
+        }
+        # cast: `with_structured_output` returns `Runnable[..., dict | BaseModel]` with dynamic kwargs.
+        structured_model = cast(
+            "Runnable[LanguageModelInput, OutputT]",
+            chat_model.with_structured_output(output_schema, **structured_kwargs),
         )
-        structured_model = structured_model | post_validator
-    return _wrap_runnable_with_concurrency_and_retry(
-        structured_model,
+        if post_validator is not None:
+            return structured_model | post_validator
+        return structured_model
+
+    candidates = _build_candidates(
+        llm_config,
+        build_single=_build_single,
+        max_retries_override=max_retries,
+    )
+    return _ResilientRunnable(
+        candidates,
         session_id=session_id,
         max_concurrent_llm_calls=max_concurrent_llm_calls,
         max_concurrent_summarizations=max_concurrent_summarizations,
         is_summarization=is_summarization,
-        attempts=attempts,
+        circuit_breaker_failure_threshold=circuit_breaker_failure_threshold,
+        recovery_context=recovery_context,
     )

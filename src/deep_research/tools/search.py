@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING, Annotated, Final
 from weakref import WeakValueDictionary
 
 from langchain_core.tools import InjectedToolArg, tool
+from langgraph.errors import GraphBubbleUp
 from langgraph.prebuilt import ToolRuntime
 
 from deep_research.configuration import Configuration, get_session_id
@@ -17,6 +19,13 @@ from deep_research.memory.sources import (
     normalize_query_key,
 )
 from deep_research.models import init_structured_model
+from deep_research.recovery import (
+    CircuitOpenError,
+    ContractViolationError,
+    classify_error,
+    emit_recovery_event,
+)
+from deep_research.schemas.recovery import RecoveryEvent, RecoveryStage
 from deep_research.schemas.sources import (
     ContentSummary,
     ProcessedSearchResult,
@@ -32,8 +41,11 @@ if TYPE_CHECKING:
 
     from deep_research.schemas.sources import TavilySearchResult
 
+logger: logging.Logger = logging.getLogger(__name__)
+
 _DEFAULT_MAX_RESULTS: Final[int] = 5
 _DEFAULT_TOPIC: Final[TavilyTopic] = "general"
+_TAVILY_RECOVERY_CONTEXT: Final[tuple[RecoveryStage, str]] = ("research", "tavily_search")
 
 _EXTRACTION_LOCKS: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
 
@@ -141,7 +153,7 @@ async def tavily_search(
             or `TAVILY_API_KEY` is unset.
     """
     if runtime.store is None:
-        raise ValueError("ToolRuntime store is not available.")
+        raise ContractViolationError("ToolRuntime store is not available.")
 
     configuration = Configuration.from_runtime(runtime, runtime.config)
     session_id = get_session_id(runtime.config)
@@ -154,18 +166,37 @@ async def tavily_search(
         max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
         max_concurrent_summarizations=configuration.max_concurrent_summarizations,
         is_summarization=True,
+        circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+        recovery_context=_TAVILY_RECOVERY_CONTEXT,
     )
 
-    search_results = await search_tavily(
-        query,
-        max_results=max_results,
-        topic=topic,
-        include_raw_content=True,
-        session_id=session_id,
-        max_concurrent_tavily_calls=configuration.max_concurrent_tavily_calls,
-    )
+    try:
+        search_results = await search_tavily(
+            query,
+            max_results=max_results,
+            topic=topic,
+            include_raw_content=True,
+            session_id=session_id,
+            max_concurrent_tavily_calls=configuration.max_concurrent_tavily_calls,
+            circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+            recovery_context=_TAVILY_RECOVERY_CONTEXT,
+        )
+    except CircuitOpenError as exc:
+        raise RuntimeError(
+            f"Web search unavailable (circuit open: {exc.reason}); "
+            "proceed with already-gathered sources."
+        ) from exc
+    except GraphBubbleUp:
+        raise
+    except Exception as exc:
+        classified = classify_error(exc)
+        if classified.error_class in ("control", "contract"):
+            raise
+        raise RuntimeError(
+            f"Web search failed ({classified.category}): {classified.sanitized_message}"
+        ) from exc
 
-    summarized_results = await asyncio.gather(
+    raw_outcomes: list[ProcessedSearchResult | BaseException] = await asyncio.gather(
         *(
             _get_or_summarize_source(
                 runtime.store,
@@ -178,7 +209,46 @@ async def tavily_search(
                 config=runtime.config,
             )
             for search_result in search_results
-        )
+        ),
+        return_exceptions=True,
     )
+
+    summarized_results: list[ProcessedSearchResult] = []
+    last_failure_message: str | None = None
+    for search_result, outcome in zip(search_results, raw_outcomes, strict=True):
+        if isinstance(outcome, BaseException):
+            if not isinstance(outcome, Exception):
+                raise outcome
+            classified = classify_error(outcome)
+            if classified.error_class in ("control", "contract"):
+                raise outcome
+            last_failure_message = classified.sanitized_message
+            logger.warning(
+                "Skipping search result %s after processing/storage error: %s",
+                search_result.url,
+                outcome,
+            )
+            emit_recovery_event(
+                RecoveryEvent(
+                    stage="research",
+                    node="tavily_search",
+                    severity="warning",
+                    impact="absorbed",
+                    error_category=classified.category,
+                    action_taken="skipped_failed_source",
+                    message=(
+                        f"Skipped one search result after {classified.category} error "
+                        "during processing or storage."
+                    ),
+                )
+            )
+            continue
+
+        summarized_results.append(outcome)
+
+    if search_results and not summarized_results:
+        raise RuntimeError(
+            f"Failed to process retrieved search results: {last_failure_message or 'unknown error'}"
+        )
 
     return processed_search_results_to_xml(summarized_results)

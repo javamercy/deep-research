@@ -41,6 +41,8 @@ dev = [
     "langgraph-cli[inmem]>=0.4.32",
     "pre-commit>=4.7.0",
     "pyrefly>=1.3.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
     "ruff>=0.16.1",
 ]
 
@@ -101,3 +103,13 @@ preset = "default"
 
 [tool.pyrefly.errors]
 unused-ignore = "error"
+
+[tool.pytest]
+minversion = "9.0"
+testpaths = ["tests"]
+# Makes `tests.*` and `evals.*` importable; importlib mode does not touch sys.path.
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "-ra"]
+strict = true
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

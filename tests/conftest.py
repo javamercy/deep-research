@@ -1,0 +1,80 @@
+"""Isolation applied to every test, plus the fixtures that replace external services."""
+
+import socket
+from collections.abc import Iterator
+from typing import NoReturn
+from uuid import uuid4
+
+import pytest
+from langchain_core.runnables import RunnableConfig
+from tests.doubles.chat_model import ScriptedChatModels
+from tests.doubles.tavily import ScriptedTavilyClient
+
+from deep_research import models
+from deep_research.configuration import Configuration
+from deep_research.recovery import reset_circuit_breakers
+from deep_research.search import tavily
+
+
+def _fail_on_violations(subject: str, violations: list[str]) -> None:
+    """Fail at teardown, because LangChain or a recovery path may swallow the original failure."""
+    if violations:
+        pytest.fail(f"{subject}: {'; '.join(violations)}")
+
+
+@pytest.fixture(autouse=True)
+def _block_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail any test that opens a real network connection."""
+    attempted_addresses: list[str] = []
+
+    def reject_connection(_socket: socket.socket, address: object) -> NoReturn:
+        attempted_addresses.append(str(address))
+        pytest.fail(f"Test attempted a real network connection to {address!r}.")
+
+    monkeypatch.setattr(socket.socket, "connect", reject_connection)
+    monkeypatch.setattr(socket.socket, "connect_ex", reject_connection)
+    yield
+    _fail_on_violations("Real network connection attempted", attempted_addresses)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop the developer's shell settings and tracing from affecting results."""
+    for field_name in Configuration.model_fields:
+        monkeypatch.delenv(field_name.upper(), raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    for variable_name in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):
+        monkeypatch.setenv(variable_name, "false")
+
+
+@pytest.fixture(autouse=True)
+def _reset_circuit_breakers() -> Iterator[None]:
+    """Keep session-scoped circuit breaker state isolated between tests."""
+    reset_circuit_breakers()
+    yield
+    reset_circuit_breakers()
+
+
+@pytest.fixture
+def chat_models(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptedChatModels]:
+    """Replace provider chat models with scripted ones."""
+    scripted_models = ScriptedChatModels()
+    monkeypatch.setattr(models, "init_chat_model", scripted_models.create)
+    yield scripted_models
+    _fail_on_violations("Unscripted LLM use", scripted_models.find_violations())
+
+
+@pytest.fixture
+def tavily_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptedTavilyClient]:
+    """Replace the Tavily SDK client with a scripted one."""
+    client = ScriptedTavilyClient()
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    monkeypatch.setattr(tavily, "AsyncTavilyClient", lambda **_kwargs: client)
+    yield client
+    _fail_on_violations("Unscripted Tavily use", client.find_violations())
+
+
+@pytest.fixture
+def run_config() -> RunnableConfig:
+    """Return a config with a unique thread, so session-keyed module state never leaks."""
+    return {"configurable": {"thread_id": f"test-{uuid4().hex}"}}

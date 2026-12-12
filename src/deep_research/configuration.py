@@ -72,6 +72,10 @@ class LLMModelConfig(BaseAppModel):
             `with_structured_output` (e.g. `{"method": "json_schema",
             "strict": True}`; `include_raw=False` is always enforced by
             `init_structured_model`).
+        fallback_models: Optional ordered sequence of fallback `LLMModelConfig`
+            entries tried when the primary model exhausts retries, hits a
+            provider/model fatal error, or exceeds context limits. Nested
+            `fallback_models` inside a fallback entry are forbidden.
     """
 
     model: str
@@ -84,6 +88,7 @@ class LLMModelConfig(BaseAppModel):
     provider_kwargs: dict[str, Any] = Field(default_factory=dict)
     # Any: structured-output kwargs vary across LangChain provider implementations.
     structured_output_kwargs: dict[str, Any] = Field(default_factory=dict)
+    fallback_models: tuple[LLMModelConfig, ...] = Field(default=())
 
     @field_validator("model")
     @classmethod
@@ -91,6 +96,19 @@ class LLMModelConfig(BaseAppModel):
         """Validate and canonicalize `'provider:model'` identifiers."""
         provider, model_id = parse_model_spec(value)
         return f"{provider}:{model_id}"
+
+    @field_validator("fallback_models")
+    @classmethod
+    def _reject_nested_fallbacks(
+        cls, value: tuple[LLMModelConfig, ...]
+    ) -> tuple[LLMModelConfig, ...]:
+        """Forbid nested `fallback_models` inside fallback entries to keep chains flat."""
+        if any(entry.fallback_models for entry in value):
+            raise ValueError("Nested fallback_models inside a fallback entry are not supported.")
+        return value
+
+
+LLMModelConfig.model_rebuild()
 
 
 def _build_default_llm_config(
@@ -146,6 +164,9 @@ class Configuration(BaseAppModel):
             single researcher turn.
         max_content_length: Character limit for raw webpage content passed to
             summarization.
+        circuit_breaker_failure_threshold: Consecutive exhausted transient
+            failures before opening a session-scoped circuit breaker for a
+            provider or search dependency.
         clarification_llm_config: Model settings for `assess_clarification`.
         research_brief_llm_config: Model settings for `write_research_brief`.
         recon_queries_llm_config: Model settings for `create_recon_queries`.
@@ -174,6 +195,7 @@ class Configuration(BaseAppModel):
     max_researcher_tool_calls: int = Field(default=6, ge=1)
     max_researcher_tool_calls_per_turn: int = Field(default=3, ge=1)
     max_content_length: int = Field(default=20_000, ge=1)
+    circuit_breaker_failure_threshold: int = Field(default=3, ge=1)
 
     clarification_llm_config: LLMModelConfig = Field(
         default_factory=partial(

@@ -16,6 +16,15 @@ from weakref import WeakKeyDictionary
 from tavily import AsyncTavilyClient
 
 from deep_research.concurrency import acquire_tavily_slot, validate_tavily_limits
+from deep_research.recovery import (
+    ClassifiedError,
+    check_circuit,
+    classify_error,
+    emit_recovery_event,
+    record_circuit_failure,
+    record_circuit_success,
+)
+from deep_research.schemas.recovery import RecoveryEvent, RecoveryStage
 from deep_research.schemas.sources import SOURCE_ID_LENGTH, TavilySearchResult
 
 if TYPE_CHECKING:
@@ -32,10 +41,15 @@ _DEFAULT_PORTS: Final[frozenset[int]] = frozenset({80, 443})
 _MAX_TITLE_WORDS: Final[int] = 20
 
 _TAVILY_API_KEY_ENV: Final[str] = "TAVILY_API_KEY"
+_TAVILY_DEPENDENCY_KEY: Final[str] = "tavily"
 _TAVILY_MAX_ATTEMPTS: Final[int] = 3
 _TAVILY_RETRY_INITIAL_DELAY_SECONDS: Final[float] = 0.5
 _TAVILY_RETRY_MAX_DELAY_SECONDS: Final[float] = 8.0
 _TAVILY_RETRY_JITTER_SECONDS: Final[float] = 0.5
+_DEFAULT_CIRCUIT_BREAKER_THRESHOLD: Final[int] = 3
+_DEFAULT_RECON_RECOVERY_CONTEXT: Final[tuple[RecoveryStage, str]] = ("scoping", "run_recon_search")
+_DEFAULT_SEARCH_RECOVERY_CONTEXT: Final[tuple[RecoveryStage, str]] = ("research", "tavily_search")
+_IMMEDIATE_PROPAGATE_CLASSES: Final[frozenset[str]] = frozenset({"control", "contract", "internal"})
 
 _LOOP_TAVILY_CLIENTS: WeakKeyDictionary[
     asyncio.AbstractEventLoop,
@@ -191,13 +205,43 @@ def _deduplicate_search_results(
     return mapped_results
 
 
-def _compute_retry_delay_seconds(attempt: int) -> float:
-    """Compute exponential backoff with jitter in seconds for a failed attempt."""
+def _compute_retry_delay_seconds(
+    attempt: int,
+    *,
+    retry_after_seconds: float | None = None,
+) -> float:
+    """Compute retry delay in seconds, honoring `retry_after_seconds` when present."""
+    if retry_after_seconds is not None:
+        return retry_after_seconds
+
     base_delay = min(
         _TAVILY_RETRY_MAX_DELAY_SECONDS,
         _TAVILY_RETRY_INITIAL_DELAY_SECONDS * (2 ** (attempt - 1)),
     )
     return base_delay + random.uniform(0.0, _TAVILY_RETRY_JITTER_SECONDS)
+
+
+def _emit_tavily_circuit_opened_event(
+    *,
+    recovery_context: tuple[RecoveryStage, str],
+    classified: ClassifiedError,
+) -> None:
+    """Emit a single absorbed `RecoveryEvent` when the Tavily circuit opens."""
+    stage, node = recovery_context
+    emit_recovery_event(
+        RecoveryEvent(
+            stage=stage,
+            node=node,
+            severity="warning",
+            impact="absorbed",
+            error_category=classified.category,
+            action_taken="circuit_breaker_opened",
+            message=(
+                f"Opened session circuit breaker for {_TAVILY_DEPENDENCY_KEY}: "
+                f"{classified.sanitized_message}"
+            ),
+        )
+    )
 
 
 async def _execute_tavily_search(
@@ -210,15 +254,19 @@ async def _execute_tavily_search(
     search_depth: TavilySearchDepth,
     session_id: str | None = None,
     max_concurrent_tavily_calls: int | None = None,
+    circuit_breaker_failure_threshold: int = _DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+    recovery_context: tuple[RecoveryStage, str] = _DEFAULT_SEARCH_RECOVERY_CONTEXT,
 ) -> dict[str, Any]:  # Any: `AsyncTavilyClient.search` returns an untyped JSON response dict.
-    """Execute one Tavily search with per-attempt concurrency limiting and retries."""
+    """Execute one Tavily search with circuit checks, concurrency limiting, and selective retries."""
+    check_circuit(session_id, _TAVILY_DEPENDENCY_KEY)
+
     for attempt in range(1, _TAVILY_MAX_ATTEMPTS + 1):
         try:
             async with acquire_tavily_slot(
                 session_id=session_id,
                 max_concurrent_tavily_calls=max_concurrent_tavily_calls,
             ):
-                return await client.search(
+                response = await client.search(
                     query=query,
                     max_results=max_results,
                     topic=topic,
@@ -226,22 +274,42 @@ async def _execute_tavily_search(
                     search_depth=search_depth,
                     include_images=False,
                 )
-        except ValueError:
-            raise
-        except Exception as exc:
-            if attempt >= _TAVILY_MAX_ATTEMPTS:
+        except BaseException as exc:
+            classified = classify_error(exc)
+            if classified.error_class in _IMMEDIATE_PROPAGATE_CLASSES:
                 raise
 
-            delay_seconds = _compute_retry_delay_seconds(attempt)
-            logger.warning(
-                "Tavily search error for query %r (attempt %d/%d); retrying in %.2fs: %s",
-                query,
-                attempt,
-                _TAVILY_MAX_ATTEMPTS,
-                delay_seconds,
-                exc,
-            )
-            await asyncio.sleep(delay_seconds)
+            if classified.is_retryable and attempt < _TAVILY_MAX_ATTEMPTS:
+                delay_seconds = _compute_retry_delay_seconds(
+                    attempt,
+                    retry_after_seconds=classified.retry_after_seconds,
+                )
+                logger.warning(
+                    "Tavily %s error for query %r (attempt %d/%d); retrying in %.2fs: %s",
+                    classified.category,
+                    query,
+                    attempt,
+                    _TAVILY_MAX_ATTEMPTS,
+                    delay_seconds,
+                    classified.sanitized_message,
+                )
+                await asyncio.sleep(delay_seconds)
+                continue
+
+            if record_circuit_failure(
+                session_id,
+                _TAVILY_DEPENDENCY_KEY,
+                classified=classified,
+                threshold=circuit_breaker_failure_threshold,
+            ):
+                _emit_tavily_circuit_opened_event(
+                    recovery_context=recovery_context,
+                    classified=classified,
+                )
+            raise
+
+        record_circuit_success(session_id, _TAVILY_DEPENDENCY_KEY)
+        return response
 
     raise AssertionError("Unreachable: _execute_tavily_search exited retry loop unexpectedly.")
 
@@ -255,14 +323,17 @@ async def search_tavily_multiple(
     search_depth: TavilySearchDepth = "basic",
     session_id: str | None = None,
     max_concurrent_tavily_calls: int | None = None,
+    circuit_breaker_failure_threshold: int = _DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+    recovery_context: tuple[RecoveryStage, str] = _DEFAULT_RECON_RECOVERY_CONTEXT,
 ) -> list[TavilySearchResult]:
     """Query the Tavily Search API concurrently across multiple queries.
 
-    Executes searches through the Tavily concurrency bulkhead with retries
-    (`include_images=False`), logging a warning and skipping queries that fail
-    after retries or return `results=None`. Merges results in query order,
-    deduplicates by normalized URL (keeping the first occurrence), and assigns
-    each result a deterministic 8-character hex ID.
+    Short-circuits with `[]` when `queries` is empty. Executes searches through
+    the Tavily concurrency bulkhead with selective retries and session circuit
+    breaking (`include_images=False`). If a subset of queries fails, logs a
+    warning, emits an absorbed `partial_recon_query_failure` recovery event, and
+    returns deduplicated results from the surviving queries. If every non-empty
+    query fails (or a control/contract error occurs), re-raises the failure.
 
     Args:
         queries: Search query strings to run concurrently.
@@ -270,18 +341,36 @@ async def search_tavily_multiple(
         topic: Tavily search topic category.
         include_raw_content: Whether to request raw webpage content in results.
         search_depth: Tavily search depth preset.
-        session_id: Optional session identifier scoping per-run Tavily caps.
+        session_id: Optional session identifier scoping per-run Tavily caps and
+            circuit breaker state.
         max_concurrent_tavily_calls: Optional per-run Tavily concurrency cap.
+        circuit_breaker_failure_threshold: Consecutive exhausted transient
+            failures before opening the session Tavily circuit breaker.
+        recovery_context: `(stage, node)` pair tagging emitted recovery events.
 
     Returns:
-        Deduplicated `TavilySearchResult` items merged across all queries.
+        Deduplicated `TavilySearchResult` items merged across surviving queries.
 
     Raises:
         ValueError: If `TAVILY_API_KEY` is unset/empty or a concurrency limit
             is invalid.
     """
-    client = _get_tavily_client()
+    if not queries:
+        return []
+
     validate_tavily_limits(max_concurrent_tavily_calls=max_concurrent_tavily_calls)
+    check_circuit(session_id, _TAVILY_DEPENDENCY_KEY)
+    try:
+        client = _get_tavily_client()
+    except ValueError as exc:
+        classified = classify_error(exc)
+        record_circuit_failure(
+            session_id,
+            _TAVILY_DEPENDENCY_KEY,
+            classified=classified,
+            threshold=circuit_breaker_failure_threshold,
+        )
+        raise
 
     # Any: `AsyncTavilyClient.search` returns untyped JSON response dicts.
     responses: list[dict[str, Any] | BaseException] = await asyncio.gather(
@@ -295,6 +384,8 @@ async def search_tavily_multiple(
                 search_depth=search_depth,
                 session_id=session_id,
                 max_concurrent_tavily_calls=max_concurrent_tavily_calls,
+                circuit_breaker_failure_threshold=circuit_breaker_failure_threshold,
+                recovery_context=recovery_context,
             )
             for query in queries
         ],
@@ -303,17 +394,42 @@ async def search_tavily_multiple(
 
     # Any: Tavily response `"results"` entries are untyped JSON dicts.
     raw_results: list[dict[str, Any]] = []
+    failed_queries: list[tuple[str, Exception, ClassifiedError]] = []
     for query, response in zip(queries, responses, strict=True):
         if isinstance(response, BaseException):
             if not isinstance(response, Exception):
                 raise response
-            logger.warning("Tavily search failed for query %r: %s", query, response)
+            classified = classify_error(response)
+            if classified.error_class in ("control", "contract"):
+                raise response
+            failed_queries.append((query, response, classified))
             continue
 
         # Any: Tavily response `"results"` list holds untyped JSON dicts.
         results: list[dict[str, Any]] | None = response.get("results")
         if results is not None:
             raw_results.extend(results)
+
+    if len(failed_queries) == len(queries):
+        raise failed_queries[-1][1]
+
+    stage, node = recovery_context
+    for query, exc, classified in failed_queries:
+        logger.warning("Tavily search failed for query %r: %s", query, exc)
+        emit_recovery_event(
+            RecoveryEvent(
+                stage=stage,
+                node=node,
+                severity="warning",
+                impact="absorbed",
+                error_category=classified.category,
+                action_taken="partial_recon_query_failure",
+                message=(
+                    f"Recon search query failed ({classified.category}); "
+                    "continuing with remaining queries."
+                ),
+            )
+        )
 
     return _deduplicate_search_results(raw_results)
 
@@ -327,13 +443,15 @@ async def search_tavily(
     search_depth: TavilySearchDepth = "basic",
     session_id: str | None = None,
     max_concurrent_tavily_calls: int | None = None,
+    circuit_breaker_failure_threshold: int = _DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+    recovery_context: tuple[RecoveryStage, str] = _DEFAULT_SEARCH_RECOVERY_CONTEXT,
 ) -> list[TavilySearchResult]:
     """Query the Tavily Search API and return URL-deduplicated results.
 
     Executes an external Tavily search through the Tavily concurrency bulkhead
-    with retries (`include_images=False`), deduplicates results by normalized
-    URL (keeping the first, highest-ranked occurrence), and assigns each
-    result a deterministic 8-character hex ID.
+    with selective retries and session circuit breaking (`include_images=False`),
+    deduplicates results by normalized URL (keeping the first, highest-ranked
+    occurrence), and assigns each result a deterministic 8-character hex ID.
 
     Args:
         query: Search query string.
@@ -341,8 +459,12 @@ async def search_tavily(
         topic: Tavily search topic category.
         include_raw_content: Whether to request raw webpage content in results.
         search_depth: Tavily search depth preset.
-        session_id: Optional session identifier scoping per-run Tavily caps.
+        session_id: Optional session identifier scoping per-run Tavily caps and
+            circuit breaker state.
         max_concurrent_tavily_calls: Optional per-run Tavily concurrency cap.
+        circuit_breaker_failure_threshold: Consecutive exhausted transient
+            failures before opening the session Tavily circuit breaker.
+        recovery_context: `(stage, node)` pair tagging emitted recovery events.
 
     Returns:
         Deduplicated `TavilySearchResult` items in Tavily's original rank order.
@@ -351,7 +473,19 @@ async def search_tavily(
         ValueError: If `TAVILY_API_KEY` is unset/empty or a concurrency limit
             is invalid.
     """
-    client = _get_tavily_client()
+    check_circuit(session_id, _TAVILY_DEPENDENCY_KEY)
+    try:
+        client = _get_tavily_client()
+    except ValueError as exc:
+        classified = classify_error(exc)
+        record_circuit_failure(
+            session_id,
+            _TAVILY_DEPENDENCY_KEY,
+            classified=classified,
+            threshold=circuit_breaker_failure_threshold,
+        )
+        raise
+
     response = await _execute_tavily_search(
         client,
         query,
@@ -361,6 +495,8 @@ async def search_tavily(
         search_depth=search_depth,
         session_id=session_id,
         max_concurrent_tavily_calls=max_concurrent_tavily_calls,
+        circuit_breaker_failure_threshold=circuit_breaker_failure_threshold,
+        recovery_context=recovery_context,
     )
 
     return _deduplicate_search_results(response.get("results", []))

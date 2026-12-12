@@ -6,12 +6,15 @@ import logging
 from typing import TYPE_CHECKING, Final
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.errors import GraphBubbleUp
 
 from deep_research.configuration import format_prompt_date
 from deep_research.prompts.researcher import (
     SUMMARIZE_WEBPAGE_SYSTEM_PROMPT,
     SUMMARIZE_WEBPAGE_USER_PROMPT,
 )
+from deep_research.recovery import classify_error, emit_recovery_event
+from deep_research.schemas.recovery import RecoveryEvent
 from deep_research.schemas.sources import ProcessedSearchResult
 
 if TYPE_CHECKING:
@@ -115,11 +118,30 @@ async def summarize_search_result(
         )
         summary = content_summary.summary
         key_excerpts = content_summary.key_excerpts or None
+    except GraphBubbleUp:
+        raise
     except Exception as exc:
+        classified = classify_error(exc)
+        if classified.error_class in ("control", "contract"):
+            raise
         logger.warning(
             "Error summarizing content for URL %s; falling back to snippet: %s",
             search_result.url,
             exc,
+        )
+        emit_recovery_event(
+            RecoveryEvent(
+                stage="research",
+                node="tavily_search",
+                severity="warning",
+                impact="absorbed",
+                error_category=classified.category,
+                action_taken="snippet_fallback",
+                message=(
+                    f"Webpage summarization failed ({classified.category}); "
+                    "fell back to search snippet."
+                ),
+            )
         )
 
     return ProcessedSearchResult(
