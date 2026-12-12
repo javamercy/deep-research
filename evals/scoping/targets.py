@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from langchain_core.callbacks import get_usage_metadata_callback
@@ -19,7 +20,6 @@ from evals.scoping.simulated_user import answer_clarification
 from evals.targets import add_usage_metadata, invoke_graph_node
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from datetime import date
 
     from langchain_core.messages.ai import UsageMetadata
@@ -50,6 +50,14 @@ def _serialize_scoping_snapshot(values: Mapping[str, Any]) -> EvalPayload:
         "landscape_context": values.get("landscape_context"),
         "research_plan": serialized_plan,
     }
+
+
+def _extract_node_update(output: object) -> EvalPayload:
+    """Extract the state update mapping from a direct node invocation or `Command`."""
+    update = output.update if isinstance(output, Command) else output
+    if isinstance(update, Mapping):
+        return dict(update)
+    raise TypeError(f"Expected mapping or Command with dict update, got {type(output).__name__}.")
 
 
 # Any: LangGraph `Command` generic parameter varies across routing branches.
@@ -168,9 +176,10 @@ async def run_write_research_brief(inputs: EvalPayload) -> EvalPayload:
         {"messages": convert_to_messages(inputs["messages"])},
         as_of=inputs.get("as_of"),
     )
+    output = _extract_node_update(invocation.output)
     return {
-        "research_brief": invocation.output["research_brief"],
-        "target_language": invocation.output["target_language"],
+        "research_brief": output["research_brief"],
+        "target_language": output["target_language"],
         "usage": invocation.usage,
         "duration": invocation.duration_seconds,
     }
@@ -192,8 +201,9 @@ async def run_create_plan(inputs: EvalPayload) -> EvalPayload:
         },
         as_of=inputs.get("as_of"),
     )
+    output = _extract_node_update(invocation.output)
     return {
-        "research_plan": invocation.output["research_plan"].model_dump(mode="json"),
+        "research_plan": output["research_plan"].model_dump(mode="json"),
         "usage": invocation.usage,
         "duration": invocation.duration_seconds,
     }
@@ -212,8 +222,9 @@ async def run_create_recon_queries(inputs: EvalPayload) -> EvalPayload:
         {"research_brief": inputs["research_brief"]},
         as_of=inputs.get("as_of"),
     )
+    output = _extract_node_update(invocation.output)
     return {
-        "recon_queries": invocation.output["recon_queries"],
+        "recon_queries": output["recon_queries"],
         "usage": invocation.usage,
         "duration": invocation.duration_seconds,
     }

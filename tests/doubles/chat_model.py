@@ -1,6 +1,6 @@
 """Scripted stand-in for provider chat models, injected at `init_chat_model`."""
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import pytest
@@ -26,17 +26,21 @@ def build_tool_response(*outputs: BaseModel) -> AIMessage:
     )
 
 
+type ScriptedResponse = AIMessage | BaseException | Callable[[], Awaitable[AIMessage]]
+
+
 class ScriptedChatModel(BaseChatModel):
     """Chat model that plays `responses` in order and records every prompt it receives.
 
-    Exceptions in `responses` are raised in place of a reply. A call beyond the
-    script fails the test: LangChain's own fakes cycle instead, which hides
-    unexpected extra calls.
+    Exceptions in `responses` are raised in place of a reply, and async callables
+    are awaited to produce a reply (useful for deterministic mid-call cancellation
+    or concurrency tests). A call beyond the script fails the test: LangChain's own
+    fakes cycle instead, which hides unexpected extra calls.
     """
 
     model_id: str
-    # Pydantic would otherwise try to coerce the exceptions into `AIMessage`.
-    responses: SkipValidation[list[AIMessage | Exception]]
+    # Pydantic would otherwise try to coerce exceptions or callables into `AIMessage`.
+    responses: SkipValidation[list[ScriptedResponse]]
     received_prompts: list[list[BaseMessage]] = Field(default_factory=list)
 
     @property
@@ -61,8 +65,12 @@ class ScriptedChatModel(BaseChatModel):
             pytest.fail(f"Unscripted call {call_index + 1} to model {self.model_id!r}.")
 
         response = self.responses[call_index]
-        if isinstance(response, Exception):
+        if isinstance(response, BaseException):
             raise response
+        if callable(response):
+            raise TypeError(
+                "Async callable scripted responses require async invocation (`ainvoke`)."
+            )
         return ChatResult(generations=[ChatGeneration(message=response)])
 
     async def _agenerate(
@@ -72,7 +80,18 @@ class ScriptedChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,  # Any: signature fixed by `BaseChatModel._agenerate`.
     ) -> ChatResult:
-        return self._generate(messages, stop)
+        call_index = len(self.received_prompts)
+        self.received_prompts.append(list(messages))
+        if call_index >= len(self.responses):
+            pytest.fail(f"Unscripted call {call_index + 1} to model {self.model_id!r}.")
+
+        response = self.responses[call_index]
+        if isinstance(response, BaseException):
+            raise response
+        if callable(response):
+            message = await response()
+            return ChatResult(generations=[ChatGeneration(message=message)])
+        return ChatResult(generations=[ChatGeneration(message=response)])
 
 
 class ScriptedChatModels:
@@ -86,7 +105,7 @@ class ScriptedChatModels:
         self._model_by_id: dict[str, ScriptedChatModel] = {}
         self._unknown_model_ids: list[str] = []
 
-    def script(self, model_id: str, *responses: AIMessage | Exception) -> ScriptedChatModel:
+    def script(self, model_id: str, *responses: ScriptedResponse) -> ScriptedChatModel:
         """Register the replies for `model_id` and return its model for inspection."""
         model = ScriptedChatModel(model_id=model_id, responses=list(responses))
         self._model_by_id[model_id] = model

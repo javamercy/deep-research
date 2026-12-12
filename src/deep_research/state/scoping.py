@@ -1,8 +1,10 @@
 """LangGraph state schemas for `scoping_graph`."""
 
+from typing import NotRequired
+
 from langgraph.graph import MessagesState
 
-from deep_research.state.base import ValidatedResearchPlan
+from deep_research.state.base import RecoveryEvents, RunStatusChannel, ValidatedResearchPlan
 
 
 class ScopingInputState(MessagesState):
@@ -29,6 +31,11 @@ class ScopingState(MessagesState):
         research_plan: Generated `ResearchPlan` produced by `create_plan`,
             wrapped in `ValidatedLastValue` to coerce JSON payloads on edits
             and checkpoints.
+        run_status: Monotonically merged run outcome (`completed` < `partial` <
+            `failed`), set to `"failed"` on exhausted operational scoping errors
+            or `"completed"` when scoping finishes cleanly.
+        recovery_events: Deduplicated append-only audit trail of recovery and
+            failure events emitted during scoping.
     """
 
     clarification_question: str
@@ -37,23 +44,32 @@ class ScopingState(MessagesState):
     recon_queries: list[str]
     landscape_context: str
     research_plan: ValidatedResearchPlan
+    run_status: NotRequired[RunStatusChannel]
+    recovery_events: NotRequired[RecoveryEvents]
 
 
 class ScopingOutputState(MessagesState):
     """Output schema emitted by `scoping_graph` to downstream workflows.
 
     Inherits `messages` (`add_messages` reducer) so clarification turns and any
-    verification acknowledgement propagate back to `AgentState`.
+    verification acknowledgement propagate back to `AgentState`. Planning
+    fields are `NotRequired` so clean scoping failures (`run_status="failed"`)
+    can terminate without fabricating a brief or plan.
 
     Attributes:
         research_brief: Concrete research question consumed by
-            `supervisor_graph` and `writer_graph`.
+            `supervisor_graph` and `writer_graph` when scoping succeeds.
         target_language: Target language for the final report consumed by
-            `writer_graph`.
+            `writer_graph` when scoping succeeds.
         research_plan: Generated `ResearchPlan` coerced via
-            `ValidatedLastValue` for `supervisor_graph`.
+            `ValidatedLastValue` for `supervisor_graph` when scoping succeeds.
+        run_status: Authoritative scoping outcome (`"completed"` or `"failed"`).
+        recovery_events: Sanitized recovery and failure events recorded during
+            scoping.
     """
 
-    research_brief: str
-    target_language: str
-    research_plan: ValidatedResearchPlan
+    research_brief: NotRequired[str]
+    target_language: NotRequired[str]
+    research_plan: NotRequired[ValidatedResearchPlan]
+    run_status: NotRequired[RunStatusChannel]
+    recovery_events: NotRequired[RecoveryEvents]

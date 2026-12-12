@@ -1,6 +1,9 @@
 """Scoping workflow for request clarification, research brief synthesis, and planning."""
 
-from typing import Final, Literal
+import asyncio
+import logging
+from collections.abc import Sequence
+from typing import Final, Literal, TypedDict
 
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import (
@@ -11,7 +14,8 @@ from langchain_core.messages import (
     get_buffer_string,
 )
 from langchain_core.runnables import Runnable, RunnableConfig
-from langgraph.constants import END, START
+from langgraph.constants import START
+from langgraph.errors import GraphBubbleUp
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
@@ -30,7 +34,14 @@ from deep_research.prompts.scoping import (
     WRITE_RESEARCH_BRIEF_SYSTEM_PROMPT,
     WRITE_RESEARCH_BRIEF_USER_PROMPT,
 )
+from deep_research.recovery import (
+    classify_error,
+    collect_recovery_events,
+    emit_progress_event,
+    emit_recovery_event,
+)
 from deep_research.schemas.base import BaseAppModel
+from deep_research.schemas.recovery import RecoveryEvent, RecoveryStage, RunStatus
 from deep_research.schemas.research_plan import ResearchPlan
 from deep_research.schemas.scoping import (
     ClarificationAnswer,
@@ -45,6 +56,10 @@ from deep_research.search.tavily import (
 )
 from deep_research.state.scoping import ScopingInputState, ScopingOutputState, ScopingState
 
+logger: logging.Logger = logging.getLogger(__name__)
+
+_SCOPING_STAGE: Final[RecoveryStage] = "scoping"
+_SCOPING_PROPAGATE_CLASSES: Final[frozenset[str]] = frozenset({"control", "contract", "internal"})
 _CLARIFICATION_INTERRUPT_TYPE: Final[str] = "clarification"
 _RECON_MAX_RESULTS_PER_QUERY: Final[int] = 3
 _RECON_SEARCH_TOPIC: Final[TavilyTopic] = "general"
@@ -60,29 +75,98 @@ type _ScopingGraph = CompiledStateGraph[
 ]
 
 
+class _ScopingFailureUpdate(TypedDict):
+    """Terminal state update written when a mandatory scoping step fails operationally."""
+
+    run_status: RunStatus
+    recovery_events: list[RecoveryEvent]
+
+
 def _build_structured_model[OutputT: BaseAppModel](
     llm_config: LLMModelConfig,
     *,
     output_schema: type[OutputT],
     max_structured_output_retries: int,
     max_concurrent_llm_calls: int,
+    circuit_breaker_failure_threshold: int,
     session_id: str,
+    node: str,
 ) -> Runnable[LanguageModelInput, OutputT]:
-    """Initialize a structured-output model with scoping retry and concurrency settings."""
+    """Initialize a structured-output model with scoping resilience and concurrency settings."""
     return init_structured_model(
         llm_config,
         output_schema=output_schema,
         max_retries=max_structured_output_retries,
         session_id=session_id,
         max_concurrent_llm_calls=max_concurrent_llm_calls,
+        circuit_breaker_failure_threshold=circuit_breaker_failure_threshold,
+        recovery_context=(_SCOPING_STAGE, node),
     )
+
+
+def _attach_recovery_events(
+    update: dict[str, object],
+    collected_events: Sequence[RecoveryEvent],
+) -> dict[str, object]:
+    """Return `update` with `recovery_events` attached when any events were collected."""
+    if not collected_events:
+        return update
+    return {**update, "recovery_events": list(collected_events)}
+
+
+def _build_scoping_failure_update(
+    exc: Exception,
+    *,
+    node: str,
+    session_id: str,
+    collected_events: Sequence[RecoveryEvent],
+) -> _ScopingFailureUpdate:
+    """Classify a scoping error, re-raising non-operational classes or building a failure update.
+
+    Re-raises Class 1 (`control`), Class 2A (`contract`), and Class 4 (`internal`)
+    errors untouched. For exhausted operational failures (Class 2B, 3A, 3B), logs
+    the exception, emits a sanitized fatal `RecoveryEvent`, and returns the
+    terminal `run_status="failed"` update payload.
+    """
+    classified = classify_error(exc)
+    if classified.error_class in _SCOPING_PROPAGATE_CLASSES:
+        raise exc
+
+    logger.error(
+        "Scoping node %s failed (session_id=%s, category=%s): %s",
+        node,
+        session_id,
+        classified.category,
+        classified.sanitized_message,
+        exc_info=exc,
+    )
+    fatal_event = emit_recovery_event(
+        RecoveryEvent(
+            stage=_SCOPING_STAGE,
+            node=node,
+            severity="error",
+            impact="fatal",
+            error_category=classified.category,
+            action_taken="aborted_run",
+            message=f"Scoping failed in {node}: {classified.sanitized_message}",
+        )
+    )
+    events = (
+        list(collected_events)
+        if any(event.id == fatal_event.id for event in collected_events)
+        else [*collected_events, fatal_event]
+    )
+    return {
+        "run_status": "failed",
+        "recovery_events": events,
+    }
 
 
 async def assess_clarification(
     state: ScopingState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> Command[Literal["ask_clarification", "write_research_brief"]]:
+) -> Command[Literal["ask_clarification", "write_research_brief", "__end__"]]:
     """Assess whether the user request needs clarification before research begins.
 
     Reads `messages` from state and resolves runtime settings (`allow_clarification`,
@@ -90,12 +174,14 @@ async def assess_clarification(
     `configurable.thread_id` for session tracking. When `allow_clarification` is false,
     skips the model call and routes directly to `write_research_brief`. Because `messages`
     uses the `add_messages` reducer, the verification acknowledgement is returned as a
-    single-item list to append to the conversation.
+    single-item list to append to the conversation. Operational failures route cleanly
+    to `"__end__"` with `run_status="failed"`, while control, contract, and internal
+    errors propagate immediately.
 
     Returns:
-        A `Command` routing to `ask_clarification` with `clarification_question` set, or
+        A `Command` routing to `ask_clarification` with `clarification_question` set,
         to `write_research_brief` with an appended verification `AIMessage` (or no update
-        when clarification is disabled).
+        when clarification is disabled), or to `"__end__"` on exhausted operational error.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
@@ -103,12 +189,10 @@ async def assess_clarification(
     if not configuration.allow_clarification:
         return Command(goto="write_research_brief")
 
-    model = _build_structured_model(
-        configuration.clarification_llm_config,
-        output_schema=ClarificationDecision,
-        max_structured_output_retries=configuration.max_structured_output_retries,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-        session_id=session_id,
+    emit_progress_event(
+        stage=_SCOPING_STAGE,
+        node="assess_clarification",
+        message="Assessing whether clarification is needed.",
     )
     messages = [
         SystemMessage(
@@ -120,17 +204,47 @@ async def assess_clarification(
             )
         ),
     ]
-    decision = await model.ainvoke(messages, config=config)
+
+    with collect_recovery_events() as collected_events:
+        try:
+            model = _build_structured_model(
+                configuration.clarification_llm_config,
+                output_schema=ClarificationDecision,
+                max_structured_output_retries=configuration.max_structured_output_retries,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                session_id=session_id,
+                node="assess_clarification",
+            )
+            decision = await model.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            return Command(
+                goto="__end__",
+                update=_build_scoping_failure_update(
+                    exc,
+                    node="assess_clarification",
+                    session_id=session_id,
+                    collected_events=collected_events,
+                ),
+            )
 
     if decision.need_clarification:
         return Command(
             goto="ask_clarification",
-            update={"clarification_question": decision.question},
+            update=_attach_recovery_events(
+                {"clarification_question": decision.question},
+                collected_events,
+            ),
         )
 
     return Command(
         goto="write_research_brief",
-        update={"messages": [AIMessage(content=decision.verification)]},
+        update=_attach_recovery_events(
+            {"messages": [AIMessage(content=decision.verification)]},
+            collected_events,
+        ),
     )
 
 
@@ -167,25 +281,24 @@ async def write_research_brief(
     state: ScopingState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> dict[str, str]:
+) -> Command[Literal["create_recon_queries", "__end__"]]:
     """Synthesize the conversation history into a structured research brief.
 
     Reads `messages` from state and invokes `research_brief_llm_config` (retried up to
     `max_structured_output_retries`) with `ResearchQuestion` structured output.
-    Requires `configurable.thread_id` for session tracking.
+    Requires `configurable.thread_id` for session tracking. Exhausted operational
+    failures abort scoping cleanly (`run_status="failed"`).
 
     Returns:
-        A partial state update setting `research_brief` and `target_language`.
+        A `Command` routing to `create_recon_queries` with `research_brief` and
+        `target_language` set, or to `"__end__"` on exhausted operational error.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-
-    model = _build_structured_model(
-        configuration.research_brief_llm_config,
-        output_schema=ResearchQuestion,
-        max_structured_output_retries=configuration.max_structured_output_retries,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-        session_id=session_id,
+    emit_progress_event(
+        stage=_SCOPING_STAGE,
+        node="write_research_brief",
+        message="Synthesizing research brief.",
     )
     messages = [
         SystemMessage(
@@ -197,38 +310,67 @@ async def write_research_brief(
             )
         ),
     ]
-    research_question = await model.ainvoke(messages, config=config)
 
-    return {
-        "research_brief": research_question.research_brief,
-        "target_language": research_question.target_language,
-    }
+    with collect_recovery_events() as collected_events:
+        try:
+            model = _build_structured_model(
+                configuration.research_brief_llm_config,
+                output_schema=ResearchQuestion,
+                max_structured_output_retries=configuration.max_structured_output_retries,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                session_id=session_id,
+                node="write_research_brief",
+            )
+            research_question = await model.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            return Command(
+                goto="__end__",
+                update=_build_scoping_failure_update(
+                    exc,
+                    node="write_research_brief",
+                    session_id=session_id,
+                    collected_events=collected_events,
+                ),
+            )
+
+    return Command(
+        goto="create_recon_queries",
+        update=_attach_recovery_events(
+            {
+                "research_brief": research_question.research_brief,
+                "target_language": research_question.target_language,
+            },
+            collected_events,
+        ),
+    )
 
 
 async def create_recon_queries(
     state: ScopingState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> dict[str, list[str]]:
+) -> Command[Literal["run_recon_search", "__end__"]]:
     """Generate 0 to 3 pre-planning reconnaissance queries from `research_brief`.
 
     Reads `research_brief` from state and invokes `recon_queries_llm_config` with
     `ReconQueries` structured output (capped at 3 queries, retried up to
     `max_structured_output_retries`). Requires `configurable.thread_id` for
-    session tracking.
+    session tracking. Exhausted operational failures abort scoping cleanly
+    (`run_status="failed"`).
 
     Returns:
-        A partial state update setting `recon_queries`.
+        A `Command` routing to `run_recon_search` with `recon_queries` set, or to
+        `"__end__"` on exhausted operational error.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-
-    model = _build_structured_model(
-        configuration.recon_queries_llm_config,
-        output_schema=ReconQueries,
-        max_structured_output_retries=configuration.max_structured_output_retries,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-        session_id=session_id,
+    emit_progress_event(
+        stage=_SCOPING_STAGE,
+        node="create_recon_queries",
+        message="Generating reconnaissance search queries.",
     )
     messages = [
         SystemMessage(
@@ -240,76 +382,134 @@ async def create_recon_queries(
             )
         ),
     ]
-    recon_queries = await model.ainvoke(messages, config=config)
 
-    return {"recon_queries": recon_queries.queries}
+    with collect_recovery_events() as collected_events:
+        try:
+            model = _build_structured_model(
+                configuration.recon_queries_llm_config,
+                output_schema=ReconQueries,
+                max_structured_output_retries=configuration.max_structured_output_retries,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                session_id=session_id,
+                node="create_recon_queries",
+            )
+            recon_queries = await model.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            return Command(
+                goto="__end__",
+                update=_build_scoping_failure_update(
+                    exc,
+                    node="create_recon_queries",
+                    session_id=session_id,
+                    collected_events=collected_events,
+                ),
+            )
+
+    return Command(
+        goto="run_recon_search",
+        update=_attach_recovery_events(
+            {"recon_queries": recon_queries.queries},
+            collected_events,
+        ),
+    )
 
 
 async def run_recon_search(
     state: ScopingState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> dict[str, str]:
+) -> Command[Literal["create_plan", "__end__"]]:
     """Run parallel snippet-only Tavily searches for `recon_queries` and format XML context.
 
     Reads `recon_queries` from state. Short-circuits with an empty
-    `landscape_context` string when `recon_queries` is empty or when Tavily
-    returns no results; otherwise resolves `max_concurrent_tavily_calls` and
-    `configurable.thread_id` (required when `recon_queries` is non-empty),
-    queries Tavily with `search_depth="advanced"` and
-    `include_raw_content=False` (without writing to `BaseStore`), and
-    serializes the deduplicated hits via `landscape_context_to_xml`.
+    `landscape_context` string when `recon_queries` is empty; otherwise resolves
+    `max_concurrent_tavily_calls` and `configurable.thread_id` (required when
+    `recon_queries` is non-empty), queries Tavily with `search_depth="advanced"`
+    and `include_raw_content=False` (without writing to `BaseStore`), and
+    serializes surviving deduplicated hits via `landscape_context_to_xml`.
+    Partial query failures emit absorbed recovery events and proceed; total
+    operational failure aborts scoping cleanly (`run_status="failed"`).
 
     Returns:
-        A partial state update setting `landscape_context`.
+        A `Command` routing to `create_plan` with `landscape_context` set, or to
+        `"__end__"` when every non-empty recon query fails operationally.
     """
     queries = state["recon_queries"]
     if not queries:
-        return {"landscape_context": ""}
+        return Command(goto="create_plan", update={"landscape_context": ""})
 
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-
-    search_results = await search_tavily_multiple(
-        queries,
-        max_results=_RECON_MAX_RESULTS_PER_QUERY,
-        topic=_RECON_SEARCH_TOPIC,
-        include_raw_content=False,
-        search_depth=_RECON_SEARCH_DEPTH,
-        session_id=session_id,
-        max_concurrent_tavily_calls=configuration.max_concurrent_tavily_calls,
+    emit_progress_event(
+        stage=_SCOPING_STAGE,
+        node="run_recon_search",
+        message=f"Running {len(queries)} reconnaissance search(es).",
     )
-    if not search_results:
-        return {"landscape_context": ""}
 
-    return {"landscape_context": landscape_context_to_xml(search_results)}
+    with collect_recovery_events() as collected_events:
+        try:
+            search_results = await search_tavily_multiple(
+                queries,
+                max_results=_RECON_MAX_RESULTS_PER_QUERY,
+                topic=_RECON_SEARCH_TOPIC,
+                include_raw_content=False,
+                search_depth=_RECON_SEARCH_DEPTH,
+                session_id=session_id,
+                max_concurrent_tavily_calls=configuration.max_concurrent_tavily_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                recovery_context=(_SCOPING_STAGE, "run_recon_search"),
+            )
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            return Command(
+                goto="__end__",
+                update=_build_scoping_failure_update(
+                    exc,
+                    node="run_recon_search",
+                    session_id=session_id,
+                    collected_events=collected_events,
+                ),
+            )
+
+    landscape_context = landscape_context_to_xml(search_results) if search_results else ""
+    return Command(
+        goto="create_plan",
+        update=_attach_recovery_events(
+            {"landscape_context": landscape_context},
+            collected_events,
+        ),
+    )
 
 
 async def create_plan(
     state: ScopingState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> dict[str, ResearchPlan]:
+) -> Command[Literal["__end__"]]:
     """Generate a structured research plan from `research_brief` and optional reconnaissance context.
 
     Reads `research_brief` and optional `landscape_context` from state, appending
     `landscape_context` as a second `HumanMessage` when non-empty. Invokes
     `research_plan_llm_config` with `ResearchPlan` structured output (retried up to
     `max_structured_output_retries`). Requires `configurable.thread_id` for session
-    tracking.
+    tracking. Sets `run_status="completed"` on success or aborts cleanly with
+    `run_status="failed"` on exhausted operational errors.
 
     Returns:
-        A partial state update setting `research_plan`.
+        A terminal `Command` targeting `"__end__"` with `research_plan` and
+        `run_status="completed"` on success, or `run_status="failed"` and
+        `recovery_events` on operational failure.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-
-    model = _build_structured_model(
-        configuration.research_plan_llm_config,
-        output_schema=ResearchPlan,
-        max_structured_output_retries=configuration.max_structured_output_retries,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-        session_id=session_id,
+    emit_progress_event(
+        stage=_SCOPING_STAGE,
+        node="create_plan",
+        message="Creating structured research plan.",
     )
     messages: list[BaseMessage] = [
         SystemMessage(content=CREATE_PLAN_SYSTEM_PROMPT.format(date=configuration.today_str)),
@@ -320,24 +520,54 @@ async def create_plan(
     if landscape_context := state.get("landscape_context"):
         messages.append(HumanMessage(content=landscape_context))
 
-    research_plan = await model.ainvoke(messages, config=config)
+    with collect_recovery_events() as collected_events:
+        try:
+            model = _build_structured_model(
+                configuration.research_plan_llm_config,
+                output_schema=ResearchPlan,
+                max_structured_output_retries=configuration.max_structured_output_retries,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                session_id=session_id,
+                node="create_plan",
+            )
+            research_plan = await model.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            return Command(
+                goto="__end__",
+                update=_build_scoping_failure_update(
+                    exc,
+                    node="create_plan",
+                    session_id=session_id,
+                    collected_events=collected_events,
+                ),
+            )
 
-    return {"research_plan": research_plan}
+    return Command(
+        goto="__end__",
+        update=_attach_recovery_events(
+            {
+                "research_plan": research_plan,
+                "run_status": "completed",
+            },
+            collected_events,
+        ),
+    )
 
 
-# Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.
-def build_scoping_graph(
-    checkpointer: Checkpointer,
-) -> CompiledStateGraph[ScopingState, Configuration, ScopingInputState, ScopingOutputState]:  # pyrefly: ignore [bad-specialization]
+def build_scoping_graph(checkpointer: Checkpointer) -> _ScopingGraph:
     """Build and compile the scoping workflow graph.
 
     Uses `ScopingState` internally with `ScopingInputState` as input,
     `ScopingOutputState` as output, and `Configuration` as context schema.
-    Declares fixed edges from `START` to `assess_clarification`, from
-    `ask_clarification` back to `assess_clarification`, and sequentially from
-    `write_research_brief` through `create_recon_queries`, `run_recon_search`,
-    and `create_plan` to `END`; clarification branching is driven by `Command`
-    returns in `assess_clarification`.
+    Declares fixed edges from `START` to `assess_clarification` and from
+    `ask_clarification` back to `assess_clarification`; all five mandatory
+    scoping steps (`assess_clarification`, `write_research_brief`,
+    `create_recon_queries`, `run_recon_search`, `create_plan`) route via
+    `Command` so exhausted operational errors terminate directly at `"__end__"`
+    with `run_status="failed"`.
 
     Args:
         checkpointer: Checkpointer for state persistence, or `None` when supplied by the
@@ -371,9 +601,5 @@ def build_scoping_graph(
 
     builder.add_edge(START, "assess_clarification")
     builder.add_edge("ask_clarification", "assess_clarification")
-    builder.add_edge("write_research_brief", "create_recon_queries")
-    builder.add_edge("create_recon_queries", "run_recon_search")
-    builder.add_edge("run_recon_search", "create_plan")
-    builder.add_edge("create_plan", END)
 
     return builder.compile(checkpointer=checkpointer)
