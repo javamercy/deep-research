@@ -135,8 +135,8 @@ def _read_json_file(path: Path, *, required: bool) -> dict[str, object]:
         return {}
 
     try:
-        raw_text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+        raw_text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
         raise CliUsageError(f"Could not read configuration file {path}: {exc}") from exc
 
     return _parse_json_object(raw_text, source_label=str(path))
@@ -404,9 +404,8 @@ def load_layered_env(
         seen_resolved.add(resolved)
 
         try:
-            with candidate.open(encoding="utf-8"):
-                pass
-        except OSError as exc:
+            candidate.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
             raise CliUsageError(f"Could not read environment file {candidate}: {exc}") from exc
 
         load_dotenv(dotenv_path=candidate, override=False)
@@ -428,8 +427,8 @@ def load_configuration(
 
     Precedence (highest to lowest): `allow_clarification_override` /
     `model_override`, `explicit_config` (path or `'-'` for `stdin_text`),
-    `./deep-research.json`, `<user_config_dir>/config.json`, uppercased
-    environment variables, and `Configuration` defaults.
+    `./deep-research.json`, `<user_config_dir>/config.json`,
+    `DEEP_RESEARCH_*` environment variables, and `Configuration` defaults.
 
     Raises:
         CliUsageError: If an explicit config file is missing, any config JSON
@@ -512,7 +511,7 @@ def write_init_config_file(
     content = build_init_config_json(model=model)
     try:
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_text(content, encoding="utf-8")
+        target_path.write_text(content, encoding="utf-8", newline="\n")
     except OSError as exc:
         raise CliUsageError(f"Could not write configuration file {target_path}: {exc}") from exc
 

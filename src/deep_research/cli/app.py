@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib.metadata
+import io
 import sys
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
@@ -723,6 +724,22 @@ def run_cli(
         return _EXIT_FAILURE
 
 
+def _use_utf8_for_redirected_streams() -> None:
+    """Make piped and redirected standard streams UTF-8 on every platform.
+
+    Windows otherwise uses a legacy code page, which garbles non-ASCII input
+    and can fail while writing a finished report. Interactive consoles already
+    handle Unicode and are left unchanged.
+    """
+    if isinstance(sys.stdin, io.TextIOWrapper) and not sys.stdin.isatty():
+        sys.stdin.reconfigure(encoding="utf-8-sig")
+    if isinstance(sys.stdout, io.TextIOWrapper) and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
+    if isinstance(sys.stderr, io.TextIOWrapper) and not sys.stderr.isatty():
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def main() -> None:
     """CLI entry point for `deep-research` and `python -m deep_research`."""
+    _use_utf8_for_redirected_streams()
     raise SystemExit(run_cli())

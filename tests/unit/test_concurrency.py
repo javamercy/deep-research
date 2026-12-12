@@ -42,8 +42,8 @@ async def _check_slot_contention(
 async def test_session_llm_limit_includes_summaries_but_allows_other_sessions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LLM_MAX_CONCURRENCY", "2")
-    monkeypatch.setenv("LLM_SUMMARIZATION_MAX_CONCURRENCY", "2")
+    monkeypatch.setenv("DEEP_RESEARCH_LLM_MAX_CONCURRENCY", "2")
+    monkeypatch.setenv("DEEP_RESEARCH_LLM_SUMMARIZATION_MAX_CONCURRENCY", "2")
 
     await _check_slot_contention(
         acquire_llm_slot(session_id="a", max_concurrent_llm_calls=1),
@@ -55,8 +55,8 @@ async def test_session_llm_limit_includes_summaries_but_allows_other_sessions(
 async def test_process_summary_limit_spares_capacity_for_other_roles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LLM_MAX_CONCURRENCY", "2")
-    monkeypatch.setenv("LLM_SUMMARIZATION_MAX_CONCURRENCY", "1")
+    monkeypatch.setenv("DEEP_RESEARCH_LLM_MAX_CONCURRENCY", "2")
+    monkeypatch.setenv("DEEP_RESEARCH_LLM_SUMMARIZATION_MAX_CONCURRENCY", "1")
 
     await _check_slot_contention(
         acquire_llm_slot(session_id="a", is_summarization=True),
@@ -66,7 +66,7 @@ async def test_process_summary_limit_spares_capacity_for_other_roles(
 
 
 async def test_session_search_limit_allows_other_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TAVILY_MAX_CONCURRENCY", "2")
+    monkeypatch.setenv("DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY", "2")
 
     await _check_slot_contention(
         acquire_tavily_slot(session_id="a", max_concurrent_tavily_calls=1),
@@ -78,8 +78,8 @@ async def test_session_search_limit_allows_other_sessions(monkeypatch: pytest.Mo
 async def test_process_search_limit_spans_sessions_without_blocking_llms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("TAVILY_MAX_CONCURRENCY", "1")
-    monkeypatch.setenv("LLM_MAX_CONCURRENCY", "1")
+    monkeypatch.setenv("DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY", "1")
+    monkeypatch.setenv("DEEP_RESEARCH_LLM_MAX_CONCURRENCY", "1")
 
     await _check_slot_contention(
         acquire_tavily_slot(session_id="a"),
@@ -92,7 +92,7 @@ async def test_process_search_limit_spans_sessions_without_blocking_llms(
     "limit", [pytest.param("0", id="zero"), pytest.param("1.5", id="fraction")]
 )
 def test_search_rejects_invalid_process_limit(monkeypatch: pytest.MonkeyPatch, limit: str) -> None:
-    monkeypatch.setenv("TAVILY_MAX_CONCURRENCY", limit)
+    monkeypatch.setenv("DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY", limit)
 
-    with pytest.raises(ValueError, match="TAVILY_MAX_CONCURRENCY"):
+    with pytest.raises(ValueError, match="DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY"):
         validate_tavily_limits()

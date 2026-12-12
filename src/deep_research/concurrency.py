@@ -15,9 +15,11 @@ DEFAULT_LLM_MAX_CONCURRENCY: Final[int] = 10
 DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY: Final[int] = 10
 DEFAULT_TAVILY_MAX_CONCURRENCY: Final[int] = 5
 
-_LLM_MAX_CONCURRENCY_ENV: Final[str] = "LLM_MAX_CONCURRENCY"
-_LLM_SUMMARIZATION_MAX_CONCURRENCY_ENV: Final[str] = "LLM_SUMMARIZATION_MAX_CONCURRENCY"
-_TAVILY_MAX_CONCURRENCY_ENV: Final[str] = "TAVILY_MAX_CONCURRENCY"
+_LLM_MAX_CONCURRENCY_ENV: Final[str] = "DEEP_RESEARCH_LLM_MAX_CONCURRENCY"
+_LLM_SUMMARIZATION_MAX_CONCURRENCY_ENV: Final[str] = (
+    "DEEP_RESEARCH_LLM_SUMMARIZATION_MAX_CONCURRENCY"
+)
+_TAVILY_MAX_CONCURRENCY_ENV: Final[str] = "DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY"
 
 _LLM_LANE: Final[str] = "llm"
 _SUMMARIZATION_LANE: Final[str] = "summarization"
@@ -118,7 +120,7 @@ def validate_tavily_limits(*, max_concurrent_tavily_calls: int | None = None) ->
     """Validate process-wide and optional per-run Tavily concurrency limits.
 
     Raises:
-        ValueError: If `TAVILY_MAX_CONCURRENCY` or `max_concurrent_tavily_calls`
+        ValueError: If `DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY` or `max_concurrent_tavily_calls`
             is not a positive integer (>= 1).
     """
     _resolve_tavily_limit()
@@ -208,7 +210,7 @@ async def acquire_tavily_slot(
         max_concurrent_tavily_calls: Optional per-run Tavily concurrency cap.
 
     Raises:
-        ValueError: If `max_concurrent_tavily_calls` or `TAVILY_MAX_CONCURRENCY`
+        ValueError: If `max_concurrent_tavily_calls` or `DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY`
             is not a positive integer (>= 1).
     """
     if max_concurrent_tavily_calls is not None:

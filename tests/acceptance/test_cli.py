@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -471,3 +472,42 @@ def test_c12_python_module_entrypoint_help_and_version() -> None:
     )
     assert version_proc.returncode == 0
     assert "deep-research" in version_proc.stdout
+
+
+def test_piped_output_is_utf8_under_legacy_code_page(tmp_path: Path) -> None:
+    """Redirected output stays UTF-8 when the platform default cannot encode it."""
+    cwd = tmp_path / "proje\u015f"
+    cwd.mkdir()
+
+    process = subprocess.run(
+        [sys.executable, "-m", "deep_research", "config", "path"],
+        cwd=cwd,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "XDG_CONFIG_HOME": str(tmp_path / "xdg")},
+        capture_output=True,
+        check=False,
+    )
+
+    assert process.returncode == 0, process.stderr
+    assert "\u015f" in process.stdout.decode("utf-8")
+
+
+def test_piped_input_is_utf8_under_legacy_code_page(tmp_path: Path) -> None:
+    """Piped config JSON is decoded as UTF-8, with or without a byte order mark."""
+    config_json = '{"default_model": "openai:\u015fehir"}'
+
+    for encoding in ("utf-8", "utf-8-sig"):
+        process = subprocess.run(
+            [sys.executable, "-m", "deep_research", "config", "show", "--raw", "--config", "-"],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "PYTHONIOENCODING": "cp1252",
+                "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
+            },
+            input=config_json.encode(encoding),
+            capture_output=True,
+            check=False,
+        )
+
+        assert process.returncode == 0, process.stderr
+        assert json.loads(process.stdout)["default_model"] == "openai:\u015fehir"

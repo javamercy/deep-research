@@ -1,15 +1,30 @@
 [project]
 name = "deep-research"
 version = "0.1.0"
-description = "Build a deep research agent"
+description = "Multi-agent deep research CLI that plans, searches the web, and writes cited reports"
 readme = "README.md"
 requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "Emre Kurşun" }]
+keywords = ["agents", "cli", "deep-research", "langchain", "langgraph", "llm", "web-search"]
+classifiers = [
+    "Private :: Do Not Upload", # Distributed through Git only; PyPI rejects this classifier
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "langchain>=1.4.2",
     "langchain-anthropic>=1.9.0",
     "langchain-ollama>=1.2.0",
     "langchain-openai>=1.8.7",
-    "langchain-openrouter>=0.2.9",
+    "langchain-openrouter>=0.3.0",
     "langgraph>=1.2.12",
     "langsmith>=0.14.0",
     "markdown-it-py>=4.3.0",
@@ -20,18 +35,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-openrouter = ["langchain-openrouter>=0.3.0"]
-openai = ["langchain-openai>=1.4.1"]
-anthropic = ["langchain-anthropic>=1.5.3"]
-ollama = ["langchain-ollama"]
 google = ["langchain-google-genai>=4.3.1"]
-all-providers = [
-    "langchain-openrouter>=0.3.0",
-    "langchain-openai>=1.4.1",
-    "langchain-anthropic>=1.5.3",
-    "langchain-ollama",
-    "langchain-google-genai>=4.3.1",
-]
+
+[project.urls]
+Homepage = "https://github.com/javamercy/deep-research"
+Repository = "https://github.com/javamercy/deep-research"
+Issues = "https://github.com/javamercy/deep-research/issues"
+Releases = "https://github.com/javamercy/deep-research/releases"
 
 [project.scripts]
 deep-research = "deep_research.cli.app:main"
@@ -47,7 +57,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.12.17,<0.13.0"]
+requires = ["uv_build>=0.12.17,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.ruff]

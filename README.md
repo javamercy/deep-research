@@ -85,7 +85,7 @@ User defaults respect `$XDG_CONFIG_HOME/deep-research/` and fall back to `~/.con
 2. `--config PATH` (or `--config -` to pipe JSON on `stdin` with a positional `question`)
 3. `./deep-research.json`
 4. `$XDG_CONFIG_HOME/deep-research/config.json` (or `~/.config/deep-research/config.json`)
-5. Uppercased environment variables (e.g., `DEFAULT_MODEL`, `MAX_SUPERVISOR_ITERATIONS`)
+5. `DEEP_RESEARCH_*` environment variables (e.g., `DEEP_RESEARCH_DEFAULT_MODEL`, `DEEP_RESEARCH_MAX_SUPERVISOR_ITERATIONS`)
 6. `Configuration` class defaults
 
 ### Example `config.json`
@@ -120,3 +120,11 @@ uv run pytest
 # Format, lint, and type-check (ruff + pyrefly)
 uv run python scripts/check.py
 ```
+
+## Acknowledgments
+
+This project was inspired by LangChain's [Open Deep Research](https://github.com/langchain-ai/open_deep_research) and adapts parts of it. The architecture has since been substantially redesigned and extended. It is not affiliated with or endorsed by LangChain.
+
+## License
+
+Released under the [MIT License](LICENSE). Material adapted from Open Deep Research remains under LangChain's MIT license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

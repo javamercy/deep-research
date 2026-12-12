@@ -429,27 +429,8 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-all-providers = [
-    { name = "langchain-anthropic" },
-    { name = "langchain-google-genai" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langchain-openrouter" },
-]
-anthropic = [
-    { name = "langchain-anthropic" },
-]
 google = [
     { name = "langchain-google-genai" },
-]
-ollama = [
-    { name = "langchain-ollama" },
-]
-openai = [
-    { name = "langchain-openai" },
-]
-openrouter = [
-    { name = "langchain-openrouter" },
 ]
 
 [package.dev-dependencies]
@@ -466,19 +447,10 @@ dev = [
 requires-dist = [
     { name = "langchain", specifier = ">=1.4.2" },
     { name = "langchain-anthropic", specifier = ">=1.9.0" },
-    { name = "langchain-anthropic", marker = "extra == 'all-providers'", specifier = ">=1.5.3" },
-    { name = "langchain-anthropic", marker = "extra == 'anthropic'", specifier = ">=1.5.3" },
-    { name = "langchain-google-genai", marker = "extra == 'all-providers'", specifier = ">=4.3.1" },
     { name = "langchain-google-genai", marker = "extra == 'google'", specifier = ">=4.3.1" },
     { name = "langchain-ollama", specifier = ">=1.2.0" },
-    { name = "langchain-ollama", marker = "extra == 'all-providers'" },
-    { name = "langchain-ollama", marker = "extra == 'ollama'" },
     { name = "langchain-openai", specifier = ">=1.8.7" },
-    { name = "langchain-openai", marker = "extra == 'all-providers'", specifier = ">=1.4.1" },
-    { name = "langchain-openai", marker = "extra == 'openai'", specifier = ">=1.4.1" },
-    { name = "langchain-openrouter", specifier = ">=0.2.9" },
-    { name = "langchain-openrouter", marker = "extra == 'all-providers'", specifier = ">=0.3.0" },
-    { name = "langchain-openrouter", marker = "extra == 'openrouter'", specifier = ">=0.3.0" },
+    { name = "langchain-openrouter", specifier = ">=0.3.0" },
     { name = "langgraph", specifier = ">=1.2.12" },
     { name = "langsmith", specifier = ">=0.14.0" },
     { name = "markdown-it-py", specifier = ">=4.3.0" },
@@ -487,7 +459,7 @@ requires-dist = [
     { name = "rich", specifier = ">=15.0.0" },
     { name = "tavily-python", specifier = ">=0.8.4" },
 ]
-provides-extras = ["openrouter", "openai", "anthropic", "ollama", "google", "all-providers"]
+provides-extras = ["google"]
 
 [package.metadata.requires-dev]
 dev = [

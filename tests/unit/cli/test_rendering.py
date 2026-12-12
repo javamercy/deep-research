@@ -166,6 +166,22 @@ def test_deliver_report_writes_output_file_and_suppresses_stdout(tmp_path: Path)
     assert stdout_buf.getvalue() == ""
 
 
+def test_deliver_report_output_file_is_utf8_with_lf_line_endings(tmp_path: Path) -> None:
+    output_path = tmp_path / "report.md"
+    report = "# \u0130stanbul\n\nBody\n"
+
+    deliver_report(
+        _build_outcome(final_report=report),
+        stdout_console=Console(file=io.StringIO()),
+        stderr_console=Console(file=io.StringIO()),
+        stdout_stream=io.StringIO(),
+        raw=False,
+        output_path=output_path,
+    )
+
+    assert output_path.read_bytes() == report.encode("utf-8")
+
+
 def test_deliver_report_writes_raw_markdown_when_piped_or_raw_flag() -> None:
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()

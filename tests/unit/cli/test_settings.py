@@ -159,7 +159,7 @@ def test_load_configuration_merges_layers_with_whole_role_replacement(
     user_dir.mkdir(parents=True)
     explicit_config = tmp_path / "override.json"
 
-    monkeypatch.setenv("MAX_ADDED_PLAN_TASKS", "4")
+    monkeypatch.setenv("DEEP_RESEARCH_MAX_ADDED_PLAN_TASKS", "4")
     (user_dir / "config.json").write_text(
         json.dumps(
             {
@@ -415,3 +415,35 @@ def test_diagnose_configuration_warns_when_langsmith_tracing_enabled_without_key
     assert any(
         "LANGSMITH_API_KEY" in check.detail and check.status == "warning" for check in report.checks
     )
+
+
+def test_load_configuration_accepts_json_file_with_byte_order_mark(tmp_path: Path) -> None:
+    (tmp_path / "deep-research.json").write_text(
+        '{"max_supervisor_iterations": 2}', encoding="utf-8-sig"
+    )
+
+    config = load_configuration(cwd=tmp_path, user_config_dir=tmp_path / "user")
+
+    assert config.max_supervisor_iterations == 2
+
+
+def test_non_utf8_files_raise_usage_errors_naming_the_file(tmp_path: Path) -> None:
+    config_path = tmp_path / "utf16.json"
+    env_path = tmp_path / "utf16.env"
+    config_path.write_text("{}", encoding="utf-16")
+    env_path.write_text("DR_TEST_UTF16=value", encoding="utf-16")
+
+    with pytest.raises(CliUsageError, match=r"utf16\.json"):
+        load_configuration(
+            cwd=tmp_path, user_config_dir=tmp_path / "user", explicit_config=str(config_path)
+        )
+    with pytest.raises(CliUsageError, match=r"utf16\.env"):
+        load_layered_env(
+            cwd=tmp_path, user_config_dir=tmp_path / "user", explicit_env_file=env_path
+        )
+
+
+def test_write_init_config_file_uses_lf_line_endings(tmp_path: Path) -> None:
+    target = write_init_config_file(tmp_path / "config.json")
+
+    assert b"\r" not in target.read_bytes()

@@ -2,7 +2,7 @@
 
 import socket
 from collections.abc import Iterator
-from typing import NoReturn
+from typing import Any, NoReturn
 from uuid import uuid4
 
 import pytest
@@ -24,13 +24,26 @@ def _fail_on_violations(subject: str, violations: list[str]) -> None:
 
 @pytest.fixture(autouse=True)
 def _block_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Fail any test that opens a real network connection."""
+    """Fail any test that opens a real network connection.
+
+    `socket.socketpair` stays usable because Windows builds it from a loopback
+    connection, and asyncio needs one for every event loop.
+    """
     attempted_addresses: list[str] = []
+    original_connect = socket.socket.connect
+    original_socketpair = socket.socketpair
 
     def reject_connection(_socket: socket.socket, address: object) -> NoReturn:
         attempted_addresses.append(str(address))
         pytest.fail(f"Test attempted a real network connection to {address!r}.")
 
+    # Any: forwards the platform-specific `socket.socketpair` signature unchanged.
+    def create_socketpair(*args: Any, **kwargs: Any) -> tuple[socket.socket, socket.socket]:
+        with pytest.MonkeyPatch.context() as unblocked:
+            unblocked.setattr(socket.socket, "connect", original_connect)
+            return original_socketpair(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "socketpair", create_socketpair)
     monkeypatch.setattr(socket.socket, "connect", reject_connection)
     monkeypatch.setattr(socket.socket, "connect_ex", reject_connection)
     yield
@@ -40,8 +53,9 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stop the developer's shell settings and tracing from affecting results."""
+    monkeypatch.setenv("COLUMNS", "120")
     for field_name in Configuration.model_fields:
-        monkeypatch.delenv(field_name.upper(), raising=False)
+        monkeypatch.delenv(f"DEEP_RESEARCH_{field_name.upper()}", raising=False)
     for variable_name in (
         "TAVILY_API_KEY",
         "OPENROUTER_API_KEY",
@@ -50,6 +64,9 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
         "LANGSMITH_API_KEY",
+        "DEEP_RESEARCH_LLM_MAX_CONCURRENCY",
+        "DEEP_RESEARCH_LLM_SUMMARIZATION_MAX_CONCURRENCY",
+        "DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY",
     ):
         monkeypatch.delenv(variable_name, raising=False)
     for variable_name in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):

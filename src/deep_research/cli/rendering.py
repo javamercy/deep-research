@@ -309,7 +309,7 @@ def deliver_report(
 
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(outcome.final_report, encoding="utf-8")
+        output_path.write_text(outcome.final_report, encoding="utf-8", newline="\n")
         return True
 
     if stdout_console.is_terminal and not raw:

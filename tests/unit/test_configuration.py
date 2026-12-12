@@ -3,10 +3,12 @@
 Spec: docs/exception-handling/spec.md §4.2, §9.1; docs/cli/SPEC.md §6.1.
 """
 
+from datetime import date
+
 import pytest
 from pydantic import ValidationError
 
-from deep_research.configuration import Configuration, LLMModelConfig
+from deep_research.configuration import Configuration, LLMModelConfig, format_prompt_date
 
 _ROLE_CONFIG_FIELDS: tuple[str, ...] = (
     "clarification_llm_config",
@@ -140,7 +142,7 @@ def test_default_model_preserves_explicit_per_role_overrides() -> None:
 
 
 def test_default_model_env_var_populates_omitted_roles(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DEFAULT_MODEL", "anthropic:claude-sonnet-4-6")
+    monkeypatch.setenv("DEEP_RESEARCH_DEFAULT_MODEL", "anthropic:claude-sonnet-4-6")
 
     config = Configuration()
 
@@ -148,6 +150,14 @@ def test_default_model_env_var_populates_omitted_roles(monkeypatch: pytest.Monke
     assert config.supervisor_llm_config.model == "anthropic:claude-sonnet-4-6"
     assert config.supervisor_llm_config.provider_kwargs == {}
     assert config.clarification_llm_config.structured_output_kwargs == {}
+
+
+def test_unprefixed_env_var_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEFAULT_MODEL", "anthropic:claude-sonnet-4-6")
+
+    config = Configuration()
+
+    assert config.default_model is None
 
 
 def test_configuration_without_default_model_keeps_openrouter_defaults() -> None:
@@ -160,3 +170,16 @@ def test_configuration_without_default_model_keeps_openrouter_defaults() -> None
     }
     assert config.writer_llm_config.reasoning_effort == "high"
     assert config.writer_llm_config.max_output_tokens == 64_000
+
+
+@pytest.mark.parametrize(
+    ("as_of", "expected"),
+    [
+        pytest.param(date(2026, 12, 5), "Sat Dec 5, 2026", id="unpadded-single-digit-day"),
+        pytest.param(date(2026, 11, 23), "Mon Nov 23, 2026", id="two-digit-day"),
+    ],
+)
+def test_prompt_date_is_rendered_without_platform_specific_directives(
+    as_of: date, expected: str
+) -> None:
+    assert format_prompt_date(as_of) == expected

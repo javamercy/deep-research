@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from langgraph.prebuilt import ToolRuntime
     from langgraph.runtime import Runtime
 
-_PROMPT_DATE_FORMAT: Final[str] = "%a %b %-d, %Y"
+_ENV_PREFIX: Final[str] = "DEEP_RESEARCH_"
 _DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1017:floor"
 # Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
@@ -145,7 +145,7 @@ class Configuration(BaseAppModel):
 
     When resolved via `from_runtime` or `_from_runnable_config`, values come
     from `runtime.context` (if already a `Configuration` instance), then
-    `config["configurable"]`, then uppercased environment variables, and
+    `config["configurable"]`, then `DEEP_RESEARCH_*` environment variables, and
     finally class defaults.
 
     Attributes:
@@ -331,14 +331,14 @@ class Configuration(BaseAppModel):
     @model_validator(mode="before")
     @classmethod
     def _apply_env_defaults(cls, raw_values: object) -> object:
-        """Populate omitted fields from uppercased env vars, then apply `default_model`."""
+        """Populate omitted fields from `DEEP_RESEARCH_*` env vars, then apply `default_model`."""
         if not isinstance(raw_values, Mapping):
             return raw_values
 
         values = dict(raw_values)
         for field_name in cls.model_fields:
             if field_name not in values:
-                env_value = os.getenv(field_name.upper())
+                env_value = os.getenv(f"{_ENV_PREFIX}{field_name.upper()}")
                 if env_value is not None:
                     values[field_name] = env_value
 
@@ -361,7 +361,7 @@ class Configuration(BaseAppModel):
         """Build a `Configuration` from `config["configurable"]`, env vars, and defaults.
 
         Non-`None` entries in `config["configurable"]` take precedence over
-        uppercased environment variables, which in turn override class defaults.
+        `DEEP_RESEARCH_*` environment variables, which in turn override class defaults.
         """
         configurable = config.get("configurable", {})
         values = {
@@ -380,8 +380,8 @@ class Configuration(BaseAppModel):
         """Resolve `Configuration` from runtime context or `RunnableConfig`.
 
         Returns `runtime.context` directly when it is already a `Configuration`
-        instance; otherwise falls back to `config["configurable"]`, uppercased
-        environment variables, and class defaults.
+        instance; otherwise falls back to `config["configurable"]`,
+        `DEEP_RESEARCH_*` environment variables, and class defaults.
 
         Args:
             runtime: LangGraph node or tool runtime carrying `context`.
@@ -397,7 +397,8 @@ class Configuration(BaseAppModel):
 def format_prompt_date(as_of: date | None = None) -> str:
     """Format `as_of` (or today's local date) for prompts (e.g., `Mon Nov 23, 2026`)."""
     target = as_of if as_of is not None else date.today()
-    return target.strftime(_PROMPT_DATE_FORMAT)
+    # `%-d` is unsupported on Windows, so the unpadded day is formatted separately.
+    return f"{target:%a %b} {target.day}, {target:%Y}"
 
 
 def get_session_id(config: RunnableConfig) -> str:
