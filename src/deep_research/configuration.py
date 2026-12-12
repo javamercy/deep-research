@@ -40,6 +40,19 @@ _DEFAULT_STRUCTURED_OUTPUT_KWARGS: Final[Mapping[str, Any]] = {
     "method": "json_schema",
     "strict": True,
 }
+LLM_CONFIG_FIELD_NAMES: Final[tuple[str, ...]] = (
+    "clarification_llm_config",
+    "research_brief_llm_config",
+    "recon_queries_llm_config",
+    "research_plan_llm_config",
+    "researcher_llm_config",
+    "summarization_llm_config",
+    "compression_llm_config",
+    "research_reviewer_llm_config",
+    "supervisor_llm_config",
+    "writer_llm_config",
+    "report_reviewer_llm_config",
+)
 
 
 class LLMModelConfig(BaseAppModel):
@@ -140,6 +153,12 @@ class Configuration(BaseAppModel):
             current local date when `Configuration` is instantiated (including
             when explicitly passed as `None`) so a run keeps a stable prompt
             date across nodes.
+        default_model: Optional `'provider:model'` identifier applied as a
+            clean `LLMModelConfig(model=...)` to any omitted `*_llm_config`
+            field (leaving `reasoning_effort`, `max_output_tokens`,
+            `temperature`, `provider_kwargs`, and `structured_output_kwargs`
+            at provider defaults). Explicit per-role `*_llm_config` entries
+            take precedence over `default_model`.
         max_structured_output_retries: Maximum total attempts for structured
             LLM calls.
         allow_clarification: Whether scoping may pause to ask the user a
@@ -182,6 +201,7 @@ class Configuration(BaseAppModel):
     """
 
     as_of: date | None = Field(default=None, validate_default=True)
+    default_model: str | None = None
     max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
     max_concurrent_researchers: int = Field(default=5, ge=1)
@@ -295,10 +315,23 @@ class Configuration(BaseAppModel):
             return date.today()
         return value
 
+    @field_validator("default_model", mode="before")
+    @classmethod
+    def _normalize_default_model(cls, value: object) -> object:
+        """Normalize blank `default_model` values to `None` and canonicalize `'provider:model'`."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            if not value.strip():
+                return None
+            provider, model_id = parse_model_spec(value)
+            return f"{provider}:{model_id}"
+        return value
+
     @model_validator(mode="before")
     @classmethod
     def _apply_env_defaults(cls, raw_values: object) -> object:
-        """Populate omitted fields from uppercased environment variables."""
+        """Populate omitted fields from uppercased env vars, then apply `default_model`."""
         if not isinstance(raw_values, Mapping):
             return raw_values
 
@@ -308,6 +341,18 @@ class Configuration(BaseAppModel):
                 env_value = os.getenv(field_name.upper())
                 if env_value is not None:
                     values[field_name] = env_value
+
+        raw_default_model = values.get("default_model")
+        if isinstance(raw_default_model, str) and raw_default_model.strip():
+            try:
+                provider, model_id = parse_model_spec(raw_default_model)
+            except ValueError:
+                # Defer invalid specs to the `default_model` field validator for a single clear error.
+                return values
+            normalized_model = f"{provider}:{model_id}"
+            for role_field in LLM_CONFIG_FIELD_NAMES:
+                if role_field not in values:
+                    values[role_field] = LLMModelConfig(model=normalized_model)
 
         return values
 

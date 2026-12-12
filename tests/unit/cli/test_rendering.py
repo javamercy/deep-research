@@ -1,0 +1,315 @@
+"""Unit tests for Rich progress rendering, logging hygiene, and report delivery.
+
+Spec: docs/cli/SPEC.md §3.3, §3.4, §8.2-§8.4, §9; Scenarios C8, C9, C10.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+from typing import TYPE_CHECKING
+
+from rich.console import Console
+
+from deep_research.cli.rendering import (
+    ProgressDisplay,
+    configure_cli_logging,
+    deliver_report,
+    prompt_clarification_answer,
+    render_config_json,
+    render_config_paths,
+    render_diagnostic_report,
+    render_error,
+    render_telemetry_summary,
+)
+from deep_research.cli.runner import RunEvent, RunOutcome, UsageSummary
+from deep_research.cli.settings import DiagnosticCheck, DiagnosticReport, DiscoveredPath
+from deep_research.schemas.recovery import RecoveryEvent, RunStatus
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _build_console(buffer: io.StringIO, *, is_terminal: bool) -> Console:
+    return Console(
+        file=buffer,
+        force_terminal=is_terminal,
+        no_color=not is_terminal,
+        width=100,
+    )
+
+
+def _build_outcome(
+    *,
+    final_report: str = "# Final Report\n\nGrounded findings [1].\n",
+    run_status: RunStatus = "completed",
+    cost: float | None = 0.0123,
+    recovery_events: tuple[RecoveryEvent, ...] = (),
+) -> RunOutcome:
+    return RunOutcome(
+        thread_id="cli-test1234",
+        final_report=final_report,
+        run_status=run_status,
+        recovery_events=recovery_events,
+        usage=UsageSummary(
+            llm_calls=5,
+            input_tokens=2000,
+            cache_read_tokens=1000,
+            output_tokens=400,
+            reasoning_tokens=120,
+            total_cost_usd=cost,
+        ),
+        elapsed_seconds=4.2,
+    )
+
+
+def test_configure_cli_logging_silences_non_critical_by_default_and_routes_verbose_to_stderr() -> (
+    None
+):
+    stderr_buffer = io.StringIO()
+    stderr_console = _build_console(stderr_buffer, is_terminal=False)
+    app_logger = logging.getLogger("deep_research.cli.test_probe")
+
+    configure_cli_logging(verbose=False, stderr_console=stderr_console)
+    app_logger.warning("should stay silent")
+    assert "should stay silent" not in stderr_buffer.getvalue()
+
+    configure_cli_logging(verbose=True, stderr_console=stderr_console)
+    app_logger.warning("visible in verbose")
+    assert "visible in verbose" in stderr_buffer.getvalue()
+
+    # Restore silent root logging after test.
+    configure_cli_logging(verbose=False, stderr_console=stderr_console)
+
+
+def test_progress_display_filters_verbose_and_quiet_modes() -> None:
+    default_buf = io.StringIO()
+    default_console = _build_console(default_buf, is_terminal=False)
+    events = (
+        RunEvent(
+            kind="milestone", stage="scoping", message="Created research plan with 2 task(s)."
+        ),
+        RunEvent(kind="verbose", stage="scoping", message="Plan task t1: inspect docs"),
+        RunEvent(
+            kind="recovery",
+            stage="research",
+            message="Switched to fallback model.",
+            severity="warning",
+            detail="conduct_research · fallback_model_used (rate_limit, absorbed)",
+        ),
+    )
+
+    with ProgressDisplay(default_console, quiet=False, verbose=False) as display:
+        for event in events:
+            display.emit(event)
+
+    default_out = default_buf.getvalue()
+    assert "Created research plan with 2 task(s)." in default_out
+    assert "Switched to fallback model." in default_out
+    assert "Plan task t1: inspect docs" not in default_out
+    assert "fallback_model_used" not in default_out
+
+    verbose_buf = io.StringIO()
+    verbose_console = _build_console(verbose_buf, is_terminal=False)
+    with ProgressDisplay(verbose_console, quiet=False, verbose=True) as display:
+        for event in events:
+            display.emit(event)
+
+    verbose_out = verbose_buf.getvalue()
+    assert "Plan task t1: inspect docs" in verbose_out
+    assert "fallback_model_used" in verbose_out
+
+    quiet_buf = io.StringIO()
+    quiet_console = _build_console(quiet_buf, is_terminal=False)
+    with ProgressDisplay(quiet_console, quiet=True, verbose=False) as display:
+        for event in events:
+            display.emit(event)
+        display.warn("fallback key missing")
+        display.notice("non-interactive stdin")
+
+    assert quiet_buf.getvalue() == ""
+
+
+def test_prompt_clarification_answer_prints_question_on_stderr_and_returns_input() -> None:
+    stderr_buf = io.StringIO()
+    stderr_console = _build_console(stderr_buf, is_terminal=False)
+
+    with ProgressDisplay(stderr_console, quiet=False, verbose=False) as progress:
+        answer = prompt_clarification_answer(
+            "Which region should I focus on?",
+            progress=progress,
+            stderr_console=stderr_console,
+            input_fn=lambda: "Europe",
+        )
+
+    assert answer == "Europe"
+    assert "Which region should I focus on?" in stderr_buf.getvalue()
+
+
+def test_deliver_report_writes_output_file_and_suppresses_stdout(tmp_path: Path) -> None:
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    output_file = tmp_path / "reports" / "out.md"
+    outcome = _build_outcome(final_report="# Title\n\nBody text.\n")
+
+    delivered = deliver_report(
+        outcome,
+        stdout_console=_build_console(stdout_buf, is_terminal=True),
+        stderr_console=_build_console(stderr_buf, is_terminal=False),
+        stdout_stream=stdout_buf,
+        raw=False,
+        output_path=output_file,
+    )
+
+    assert delivered is True
+    assert output_file.read_text(encoding="utf-8") == "# Title\n\nBody text.\n"
+    assert stdout_buf.getvalue() == ""
+
+
+def test_deliver_report_writes_raw_markdown_when_piped_or_raw_flag() -> None:
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    outcome = _build_outcome(final_report="# Raw Report\n\nExact **markdown**.")
+
+    delivered = deliver_report(
+        outcome,
+        stdout_console=_build_console(stdout_buf, is_terminal=True),
+        stderr_console=_build_console(stderr_buf, is_terminal=False),
+        stdout_stream=stdout_buf,
+        raw=True,
+        output_path=None,
+    )
+
+    assert delivered is True
+    assert stdout_buf.getvalue() == "# Raw Report\n\nExact **markdown**.\n"
+    assert "\x1b[" not in stdout_buf.getvalue()
+
+
+def test_deliver_report_renders_rich_markdown_on_tty_when_not_raw() -> None:
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    outcome = _build_outcome(final_report="# Rich Heading\n\nBody paragraph.")
+
+    delivered = deliver_report(
+        outcome,
+        stdout_console=_build_console(stdout_buf, is_terminal=True),
+        stderr_console=_build_console(stderr_buf, is_terminal=False),
+        stdout_stream=stdout_buf,
+        raw=False,
+        output_path=None,
+    )
+
+    assert delivered is True
+    assert "Rich Heading" in stdout_buf.getvalue()
+    assert "Body paragraph." in stdout_buf.getvalue()
+
+
+def test_deliver_report_on_failed_status_writes_only_to_stderr_and_skips_output_file(
+    tmp_path: Path,
+) -> None:
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    output_file = tmp_path / "should_not_exist.md"
+    outcome = _build_outcome(
+        final_report="# Research Could Not Be Completed\n\nThe scoping phase could not finish.",
+        run_status="failed",
+    )
+
+    delivered = deliver_report(
+        outcome,
+        stdout_console=_build_console(stdout_buf, is_terminal=False),
+        stderr_console=_build_console(stderr_buf, is_terminal=False),
+        stdout_stream=stdout_buf,
+        raw=False,
+        output_path=output_file,
+    )
+
+    assert delivered is False
+    assert stdout_buf.getvalue() == ""
+    assert not output_file.exists()
+    assert "Research Could Not Be Completed" in stderr_buf.getvalue()
+
+
+def test_render_telemetry_summary_displays_metrics_status_cost_and_saved_path(
+    tmp_path: Path,
+) -> None:
+    stderr_buf = io.StringIO()
+    stderr_console = _build_console(stderr_buf, is_terminal=False)
+    output_file = tmp_path / "report.md"
+    outcome = _build_outcome(
+        run_status="partial",
+        cost=0.0456,
+        recovery_events=(
+            RecoveryEvent(
+                stage="writing",
+                node="review_report",
+                severity="warning",
+                impact="material",
+                error_category="provider_5xx",
+                action_taken="bypass_report_review",
+                message="Review unavailable.",
+            ),
+        ),
+    )
+
+    render_telemetry_summary(outcome, stderr_console=stderr_console, output_path=output_file)
+
+    text = stderr_buf.getvalue()
+    assert "partial" in text
+    assert "4.2s" in text
+    assert "5" in text
+    assert "50.0%" in text
+    assert "$0.0456" in text
+    assert str(output_file) in text
+
+
+def test_render_config_and_diagnostic_views_write_clean_output(tmp_path: Path) -> None:
+    json_buf = io.StringIO()
+    raw_json = '{\n  "default_model": "openai:gpt-5.4"\n}\n'
+    render_config_json(
+        raw_json,
+        stdout_console=_build_console(json_buf, is_terminal=False),
+        stdout_stream=json_buf,
+        raw=False,
+    )
+    assert json_buf.getvalue() == raw_json
+
+    paths_buf = io.StringIO()
+    paths = (
+        DiscoveredPath(
+            label="Project config",
+            path=tmp_path / "deep-research.json",
+            exists=True,
+            kind="config",
+        ),
+        DiscoveredPath(label="Project .env", path=tmp_path / ".env", exists=False, kind="env"),
+    )
+    render_config_paths(paths, stdout_console=_build_console(paths_buf, is_terminal=False))
+    assert "deep-research.json" in paths_buf.getvalue()
+    assert ".env" in paths_buf.getvalue()
+
+    doctor_buf = io.StringIO()
+    report = DiagnosticReport(
+        paths=paths,
+        checks=(
+            DiagnosticCheck(
+                name="Search provider (tavily)",
+                status="ok",
+                detail="TAVILY_API_KEY is set.",
+                is_required=True,
+            ),
+            DiagnosticCheck(
+                name="Fallback LLM provider (anthropic)",
+                status="warning",
+                detail="Missing ANTHROPIC_API_KEY.",
+                is_required=False,
+            ),
+        ),
+    )
+    render_diagnostic_report(report, stdout_console=_build_console(doctor_buf, is_terminal=False))
+    assert "TAVILY_API_KEY is set." in doctor_buf.getvalue()
+    assert "Missing ANTHROPIC_API_KEY." in doctor_buf.getvalue()
+
+    err_buf = io.StringIO()
+    render_error("Bad bracket [value]", stderr_console=_build_console(err_buf, is_terminal=False))
+    assert "Bad bracket [value]" in err_buf.getvalue()

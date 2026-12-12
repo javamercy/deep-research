@@ -34,7 +34,7 @@ all-providers = [
 ]
 
 [project.scripts]
-deep-research = "deep_research:main"
+deep-research = "deep_research.cli.app:main"
 
 [dependency-groups]
 dev = [

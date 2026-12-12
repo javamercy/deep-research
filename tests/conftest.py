@@ -42,7 +42,16 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stop the developer's shell settings and tracing from affecting results."""
     for field_name in Configuration.model_fields:
         monkeypatch.delenv(field_name.upper(), raising=False)
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    for variable_name in (
+        "TAVILY_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GOOGLE_API_KEY",
+        "GEMINI_API_KEY",
+        "LANGSMITH_API_KEY",
+    ):
+        monkeypatch.delenv(variable_name, raising=False)
     for variable_name in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):
         monkeypatch.setenv(variable_name, "false")
 

@@ -21,6 +21,7 @@ def main() -> None:
     _run_command("ruff", "check", "--fix")
     _run_command("ruff", "check")
     _run_command("pyrefly", "check")
+    _run_command("pytest")
 
 
 if __name__ == "__main__":
