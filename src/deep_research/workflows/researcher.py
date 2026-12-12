@@ -1,5 +1,6 @@
 """Researcher sub-agent workflow for iterative web search, compression, and verification."""
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from logging import Logger
@@ -17,6 +18,7 @@ from langchain_core.messages import (
 from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.constants import END, START
+from langgraph.errors import GraphBubbleUp
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
@@ -24,6 +26,7 @@ from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command
 
+from deep_research.compaction import compact_stored_sources
 from deep_research.configuration import Configuration, LLMModelConfig, get_session_id
 from deep_research.formatting import (
     compressed_research_to_xml,
@@ -38,6 +41,16 @@ from deep_research.prompts.researcher import (
     RESEARCHER_SYSTEM_PROMPT,
     VERIFY_RESEARCH_USER_PROMPT,
 )
+from deep_research.recovery import (
+    ClassifiedError,
+    ContractViolationError,
+    OutputValidationError,
+    classify_error,
+    collect_recovery_events,
+    emit_progress_event,
+    emit_recovery_event,
+)
+from deep_research.schemas.recovery import RecoveryEvent
 from deep_research.schemas.researcher import (
     CompressedResearch,
     ResearchFinding,
@@ -66,11 +79,7 @@ _RESEARCHER_MESSAGES_KEY: Final[str] = "researcher_messages"
 class _ResearchToolsUpdate(TypedDict):
     researcher_messages: list[ToolMessage]
     researcher_tool_calls: int
-
-
-class _CompressedResearchUpdate(TypedDict):
-    compressed_research: CompressedResearch
-    sources_by_id: dict[str, StoredSource]
+    recovery_events: list[RecoveryEvent]
 
 
 # Pyrefly does not recognize TypedDict schemas as satisfying LangGraph's StateLike bound.
@@ -214,6 +223,8 @@ def _build_synthesis_model(
     session_id: str,
     max_structured_output_retries: int,
     max_concurrent_llm_calls: int,
+    node: str,
+    circuit_breaker_failure_threshold: int,
     validator: Callable[[ResearchSynthesisOutput], ResearchSynthesisOutput],
 ) -> Runnable[LanguageModelInput, ResearchSynthesisOutput]:
     """Initialize a structured model sharing `ResearchSynthesisOutput` for KV prefix reuse."""
@@ -224,6 +235,8 @@ def _build_synthesis_model(
         max_retries=max_structured_output_retries,
         max_concurrent_llm_calls=max_concurrent_llm_calls,
         validator=validator,
+        recovery_context=("research", node),
+        circuit_breaker_failure_threshold=circuit_breaker_failure_threshold,
     )
 
 
@@ -242,14 +255,18 @@ def _build_synthesis_prefix_messages(
 def _require_compression_sections(output: ResearchSynthesisOutput) -> ResearchSynthesisOutput:
     """Require non-null `sections` during `compress_research`."""
     if output.sections is None:
-        raise ValueError("ResearchSynthesisOutput.sections must be non-null during compression.")
+        raise OutputValidationError(
+            "ResearchSynthesisOutput.sections must be non-null during compression."
+        )
     return output
 
 
 def _require_review_updates(output: ResearchSynthesisOutput) -> ResearchSynthesisOutput:
     """Require non-null `updates` during `review_research`."""
     if output.updates is None:
-        raise ValueError("ResearchSynthesisOutput.updates must be non-null during review.")
+        raise OutputValidationError(
+            "ResearchSynthesisOutput.updates must be non-null during review."
+        )
     return output
 
 
@@ -359,47 +376,112 @@ def _apply_finding_updates(
     return verified_sections
 
 
+def _classify_research_failure(
+    exc: Exception, *, node: str, session_id: str, attempt: int = 1
+) -> ClassifiedError:
+    """Leave control, wiring and internal failures to the caller."""
+    failure = classify_error(exc)
+    if failure.error_class in ("control", "contract", "internal"):
+        raise exc
+    logger.warning(
+        "Research failure node=%s session=%s category=%s attempt=%d",
+        node,
+        session_id,
+        failure.category,
+        attempt,
+        exc_info=True,
+    )
+    return failure
+
+
+def _fail_research(
+    failure: ClassifiedError, *, node: str, events: list[RecoveryEvent]
+) -> ResearcherOutputState:
+    """End one attempt. Only the supervisor can determine final task coverage."""
+    reason = f"Research stopped at {node} ({failure.category})."
+    emit_recovery_event(
+        RecoveryEvent(
+            stage="research",
+            node=node,
+            severity="error",
+            impact="absorbed",
+            error_category=failure.category,
+            action_taken="researcher_failed",
+            message=reason,
+        )
+    )
+    return ResearcherOutputState(
+        verified_sections=[],
+        sources_by_id={},
+        research_failed=True,
+        failure_category=failure.category,
+        failure_reason=reason,
+        run_status="failed",
+        recovery_events=events,
+    )
+
+
+async def _salvage_searches(
+    failure: ClassifiedError,
+    *,
+    store: BaseStore | None,
+    session_id: str,
+    messages: Sequence[BaseMessage],
+    events: list[RecoveryEvent],
+) -> Command[Literal["run_research_tools", "compress_research", "__end__"]]:
+    """Check for usable evidence before reporting a material search recovery."""
+    node = "conduct_research"
+    if store is None:
+        raise ContractViolationError("Runtime store is not available.")
+    try:
+        sources = await _load_researcher_sources(store, session_id=session_id, messages=messages)
+    except (GraphBubbleUp, asyncio.CancelledError):
+        raise
+    except Exception as exc:
+        failure = _classify_research_failure(exc, node=node, session_id=session_id)
+        return Command(goto="__end__", update=_fail_research(failure, node=node, events=events))
+    if not sources:
+        return Command(goto="__end__", update=_fail_research(failure, node=node, events=events))
+    emit_recovery_event(
+        RecoveryEvent(
+            stage="research",
+            node=node,
+            severity="warning",
+            impact="material",
+            error_category=failure.category,
+            action_taken="salvage_partial_searches",
+            message="Search planning stopped early. Using previously retrieved sources.",
+        )
+    )
+    return Command(
+        goto="compress_research",
+        update={
+            "sources_by_id": sources,
+            "recovery_events": events,
+            "run_status": "partial",
+        },
+    )
+
+
 async def conduct_research(
     state: ResearcherState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
     *,
     tools: Sequence[BaseTool],
-) -> Command[Literal["run_research_tools", "compress_research"]]:
-    """Decide whether to call research tools or compress gathered findings.
+) -> Command[Literal["run_research_tools", "compress_research", "__end__"]]:
+    """Request more searches until the model stops or the tool budget is spent.
 
-    Reads `researcher_tool_calls` and `researcher_messages` from state, and
-    requires `configurable.thread_id` in the runnable config for session
-    tracking. Routes directly to `compress_research` without invoking
-    the model once `researcher_tool_calls` reaches
-    `max_researcher_tool_calls`.
-
-    Otherwise invokes `researcher_llm_config` bound to `tools` using a static
-    system prompt configured with `as_of`, `max_researcher_tool_calls`, and
-    `max_researcher_tool_calls_per_turn`, appends the returned `AIMessage` to
-    `researcher_messages` (via the `add_messages` reducer), and routes to
-    `run_research_tools` when tool calls are emitted or `compress_research` when
-    the model stops searching.
-
-    Args:
-        tools: Tools bound to the researcher model for gathering evidence.
-
-    Returns:
-        `Command` targeting `"run_research_tools"` or `"compress_research"`,
-        updating `researcher_messages` when the model is invoked.
+    On operational failure, salvage only sources from this branch's previous
+    searches. End the task if no stored evidence is available.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-
+    node = "conduct_research"
+    emit_progress_event(stage="research", node=node, message="Planning the next search.")
     if state.get("researcher_tool_calls", 0) >= configuration.max_researcher_tool_calls:
         return Command(goto="compress_research")
 
-    model = init_model(
-        llm_config=configuration.researcher_llm_config,
-        session_id=session_id,
-        tools=tools,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-    )
     messages: list[BaseMessage] = [
         SystemMessage(
             content=RESEARCHER_SYSTEM_PROMPT.format(
@@ -410,12 +492,60 @@ async def conduct_research(
         ),
         *state["researcher_messages"],
     ]
-    ai_message = await model.ainvoke(messages, config=config)
+    with collect_recovery_events() as events:
+        try:
+            model = init_model(
+                llm_config=configuration.researcher_llm_config,
+                session_id=session_id,
+                tools=tools,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                recovery_context=("research", node),
+            )
+            ai_message = await model.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            failure = _classify_research_failure(exc, node=node, session_id=session_id)
+            if not state.get("researcher_tool_calls"):
+                return Command(
+                    goto="__end__", update=_fail_research(failure, node=node, events=events)
+                )
+            return await _salvage_searches(
+                failure,
+                store=runtime.store,
+                session_id=session_id,
+                messages=state["researcher_messages"],
+                events=events,
+            )
 
     return Command(
         goto="run_research_tools" if ai_message.tool_calls else "compress_research",
-        update={"researcher_messages": [ai_message]},
+        update={"researcher_messages": [ai_message], "recovery_events": events},
     )
+
+
+def _report_search_error(exc: Exception) -> str:
+    """Return safe tool feedback and preserve the underlying Tavily failure category."""
+    failure = classify_error(exc)
+    if failure.error_class == "internal" and exc.__cause__ is not None:
+        failure = classify_error(exc.__cause__)
+    if failure.error_class in ("control", "contract"):
+        raise exc
+    reason = "circuit open" if failure.category == "circuit_open" else failure.category
+    message = f"Web search failed ({reason}). Proceed with already-gathered sources."
+    emit_recovery_event(
+        RecoveryEvent(
+            stage="research",
+            node="tavily_search",
+            severity="warning",
+            impact="absorbed",
+            error_category=failure.category,
+            action_taken="search_failed",
+            message=message,
+        )
+    )
+    return message
 
 
 async def run_research_tools(
@@ -446,12 +576,15 @@ async def run_research_tools(
         the updated `researcher_tool_calls` total.
 
     Raises:
-        ValueError: If the last message in `researcher_messages` is not an
+        ContractViolationError: If the last message in `researcher_messages` is not an
             `AIMessage`.
     """
-    last_message = state["researcher_messages"][-1]
+    emit_progress_event(
+        stage="research", node="run_research_tools", message="Searching for sources."
+    )
+    last_message = state["researcher_messages"][-1] if state["researcher_messages"] else None
     if not isinstance(last_message, AIMessage):
-        raise ValueError("Expected an AIMessage before tool execution")
+        raise ContractViolationError("Expected an AIMessage before tool execution")
 
     configuration = Configuration.from_runtime(runtime, config)
     used_calls = state.get("researcher_tool_calls", 0)
@@ -462,6 +595,7 @@ async def run_research_tools(
     skipped_calls = last_message.tool_calls[allowed_count:]
 
     executed_messages: list[ToolMessage] = []
+    events: list[RecoveryEvent] = []
     if allowed_calls:
         tool_input: ResearcherState | dict[str, object] = (
             {
@@ -474,7 +608,8 @@ async def run_research_tools(
             if skipped_calls
             else state
         )
-        tool_output = await tool_node.ainvoke(tool_input, config=config)
+        with collect_recovery_events() as events:
+            tool_output = await tool_node.ainvoke(tool_input, config=config)
         executed_messages = list(tool_output.get("researcher_messages", []))
 
     skipped_messages = [
@@ -504,81 +639,124 @@ async def run_research_tools(
     return {
         "researcher_messages": tool_messages,
         "researcher_tool_calls": used_calls,
+        "recovery_events": events,
     }
+
+
+async def _compress_sources(
+    sources_by_id: dict[str, StoredSource],
+    *,
+    research_topic: str,
+    model: Runnable[LanguageModelInput, ResearchSynthesisOutput],
+    prompt_date: str,
+    session_id: str,
+    config: RunnableConfig,
+) -> tuple[CompressedResearch, dict[str, StoredSource]]:
+    """Retry overflow once with a smaller snapshot shared with verification."""
+    node = "compress_research"
+    request = HumanMessage(
+        content=COMPRESS_RESEARCH_USER_PROMPT.format(research_topic=research_topic)
+    )
+
+    async def synthesize(sources: Mapping[str, StoredSource]) -> ResearchSynthesisOutput:
+        prefix = _build_synthesis_prefix_messages(prompt_date=prompt_date, sources_by_id=sources)
+        return await model.ainvoke([*prefix, request], config=config)
+
+    try:
+        synthesis = await synthesize(sources_by_id)
+    except (GraphBubbleUp, asyncio.CancelledError):
+        raise
+    except Exception as exc:
+        if classify_error(exc).error_class != "context_length":
+            raise
+        compact = compact_stored_sources(sources_by_id)
+        if compact == sources_by_id:
+            raise
+        logger.warning(
+            "Research failure node=%s session=%s category=context_length attempt=1",
+            node,
+            session_id,
+            exc_info=True,
+        )
+        emit_recovery_event(
+            RecoveryEvent(
+                stage="research",
+                node=node,
+                severity="warning",
+                impact="absorbed",
+                error_category="context_length",
+                action_taken="compacted_research_input",
+                message="Reduced source text to retry research compression.",
+            )
+        )
+        sources_by_id = compact
+        synthesis = await synthesize(sources_by_id)
+    return _assign_finding_ids(CompressedResearch(sections=synthesis.sections or [])), sources_by_id
 
 
 async def compress_research(
     state: ResearcherState,
     config: RunnableConfig,
     runtime: Runtime[Configuration],
-) -> _CompressedResearchUpdate:
-    """Compress retrieved store sources into a structured `CompressedResearch`.
+) -> Command[Literal["review_research", "__end__"]]:
+    """Synthesize query-scoped sources or end the task on operational failure.
 
-    Reads `researcher_messages` and `research_topic` from state, and requires
-    `runtime.store` plus `configurable.thread_id` in the runnable config to load
-    query-scoped `StoredSource` records from the session store. When no retrieved
-    sources exist in the store, short-circuits without invoking the model and
-    returns an empty `CompressedResearch(sections=[])` alongside an empty
-    `sources_by_id` snapshot.
-
-    Otherwise invokes `compression_llm_config` via `init_structured_model` with
-    the shared `ResearchSynthesisOutput` JSON schema, using the shared
-    `[RESEARCH_SYNTHESIS_SYSTEM_PROMPT, <sources>, stage prompt]` layout so
-    `review_research` reuses the cached KV prefix with an identical
-    `response_format`, assigns deterministic finding IDs via
-    `_assign_finding_ids`, and persists the `sources_by_id` snapshot into
-    state.
-
-    Returns:
-        Partial state update setting `compressed_research` and `sources_by_id`
-        (both validated via `ValidatedLastValue`).
-
-    Raises:
-        ValueError: If `runtime.store` is `None` or `configurable.thread_id`
-            is missing.
+    Reuse the snapshot from search salvage when present. Successful compression
+    passes its exact source prefix and ID-tagged findings to review.
     """
     if runtime.store is None:
-        raise ValueError("Runtime store is not available.")
-
+        raise ContractViolationError("Runtime store is not available.")
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-
-    sources_by_id = await _load_researcher_sources(
-        runtime.store,
-        session_id=session_id,
-        messages=state["researcher_messages"],
-    )
-    if not sources_by_id:
-        return {
-            "compressed_research": CompressedResearch(sections=[]),
-            "sources_by_id": {},
-        }
-
-    model = _build_synthesis_model(
-        configuration.compression_llm_config,
-        session_id=session_id,
-        max_structured_output_retries=configuration.max_structured_output_retries,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-        validator=_require_compression_sections,
-    )
-    messages = [
-        *_build_synthesis_prefix_messages(
-            prompt_date=configuration.today_str,
-            sources_by_id=sources_by_id,
-        ),
-        HumanMessage(
-            content=COMPRESS_RESEARCH_USER_PROMPT.format(
-                research_topic=state["research_topic"],
+    node = "compress_research"
+    emit_progress_event(stage="research", node=node, message="Synthesizing retrieved evidence.")
+    with collect_recovery_events() as events:
+        try:
+            sources = state.get("sources_by_id")
+            if sources is None:
+                sources = await _load_researcher_sources(
+                    runtime.store, session_id=session_id, messages=state["researcher_messages"]
+                )
+            compressed = CompressedResearch(sections=[])
+            if sources:
+                model = _build_synthesis_model(
+                    configuration.compression_llm_config,
+                    session_id=session_id,
+                    node=node,
+                    circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                    max_structured_output_retries=configuration.max_structured_output_retries,
+                    max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                    validator=_require_compression_sections,
+                )
+                compressed, sources = await _compress_sources(
+                    sources,
+                    research_topic=state["research_topic"],
+                    model=model,
+                    prompt_date=configuration.today_str,
+                    session_id=session_id,
+                    config=config,
+                )
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            attempt = (
+                2
+                if any(event.action_taken == "compacted_research_input" for event in events)
+                else 1
             )
-        ),
-    ]
-    synthesis = await model.ainvoke(messages, config=config)
-    compressed_research = _assign_finding_ids(CompressedResearch(sections=synthesis.sections or []))
+            failure = _classify_research_failure(
+                exc, node=node, session_id=session_id, attempt=attempt
+            )
+            return Command(goto="__end__", update=_fail_research(failure, node=node, events=events))
 
-    return {
-        "compressed_research": compressed_research,
-        "sources_by_id": sources_by_id,
-    }
+    return Command(
+        goto="review_research",
+        update={
+            "compressed_research": compressed,
+            "sources_by_id": sources,
+            "recovery_events": events,
+        },
+    )
 
 
 async def review_research(
@@ -586,38 +764,21 @@ async def review_research(
     config: RunnableConfig,
     runtime: Runtime[Configuration],
 ) -> ResearcherOutputState:
-    """Audit compressed findings and return structured sections with source records.
+    """Review compressed findings against the compression source snapshot.
 
-    Reads `compressed_research` and `researcher_messages` from state, reusing
-    the `sources_by_id` snapshot persisted by `compress_research` when present
-    (or loading query-scoped `StoredSource` records from `runtime.store` as a
-    fallback when `sources_by_id` is absent from state).
-
-    When both `compressed_research.sections` and `sources_by_id` are non-empty,
-    invokes `research_reviewer_llm_config` via `init_structured_model` with the
-    identical shared `ResearchSynthesisOutput` JSON schema,
-    `RESEARCH_SYNTHESIS_SYSTEM_PROMPT`, and snapshotted `<sources>` prefix as
-    `compress_research`, then applies updates via `_apply_finding_updates`.
-    Otherwise skips LLM verification and returns empty `verified_sections`.
-    Returns the source records alongside the sections; the supervisor handoff
-    validates source IDs and renders Markdown for each consumer.
-
-    Returns:
-        Partial state update setting `verified_sections` and `sources_by_id`.
-
-    Raises:
-        ValueError: If `configurable.thread_id` is missing, or if `sources_by_id`
-            is absent from state and `runtime.store` is `None`.
+    Skip empty evidence. On operational model failure, preserve the original
+    sections and source map for deterministic supervisor citation validation.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
-
+    node = "review_research"
+    emit_progress_event(stage="research", node=node, message="Checking findings against sources.")
     compressed_research = state["compressed_research"]
     if "sources_by_id" in state:
         sources_by_id = state["sources_by_id"]
     else:
         if runtime.store is None:
-            raise ValueError("Runtime store is not available.")
+            raise ContractViolationError("Runtime store is not available.")
         sources_by_id = await _load_researcher_sources(
             runtime.store,
             session_id=session_id,
@@ -625,18 +786,13 @@ async def review_research(
         )
 
     if not compressed_research.sections or not sources_by_id:
-        return {
-            "verified_sections": [],
-            "sources_by_id": sources_by_id,
-        }
+        return ResearcherOutputState(
+            verified_sections=[],
+            sources_by_id=sources_by_id,
+            run_status="completed",
+            research_failed=False,
+        )
 
-    model = _build_synthesis_model(
-        configuration.research_reviewer_llm_config,
-        session_id=session_id,
-        max_structured_output_retries=configuration.max_structured_output_retries,
-        max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
-        validator=_require_review_updates,
-    )
     messages = [
         *_build_synthesis_prefix_messages(
             prompt_date=configuration.today_str,
@@ -648,13 +804,48 @@ async def review_research(
             )
         ),
     ]
-    review = await model.ainvoke(messages, config=config)
-    verified_sections = _apply_finding_updates(compressed_research, review.updates or [])
+    with collect_recovery_events() as events:
+        try:
+            model = _build_synthesis_model(
+                configuration.research_reviewer_llm_config,
+                session_id=session_id,
+                node=node,
+                circuit_breaker_failure_threshold=configuration.circuit_breaker_failure_threshold,
+                max_structured_output_retries=configuration.max_structured_output_retries,
+                max_concurrent_llm_calls=configuration.max_concurrent_llm_calls,
+                validator=_require_review_updates,
+            )
+            review = await model.ainvoke(messages, config=config)
+        except (GraphBubbleUp, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            failure = _classify_research_failure(exc, node=node, session_id=session_id)
+            emit_recovery_event(
+                RecoveryEvent(
+                    stage="research",
+                    node=node,
+                    severity="warning",
+                    impact="material",
+                    error_category=failure.category,
+                    action_taken="bypass_research_review",
+                    message="Automated research review was unavailable. Findings retain their source references.",
+                )
+            )
+            return ResearcherOutputState(
+                verified_sections=compressed_research.sections,
+                sources_by_id=sources_by_id,
+                run_status="partial",
+                research_failed=False,
+                recovery_events=events,
+            )
 
-    return {
-        "verified_sections": verified_sections,
-        "sources_by_id": sources_by_id,
-    }
+    return ResearcherOutputState(
+        verified_sections=_apply_finding_updates(compressed_research, review.updates or []),
+        sources_by_id=sources_by_id,
+        run_status="completed",
+        research_failed=False,
+        recovery_events=events,
+    )
 
 
 def build_researcher_graph(
@@ -664,13 +855,9 @@ def build_researcher_graph(
     """Compile the researcher `StateGraph` (`ResearcherInputState` -> `ResearcherOutputState`).
 
     Uses `ResearcherState` internally with `Configuration` as `context_schema`.
-    Fixed edges connect `START -> conduct_research`,
-    `run_research_tools -> conduct_research`,
-    `compress_research -> review_research`, and `review_research -> END`.
-    Outputs `verified_sections` and `sources_by_id` for rendering at the
-    supervisor handoff. The `conduct_research` node handles routing between
-    `"run_research_tools"` (running `tavily_search` in a `ToolNode` with
-    `handle_tool_errors=True`) and `"compress_research"`.
+    Search turns alternate with budgeted tools until compression. Search
+    and compression failures can end one attempt early. Review returns
+    sections and the source map for supervisor citation validation.
 
     `checkpointer` may be `None` when invoked as a sub-agent or in LangGraph
     Studio. Although `store` defaults to `None` for Studio/sub-agent wiring, a
@@ -689,14 +876,14 @@ def build_researcher_graph(
         name=_TOOL_NODE_NAME,
         tools=list(_RESEARCHER_TOOLS),
         messages_key=_RESEARCHER_MESSAGES_KEY,
-        handle_tool_errors=True,
+        handle_tool_errors=_report_search_error,
     )
 
     async def conduct_research_node(
         state: ResearcherState,
         config: RunnableConfig,
         runtime: Runtime[Configuration],
-    ) -> Command[Literal["run_research_tools", "compress_research"]]:
+    ) -> Command[Literal["run_research_tools", "compress_research", "__end__"]]:
         return await conduct_research(state, config, runtime, tools=_RESEARCHER_TOOLS)
 
     async def run_research_tools_node(
@@ -728,7 +915,6 @@ def build_researcher_graph(
 
     builder.add_edge(START, "conduct_research")
     builder.add_edge("run_research_tools", "conduct_research")
-    builder.add_edge("compress_research", "review_research")
     builder.add_edge("review_research", END)
 
     return builder.compile(checkpointer=checkpointer, store=store)

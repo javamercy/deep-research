@@ -1,0 +1,283 @@
+"""Researcher recovery and evidence handoff.
+
+Spec: docs/exception-handling/spec.md §3, §5.2, §6.4, §7.
+"""
+
+import httpx
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.store.memory import InMemoryStore
+from tavily.errors import UsageLimitExceededError
+from tests.builders.configuration import build_configuration
+from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
+from tests.doubles.tavily import ScriptedTavilyClient
+
+from deep_research.recovery import ContractViolationError
+from deep_research.schemas.researcher import (
+    ResearchFinding,
+    ResearchSection,
+    ResearchSynthesisOutput,
+)
+from deep_research.schemas.sources import ContentSummary
+from deep_research.state.researcher import ResearcherInputState
+from deep_research.workflows.researcher import build_researcher_graph
+
+
+def _build_input() -> ResearcherInputState:
+    return ResearcherInputState(
+        research_topic="Rail", researcher_messages=[HumanMessage(content="Rail")]
+    )
+
+
+def _build_search() -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "tavily_search", "args": {"query": "rail"}, "id": "search"}],
+    )
+
+
+def _build_overflow() -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "https://example.org")
+    return httpx.HTTPStatusError(
+        "context_length_exceeded", request=request, response=httpx.Response(400, request=request)
+    )
+
+
+def _build_compression() -> AIMessage:
+    # Source IDs hash the scheme-less canonical URL //example.org/a.
+    finding = ResearchFinding(statement="A train runs.", source_ids=["3c3fa584"])
+    section = ResearchSection(heading="Service", findings=[finding])
+    return build_tool_response(ResearchSynthesisOutput(sections=[section], updates=None))
+
+
+def _build_review() -> AIMessage:
+    return build_tool_response(ResearchSynthesisOutput(sections=None, updates=[]))
+
+
+@pytest.fixture
+def evidence(chat_models: ScriptedChatModels, tavily_client: ScriptedTavilyClient) -> None:
+    tavily_client.script(
+        "rail",
+        [
+            {
+                "url": "https://example.org/a",
+                "title": "Rail",
+                "content": "Train",
+                "score": 0.9,
+                "raw_content": "Full timetable",
+            }
+        ],
+    )
+    chat_models.script(
+        "summarization",
+        build_tool_response(ContentSummary(summary="Train runs", key_excerpts="Exact quote")),
+    )
+    chat_models.script("researcher", _build_search(), AIMessage(content="Done"))
+
+
+async def test_first_turn_failure_ends_without_findings(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("researcher", TimeoutError("api_key=secret"))
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["research_failed"] is True
+    assert output["failure_category"] == "timeout"
+    assert "secret" not in output["failure_reason"]
+    assert output["verified_sections"] == []
+    assert output["sources_by_id"] == {}
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_later_failure_salvages_stored_evidence(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("researcher", _build_search(), TimeoutError())
+    chat_models.script("compression", _build_compression())
+    chat_models.script("research_reviewer", _build_review())
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["run_status"] == "partial"
+    assert output["verified_sections"][0].findings[0].statement == "A train runs."
+    assert [(event.action_taken, event.impact) for event in output["recovery_events"]] == [
+        ("salvage_partial_searches", "material")
+    ]
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_overflow_retries_with_same_compact_prefix_for_review(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    compression = chat_models.script("compression", _build_overflow(), _build_compression())
+    review = chat_models.script("research_reviewer", _build_review())
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    original, retry = compression.received_prompts
+    assert "Exact quote" in original[1].text
+    assert "key_excerpts" not in retry[1].text
+    assert "Train runs" in retry[1].text
+    assert retry[1].text == review.received_prompts[0][1].text
+    assert output["run_status"] == "completed"
+    assert [(event.error_category, event.impact) for event in output["recovery_events"]] == [
+        ("context_length", "absorbed")
+    ]
+
+
+@pytest.mark.usefixtures("evidence")
+@pytest.mark.parametrize(
+    ("errors", "category"),
+    [
+        pytest.param(
+            [_build_overflow(), _build_overflow()], "context_length", id="second-overflow"
+        ),
+        pytest.param([TimeoutError()], "timeout", id="timeout"),
+        pytest.param([_build_review()], "output_validation", id="missing-sections"),
+    ],
+)
+async def test_exhausted_compression_ends_without_review(
+    chat_models: ScriptedChatModels,
+    run_config: RunnableConfig,
+    errors: list[Exception | AIMessage],
+    category: str,
+) -> None:
+    compression = chat_models.script("compression", *errors)
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert len(compression.received_prompts) == len(errors)
+    assert output["research_failed"] is True
+    assert output["failure_category"] == category
+    assert output["verified_sections"] == []
+    assert output["sources_by_id"] == {}
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_review_timeout_preserves_sections_and_source_map(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("compression", _build_compression())
+    chat_models.script("research_reviewer", TimeoutError())
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["run_status"] == "partial"
+    assert output["verified_sections"][0].findings[0].source_ids == ["3c3fa584"]
+    assert output["sources_by_id"]["3c3fa584"].url == "https://example.org/a"
+    assert [(event.action_taken, event.impact) for event in output["recovery_events"]] == [
+        ("bypass_research_review", "material")
+    ]
+
+
+async def test_failed_search_without_sources_cannot_be_salvaged(
+    chat_models: ScriptedChatModels, tavily_client: ScriptedTavilyClient, run_config: RunnableConfig
+) -> None:
+    chat_models.script("summarization")
+    tavily_client.script("rail", UsageLimitExceededError("quota"))
+    chat_models.script("researcher", _build_search(), TimeoutError())
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["research_failed"] is True
+    assert "salvage_partial_searches" not in [
+        event.action_taken for event in output["recovery_events"]
+    ]
+    assert "quota" in [event.error_category for event in output["recovery_events"]]
+
+
+async def test_tool_store_contract_propagates_immediately(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("researcher", _build_search())
+    graph = build_researcher_graph(None)
+
+    with pytest.raises(ContractViolationError):
+        await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+
+class _UnavailableReadStore(InMemoryStore):
+    async def aget(
+        self, namespace: tuple[str, ...], key: str, *, refresh_ttl: bool | None = None
+    ) -> None:
+        if self.get(namespace, key) is not None:
+            raise TimeoutError("read timed out")
+        return None
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_failed_salvage_read_ends_only_the_attempt(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("researcher", _build_search(), _build_overflow())
+    graph = build_researcher_graph(None, _UnavailableReadStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["research_failed"] is True
+    assert output["failure_category"] == "timeout"
+    assert output["verified_sections"] == []
+
+
+async def test_clean_empty_research_completes_without_recovery(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("researcher", AIMessage(content="Done"))
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["run_status"] == "completed"
+    assert output["research_failed"] is False
+    assert output["recovery_events"] == []
+    assert output["verified_sections"] == []
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_internal_review_error_reaches_branch_boundary(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("compression", _build_compression())
+    chat_models.script("research_reviewer", RuntimeError("unexpected"))
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    with pytest.raises(RuntimeError, match="unexpected"):
+        await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_stream_reports_review_bypass_without_credentials(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    chat_models.script("compression", _build_compression())
+    chat_models.script("research_reviewer", TimeoutError("api_key=secret"))
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    chunks = [
+        chunk
+        async for chunk in graph.astream(
+            _build_input(), run_config, context=build_configuration(), stream_mode="custom"
+        )
+    ]
+
+    assert {chunk["node"] for chunk in chunks if chunk["type"] == "progress"} == {
+        "conduct_research",
+        "run_research_tools",
+        "compress_research",
+        "review_research",
+    }
+    (event,) = [chunk["event"] for chunk in chunks if chunk["type"] == "recovery"]
+    assert (event["stage"], event["node"], event["action_taken"]) == (
+        "research",
+        "review_research",
+        "bypass_research_review",
+    )
+    assert "secret" not in str(chunks)

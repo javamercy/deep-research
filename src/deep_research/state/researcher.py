@@ -1,14 +1,16 @@
 """LangGraph state schemas for `researcher_graph`."""
 
 from collections.abc import Sequence
-from typing import Annotated, TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
 from langchain_core.messages import BaseMessage
 from langgraph.graph import add_messages
 
 from deep_research.channels import ValidatedLastValue
+from deep_research.schemas.recovery import ErrorCategory
 from deep_research.schemas.researcher import CompressedResearch, ResearchSection
 from deep_research.schemas.sources import StoredSource
+from deep_research.state.base import RecoveryEvents, RunStatusChannel
 
 _ValidatedCompressedResearch = Annotated[CompressedResearch, ValidatedLastValue]
 _ValidatedSourcesById = Annotated[dict[str, StoredSource], ValidatedLastValue]
@@ -29,7 +31,21 @@ class ResearcherInputState(TypedDict):
     research_topic: str
 
 
-class ResearcherState(TypedDict):
+class _ResearchRecovery(TypedDict):
+    """Task-local outcome and audit trail shared by internal and output state.
+
+    A failed branch exposes a safe reason and category for supervisor retry.
+    Its status applies only to this attempt. The supervisor determines coverage.
+    """
+
+    run_status: NotRequired[RunStatusChannel]
+    recovery_events: NotRequired[RecoveryEvents]
+    research_failed: NotRequired[bool]
+    failure_reason: NotRequired[str]
+    failure_category: NotRequired[ErrorCategory]
+
+
+class ResearcherState(_ResearchRecovery):
     """Internal state for a single `researcher_graph` execution.
 
     Attributes:
@@ -63,7 +79,7 @@ class ResearcherState(TypedDict):
     sources_by_id: _ValidatedSourcesById
 
 
-class ResearcherOutputState(TypedDict):
+class ResearcherOutputState(_ResearchRecovery):
     """Expose verified sections and source records for downstream rendering.
 
     Isolates internal `researcher_messages`, `researcher_tool_calls`, and
