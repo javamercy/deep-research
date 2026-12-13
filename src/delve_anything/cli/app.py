@@ -476,6 +476,7 @@ def _execute_run(
             outcome,
             stderr_console=stderr_console,
             output_path=options.output if is_delivered else None,
+            verbose=options.verbose,
         )
 
     return _EXIT_SUCCESS if is_delivered else _EXIT_FAILURE

@@ -27,14 +27,19 @@ if TYPE_CHECKING:
 
 _STAGE_LABELS: Final[dict[str, str]] = {
     "scoping": "Scoping",
-    "supervision": "Supervision",
-    "research": "Research",
-    "writing": "Writing",
+    "supervision": "Supervisor",
+    "research": "Supervisor",
+    "writing": "Writer",
 }
-_STATUS_STYLES: Final[dict[str, str]] = {
-    "completed": "bold green",
-    "partial": "bold yellow",
-    "failed": "bold red",
+_STATUS_DISPLAY: Final[dict[str, tuple[str, str]]] = {
+    "completed": ("Completed", "bold green"),
+    "partial": ("Partial", "bold yellow"),
+    "failed": ("Failed", "bold red"),
+}
+_MILESTONE_SYMBOL_STYLES: Final[dict[str, str]] = {
+    "✓": "green",
+    "→": "cyan",
+    "+": "magenta",
 }
 _CHECK_BADGES: Final[dict[str, str]] = {
     "ok": "[bold green]OK[/bold green]",
@@ -66,6 +71,14 @@ def _format_duration_seconds(seconds: float) -> str:
     return f"{seconds:.1f}s"
 
 
+def _format_compact_tokens(count: int) -> str:
+    if count >= 1_000_000:
+        return f"{count / 1_000_000:.2f}M"
+    if count >= 1_000:
+        return f"{count / 1_000:.1f}K"
+    return str(count)
+
+
 def _ensure_trailing_newline(text: str) -> str:
     return text if text.endswith("\n") else f"{text}\n"
 
@@ -95,8 +108,9 @@ def configure_cli_logging(*, verbose: bool, stderr_console: Console) -> None:
 
 
 class ProgressDisplay:
-    """Hybrid `Rich.Status` spinner and timestamped milestone log on `stderr`.
+    """Hybrid `Rich.Status` spinner and stage-grouped timestamped log on `stderr`.
 
+    Groups output under `Scoping`, `Supervisor`, and `Writer` stage headers.
     Uses a live spinner only when `stderr` is an interactive TTY and `quiet` is
     false; degrades to append-only timestamped lines on non-TTY streams.
     """
@@ -115,12 +129,13 @@ class ProgressDisplay:
         self._started_at = time.monotonic() if started_at is None else started_at
         self._status: Status | None = None
         self._is_active = False
+        self._current_stage_label: str | None = None
 
     def __enter__(self) -> Self:
         self._is_active = True
         if not self._quiet and self._console.is_terminal:
             self._status = self._console.status(
-                "[bold cyan]Starting deep research...[/bold cyan]",
+                "[bold cyan]Warming up...[/bold cyan]",
                 spinner="dots",
             )
             self._status.start()
@@ -150,6 +165,15 @@ class ProgressDisplay:
             if was_running and self._is_active and self._status is not None:
                 self._status.start()
 
+    def ensure_stage(self, stage: str) -> str:
+        """Print a bold stage header once when entering a new top-level stage."""
+        stage_label = _format_stage(stage)
+        if not self._quiet and self._current_stage_label != stage_label:
+            self._console.print()
+            self._console.print(f"[bold cyan]{stage_label}[/bold cyan]")
+            self._current_stage_label = stage_label
+        return stage_label
+
     def warn(self, message: str) -> None:
         """Emit a non-blocking yellow warning line unless `quiet` is enabled."""
         if self._quiet:
@@ -169,42 +193,43 @@ class ProgressDisplay:
         if event.kind == "verbose" and not self._verbose:
             return
 
-        timestamp = _format_elapsed(self._started_at)
-        stage_label = _format_stage(event.stage)
-        task_prefix = f"[{escape(event.task_id)}] " if event.task_id else ""
+        stage_label = self.ensure_stage(event.stage)
+        escaped_timestamp = escape(f"[{_format_elapsed(self._started_at)}]")
+        task_prefix = escape(f"[{event.task_id}] ") if event.task_id else ""
         safe_message = escape(event.message)
 
         if event.kind == "progress":
             if self._status is not None:
                 self._status.update(
-                    f"[bold cyan]{stage_label}[/bold cyan] · {task_prefix}{safe_message}"
+                    f"[bold cyan]{stage_label}[/bold cyan] [dim]·[/dim] {task_prefix}{safe_message}"
                 )
             if self._status is None or self._verbose:
                 self._console.print(
-                    f"[dim][{timestamp}][/dim] [cyan]{stage_label}[/cyan] · "
-                    f"[dim]{task_prefix}{safe_message}[/dim]"
+                    f"  [dim]{escaped_timestamp}   {task_prefix}{safe_message}[/dim]"
                 )
             return
 
         if event.kind == "milestone":
+            symbol_style = _MILESTONE_SYMBOL_STYLES.get(event.symbol, "green")
             self._console.print(
-                f"[dim][{timestamp}][/dim] [bold cyan]{stage_label}[/bold cyan] · "
+                f"  [dim]{escaped_timestamp}[/dim] [{symbol_style}]{event.symbol}[/{symbol_style}] "
                 f"{task_prefix}{safe_message}"
             )
             return
 
         if event.kind == "recovery":
             style = _SEVERITY_STYLES.get(event.severity, "yellow")
+            task_scope = escape(f" [{event.task_id}]") if event.task_id else ""
             detail_suffix = (
                 f" [dim]({escape(event.detail)})[/dim]" if self._verbose and event.detail else ""
             )
             self._console.print(
-                f"[dim][{timestamp}][/dim] [{style}]{stage_label} recovery[/{style}] · "
-                f"{task_prefix}{safe_message}{detail_suffix}"
+                f"  [dim]{escaped_timestamp}[/dim] [{style}]! Recovery{task_scope}[/{style}] · "
+                f"{safe_message}{detail_suffix}"
             )
             return
 
-        self._console.print(f"[dim][{timestamp}] {stage_label} · {task_prefix}{safe_message}[/dim]")
+        self._console.print(f"  [dim]{escaped_timestamp}   {task_prefix}{safe_message}[/dim]")
 
 
 def prompt_research_question(
@@ -227,13 +252,13 @@ def prompt_clarification_answer(
 ) -> str:
     """Pause progress, show a scoping clarification question on `stderr`, and read the reply."""
     with progress.pause_for_prompt():
-        stderr_console.print()
-        stderr_console.print("[bold yellow]Clarification needed:[/bold yellow]")
-        stderr_console.print(escape(question))
+        progress.ensure_stage("scoping")
+        stderr_console.print("  [bold yellow]Clarification needed[/bold yellow]")
+        stderr_console.print(f"  {escape(question)}")
         stderr_console.print(
-            "[dim](Press Enter to skip and proceed with assumptions)[/dim]",
+            "  [dim](Press Enter to skip and proceed with assumptions)[/dim]",
         )
-        stderr_console.print("[bold]Your answer:[/bold] ", end="", highlight=False)
+        stderr_console.print("  [bold]Your answer:[/bold] ", end="", highlight=False)
         stderr_console.file.flush()
         return input_fn()
 
@@ -243,28 +268,51 @@ def render_telemetry_summary(
     *,
     stderr_console: Console,
     output_path: Path | None = None,
+    verbose: bool = False,
 ) -> None:
-    """Render a concise end-of-run status, token, cache, cost, and file summary on `stderr`."""
-    status_style = _STATUS_STYLES.get(outcome.run_status, "bold")
+    """Render an end-of-run status, token, cache, cost, and file summary on `stderr`.
+
+    Uses compact token counts (`1.25M`, `184.2K`) by default and exact raw
+    counts (including reasoning tokens) when `verbose` is true.
+    """
+    status_label, status_style = _STATUS_DISPLAY.get(
+        outcome.run_status, (outcome.run_status.capitalize(), "bold")
+    )
     duration = _format_duration_seconds(outcome.elapsed_seconds)
     usage = outcome.usage
 
-    metrics: list[str] = [
-        f"calls={usage.llm_calls}",
-        f"in={usage.input_tokens:,}",
-    ]
-    if usage.cache_read_tokens > 0:
-        metrics.append(f"cached={usage.cache_read_tokens:,} ({usage.cache_hit_rate * 100:.1f}%)")
-    metrics.append(f"out={usage.output_tokens:,}")
-    if usage.reasoning_tokens > 0:
-        metrics.append(f"reasoning={usage.reasoning_tokens:,}")
-    if usage.total_cost_usd is not None:
-        metrics.append(f"cost=${usage.total_cost_usd:.4f}")
+    if verbose:
+        verbose_metrics: list[str] = [
+            f"calls={usage.llm_calls}",
+            f"in={usage.input_tokens:,}",
+        ]
+        if usage.cache_read_tokens > 0:
+            verbose_metrics.append(
+                f"cached={usage.cache_read_tokens:,} ({usage.cache_hit_rate * 100:.1f}%)"
+            )
+        verbose_metrics.append(f"out={usage.output_tokens:,}")
+        if usage.reasoning_tokens > 0:
+            verbose_metrics.append(f"reasoning={usage.reasoning_tokens:,}")
+        if usage.total_cost_usd is not None:
+            verbose_metrics.append(f"cost=${usage.total_cost_usd:.4f}")
+        metrics_text = " | ".join(verbose_metrics)
+    else:
+        call_word = "call" if usage.llm_calls == 1 else "calls"
+        in_metric = f"{_format_compact_tokens(usage.input_tokens)} in"
+        if usage.cache_read_tokens > 0:
+            in_metric = f"{in_metric} ({usage.cache_hit_rate * 100:.1f}% cached)"
+        compact_metrics: list[str] = [
+            f"{usage.llm_calls} {call_word}",
+            in_metric,
+            f"{_format_compact_tokens(usage.output_tokens)} out",
+        ]
+        if usage.total_cost_usd is not None:
+            compact_metrics.append(f"${usage.total_cost_usd:.4f}")
+        metrics_text = " · ".join(compact_metrics)
 
     stderr_console.print()
     stderr_console.print(
-        f"[{status_style}]Run {outcome.run_status}[/{status_style}] "
-        f"[dim]({duration})[/dim] · {' | '.join(metrics)}"
+        f"[{status_style}]{status_label} in {duration}[/{status_style}] [dim]·[/dim] {metrics_text}"
     )
 
     significant_events = [

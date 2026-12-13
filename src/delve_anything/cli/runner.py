@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID, uuid4
 
 from langchain_core.callbacks import AsyncCallbackHandler
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -35,8 +36,11 @@ _CONDUCT_RESEARCH_TOOL_NAME: Final[str] = "ConductResearch"
 _UPDATE_PLAN_TOOL_NAME: Final[str] = "UpdateResearchPlan"
 _RESEARCH_COMPLETE_TOOL_NAME: Final[str] = "ResearchComplete"
 _TAVILY_SEARCH_TOOL_NAME: Final[str] = "tavily_search"
+_TASK_HEADING_PATTERN: Final[re.Pattern[str]] = re.compile(r"^## Task `([^`]+)`")
+_CITED_SOURCE_LINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"^- \[\d+\] ", re.MULTILINE)
 
 RunEventKind = Literal["progress", "milestone", "recovery", "verbose"]
+RunMilestoneSymbol = Literal["✓", "→", "+"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +72,23 @@ class RunEvent:
     severity: RecoverySeverity = "info"
     task_id: str | None = None
     detail: str | None = None
+    symbol: RunMilestoneSymbol = "✓"
+
+
+@dataclass(slots=True)
+class StreamProgressTracker:
+    """Mutable per-run progress state used to enrich CLI stream events across chunks."""
+
+    recon_query_count: int = 0
+    round_number: int = 0
+    round_total: int = 0
+    round_completed: int = 0
+    has_announced_round_agents: bool = False
+    active_task_ids: set[str] = field(default_factory=set)
+    verified_task_ids: set[str] = field(default_factory=set)
+    failed_task_ids: set[str] = field(default_factory=set)
+    task_id_by_tool_call_id: dict[str, str] = field(default_factory=dict)
+    task_id_by_namespace: dict[tuple[str, ...], str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,10 +185,39 @@ def _parse_run_status(raw: object) -> RunStatus:
     return "completed"
 
 
+def _pluralize(count: int, singular: str, plural: str) -> str:
+    return singular if count == 1 else plural
+
+
+def _count_cited_sources(report: str) -> int:
+    """Count numbered bibliography entries (`- [N] ...`) in the final Sources section."""
+    _, separator, sources_section = report.rpartition("## Sources")
+    if not separator:
+        return 0
+    return len(_CITED_SOURCE_LINE_PATTERN.findall(sources_section))
+
+
+def _normalize_namespace(namespace: object) -> tuple[str, ...]:
+    if isinstance(namespace, tuple) and all(isinstance(part, str) for part in namespace):
+        return namespace
+    return ()
+
+
+def _format_active_subagents_status(count: int, *, is_initial: bool) -> str:
+    agent_word = _pluralize(count, "sub-agent", "sub-agents")
+    if is_initial:
+        return f"{count} {agent_word} out hunting sources..."
+    if count == 1:
+        return "1 sub-agent wrapping up..."
+    return f"{count} sub-agents still digging..."
+
+
 def _normalize_custom_chunk(
     chunk: Mapping[str, object],
     *,
     seen_recovery_ids: set[str],
+    progress_tracker: StreamProgressTracker | None = None,
+    namespace: tuple[str, ...] = (),
 ) -> tuple[RunEvent, ...]:
     event_type = chunk.get("type")
     if event_type == "progress":
@@ -175,13 +225,47 @@ def _normalize_custom_chunk(
         stage = chunk.get("stage")
         if not isinstance(message, str) or not message.strip():
             return ()
-        task_id = chunk.get("task_id")
+        resolved_stage = stage if isinstance(stage, str) else "research"
+        raw_task_id = chunk.get("task_id")
+        task_id = raw_task_id if isinstance(raw_task_id, str) and raw_task_id.strip() else None
+
+        if progress_tracker is not None and task_id is not None and namespace:
+            progress_tracker.task_id_by_namespace[namespace] = task_id
+
+        if (
+            progress_tracker is not None
+            and resolved_stage == "research"
+            and progress_tracker.active_task_ids
+        ):
+            events: list[RunEvent] = []
+            if not progress_tracker.has_announced_round_agents:
+                progress_tracker.has_announced_round_agents = True
+                events.append(
+                    RunEvent(
+                        kind="progress",
+                        stage="supervision",
+                        message=_format_active_subagents_status(
+                            len(progress_tracker.active_task_ids),
+                            is_initial=True,
+                        ),
+                    )
+                )
+            events.append(
+                RunEvent(
+                    kind="verbose",
+                    stage="research",
+                    message=message.strip(),
+                    task_id=task_id,
+                )
+            )
+            return tuple(events)
+
         return (
             RunEvent(
                 kind="progress",
-                stage=stage if isinstance(stage, str) else "research",
+                stage=resolved_stage,
                 message=message.strip(),
-                task_id=task_id if isinstance(task_id, str) else None,
+                task_id=task_id,
             ),
         )
 
@@ -221,13 +305,17 @@ def _normalize_custom_chunk(
     return ()
 
 
-def _normalize_supervisor_update(update: Mapping[str, object]) -> list[RunEvent]:
+def _normalize_supervisor_update(
+    update: Mapping[str, object],
+    *,
+    progress_tracker: StreamProgressTracker | None = None,
+) -> list[RunEvent]:
     messages = update.get("supervisor_messages")
     if not isinstance(messages, Sequence):
         return []
 
     events: list[RunEvent] = []
-    delegations: list[tuple[str, str]] = []
+    delegations: list[tuple[str | None, str, str]] = []
     has_plan_update = False
     has_research_complete = False
 
@@ -237,10 +325,13 @@ def _normalize_supervisor_update(update: Mapping[str, object]) -> list[RunEvent]
         for call in message.tool_calls:
             name = call.get("name")
             args = call.get("args", {})
+            call_id = call.get("id")
             if name == _CONDUCT_RESEARCH_TOOL_NAME and isinstance(args, Mapping):
                 task_id = str(args.get("task_id") or "").strip()
                 topic = str(args.get("research_topic") or "").strip()
-                delegations.append((task_id or "task", topic))
+                delegations.append(
+                    (call_id if isinstance(call_id, str) else None, task_id or "task", topic)
+                )
             elif name == _UPDATE_PLAN_TOOL_NAME:
                 has_plan_update = True
             elif name == _RESEARCH_COMPLETE_TOOL_NAME:
@@ -251,43 +342,73 @@ def _normalize_supervisor_update(update: Mapping[str, object]) -> list[RunEvent]
             RunEvent(
                 kind="verbose",
                 stage="supervision",
-                message="Updated research plan.",
+                message="plan updated",
             )
         )
 
     if delegations:
-        task_ids = ", ".join(task_id for task_id, _ in delegations)
+        task_ids = ", ".join(task_id for _, task_id, _ in delegations)
+        agent_word = _pluralize(len(delegations), "sub-agent", "sub-agents")
+        round_prefix = ""
+        if progress_tracker is not None:
+            progress_tracker.round_number += 1
+            progress_tracker.round_total = len(delegations)
+            progress_tracker.round_completed = 0
+            progress_tracker.has_announced_round_agents = False
+            progress_tracker.active_task_ids = {task_id for _, task_id, _ in delegations}
+            for call_id, task_id, _ in delegations:
+                if call_id:
+                    progress_tracker.task_id_by_tool_call_id[call_id] = task_id
+            round_prefix = f"Round {progress_tracker.round_number} · "
+
         events.append(
             RunEvent(
                 kind="milestone",
                 stage="supervision",
-                message=f"Delegated {len(delegations)} researcher task(s): {task_ids}.",
+                message=f"{round_prefix}sent {len(delegations)} {agent_word} ({task_ids})",
+                symbol="→",
             )
         )
-        for task_id, topic in delegations:
+        for _, task_id, topic in delegations:
             if topic:
                 events.append(
                     RunEvent(
                         kind="verbose",
                         stage="supervision",
-                        message=f"Delegated topic: {topic}",
+                        message=f"topic: {topic}",
                         task_id=task_id,
                     )
                 )
 
     if has_research_complete:
+        complete_message = "Research wrapped"
+        if progress_tracker is not None:
+            verified_count = len(progress_tracker.verified_task_ids)
+            failed_count = len(progress_tracker.failed_task_ids)
+            if failed_count > 0:
+                total_attempted = verified_count + failed_count
+                complete_message = (
+                    f"Research wrapped · {verified_count} of {total_attempted} tasks verified"
+                )
+            elif verified_count > 0:
+                task_word = _pluralize(verified_count, "task", "tasks")
+                complete_message = f"Research wrapped · {verified_count} {task_word} verified"
         events.append(
             RunEvent(
                 kind="milestone",
                 stage="supervision",
-                message="Research complete; starting report writing.",
+                message=complete_message,
             )
         )
 
     return events
 
 
-def _normalize_researcher_search_update(update: Mapping[str, object]) -> list[RunEvent]:
+def _normalize_researcher_search_update(
+    update: Mapping[str, object],
+    *,
+    task_id: str | None = None,
+) -> list[RunEvent]:
     messages = update.get("researcher_messages")
     if not isinstance(messages, Sequence):
         return []
@@ -307,42 +428,133 @@ def _normalize_researcher_search_update(update: Mapping[str, object]) -> list[Ru
                         RunEvent(
                             kind="verbose",
                             stage="research",
-                            message=f"Search query: {query.strip()}",
+                            message=f'searching: "{query.strip()}"',
+                            task_id=task_id,
                         )
                     )
     return events
 
 
-def _normalize_node_update(node_name: str, update: Mapping[str, object]) -> list[RunEvent]:
+def _extract_researcher_task_id(
+    update: Mapping[str, object],
+    *,
+    progress_tracker: StreamProgressTracker | None,
+) -> str | None:
+    messages = update.get("supervisor_messages")
+    if not isinstance(messages, Sequence):
+        return None
+    for message in messages:
+        if not isinstance(message, ToolMessage):
+            continue
+        if (
+            progress_tracker is not None
+            and message.tool_call_id in progress_tracker.task_id_by_tool_call_id
+        ):
+            return progress_tracker.task_id_by_tool_call_id[message.tool_call_id]
+        if isinstance(message.content, str):
+            match = _TASK_HEADING_PATTERN.match(message.content)
+            if match is not None:
+                return match.group(1)
+    return None
+
+
+def _normalize_researcher_completion_update(
+    update: Mapping[str, object],
+    *,
+    progress_tracker: StreamProgressTracker | None = None,
+) -> list[RunEvent]:
+    compressed = update.get("compressed_researches")
+    has_findings = isinstance(compressed, Sequence) and bool(compressed)
+    task_id = _extract_researcher_task_id(update, progress_tracker=progress_tracker)
+
+    events: list[RunEvent] = []
+    if progress_tracker is not None:
+        if task_id is not None:
+            progress_tracker.active_task_ids.discard(task_id)
+            if has_findings:
+                progress_tracker.verified_task_ids.add(task_id)
+            else:
+                progress_tracker.failed_task_ids.add(task_id)
+        if progress_tracker.round_total > 0:
+            progress_tracker.round_completed += 1
+
+    if has_findings:
+        label = task_id or "sub-agent"
+        if progress_tracker is not None and progress_tracker.round_total > 0:
+            progress_suffix = (
+                f" ({progress_tracker.round_completed}/{progress_tracker.round_total})"
+            )
+        else:
+            progress_suffix = ""
+        events.append(
+            RunEvent(
+                kind="milestone",
+                stage="research",
+                message=f"{label} checked in{progress_suffix}",
+            )
+        )
+
+    if progress_tracker is not None and progress_tracker.active_task_ids:
+        events.append(
+            RunEvent(
+                kind="progress",
+                stage="supervision",
+                message=_format_active_subagents_status(
+                    len(progress_tracker.active_task_ids),
+                    is_initial=False,
+                ),
+            )
+        )
+
+    return events
+
+
+def _normalize_node_update(
+    node_name: str,
+    update: Mapping[str, object],
+    *,
+    progress_tracker: StreamProgressTracker | None = None,
+    namespace: tuple[str, ...] = (),
+) -> list[RunEvent]:
     if node_name == "write_research_brief" and update.get("research_brief"):
         return [
             RunEvent(
                 kind="milestone",
                 stage="scoping",
-                message="Synthesized research brief.",
+                message="Brief ready",
             )
         ]
 
     if node_name == "create_recon_queries":
         queries = update.get("recon_queries")
         if isinstance(queries, Sequence) and not isinstance(queries, str):
+            cleaned_queries = [
+                query.strip() for query in queries if isinstance(query, str) and query.strip()
+            ]
+            if progress_tracker is not None:
+                progress_tracker.recon_query_count = len(cleaned_queries)
             return [
                 RunEvent(
                     kind="verbose",
                     stage="scoping",
-                    message=f"Recon query: {query}",
+                    message=f'recon: "{query}"',
                 )
-                for query in queries
-                if isinstance(query, str) and query.strip()
+                for query in cleaned_queries
             ]
         return []
 
     if node_name == "run_recon_search" and update.get("landscape_context"):
+        if progress_tracker is not None and progress_tracker.recon_query_count > 0:
+            count = progress_tracker.recon_query_count
+            search_word = _pluralize(count, "search", "searches")
+            recon_message = f"Recon complete ({count} {search_word})"
+        else:
+            recon_message = "Recon complete"
         return [
             RunEvent(
                 kind="milestone",
                 stage="scoping",
-                message="Completed reconnaissance search.",
+                message=recon_message,
             )
         ]
 
@@ -351,18 +563,19 @@ def _normalize_node_update(node_name: str, update: Mapping[str, object]) -> list
         if not isinstance(plan, ResearchPlan):
             return []
         task_ids = ", ".join(task.id for task in plan.tasks)
+        task_word = _pluralize(len(plan.tasks), "task", "tasks")
         events = [
             RunEvent(
                 kind="milestone",
                 stage="scoping",
-                message=f"Created research plan with {len(plan.tasks)} task(s): {task_ids}.",
+                message=f"Plan ready · {len(plan.tasks)} {task_word} ({task_ids})",
             )
         ]
         events.extend(
             RunEvent(
                 kind="verbose",
                 stage="scoping",
-                message=f"Plan task {task.id}: {task.objective}",
+                message=task.objective,
                 task_id=task.id,
             )
             for task in plan.tasks
@@ -370,38 +583,48 @@ def _normalize_node_update(node_name: str, update: Mapping[str, object]) -> list
         return events
 
     if node_name == "supervise_research":
-        return _normalize_supervisor_update(update)
+        return _normalize_supervisor_update(update, progress_tracker=progress_tracker)
 
     if node_name == "conduct_research":
-        return _normalize_researcher_search_update(update)
+        task_id = (
+            progress_tracker.task_id_by_namespace.get(namespace)
+            if progress_tracker is not None and namespace
+            else None
+        )
+        return _normalize_researcher_search_update(update, task_id=task_id)
 
     if node_name == "run_researcher":
-        compressed = update.get("compressed_researches")
-        if isinstance(compressed, Sequence) and compressed:
-            return [
-                RunEvent(
-                    kind="milestone",
-                    stage="research",
-                    message="Completed researcher task.",
-                )
-            ]
-        return []
+        return _normalize_researcher_completion_update(update, progress_tracker=progress_tracker)
 
     if node_name == "write_report" and update.get("draft_report") is not None:
+        sources = update.get("allowed_sources_by_id")
+        if isinstance(sources, Mapping) and len(sources) > 0:
+            source_word = _pluralize(len(sources), "source", "sources")
+            draft_message = f"First draft written ({len(sources)} {source_word})"
+        else:
+            draft_message = "First draft written"
         return [
             RunEvent(
                 kind="milestone",
                 stage="writing",
-                message="Drafted report.",
+                message=draft_message,
             )
         ]
 
     if node_name == "review_report" and update.get("final_report"):
+        raw_report = update.get("final_report")
+        cited_count = _count_cited_sources(raw_report) if isinstance(raw_report, str) else 0
+        details: list[str] = []
+        if cited_count > 0:
+            details.append(f"{cited_count} cited")
+        if update.get("run_status") == "partial":
+            details.append("with limitations note")
+        suffix = f" ({' · '.join(details)})" if details else ""
         return [
             RunEvent(
                 kind="milestone",
                 stage="writing",
-                message="Completed citation review and report formatting.",
+                message=f"Report verified & citations polished{suffix}",
             )
         ]
 
@@ -429,23 +652,39 @@ def normalize_stream_chunk(
     chunk: object,
     *,
     seen_recovery_ids: set[str],
+    progress_tracker: StreamProgressTracker | None = None,
+    namespace: tuple[str, ...] = (),
 ) -> tuple[RunEvent, ...]:
     """Convert one LangGraph `custom` or `updates` stream chunk into normalized `RunEvent`s.
 
     Deduplicates `recovery` custom events using `seen_recovery_ids` so events
-    forwarded across subgraph boundaries are emitted once.
+    forwarded across subgraph boundaries are emitted once. When `progress_tracker`
+    is supplied, enriches milestones with recon counts, round numbers, active
+    sub-agent status, and per-task `[task_id]` tagging.
     """
     if not isinstance(chunk, Mapping):
         return ()
 
     if mode == "custom":
-        return _normalize_custom_chunk(chunk, seen_recovery_ids=seen_recovery_ids)
+        return _normalize_custom_chunk(
+            chunk,
+            seen_recovery_ids=seen_recovery_ids,
+            progress_tracker=progress_tracker,
+            namespace=namespace,
+        )
 
     if mode == "updates":
         events: list[RunEvent] = []
         for node_name, update in chunk.items():
             if isinstance(node_name, str) and isinstance(update, Mapping):
-                events.extend(_normalize_node_update(node_name, update))
+                events.extend(
+                    _normalize_node_update(
+                        node_name,
+                        update,
+                        progress_tracker=progress_tracker,
+                        namespace=namespace,
+                    )
+                )
         return tuple(events)
 
     return ()
@@ -482,13 +721,14 @@ async def run_research_session(
     )
 
     seen_recovery_ids: set[str] = set()
+    progress_tracker = StreamProgressTracker()
     stream_input: AgentInputState | Command[object] = AgentInputState(
         messages=[HumanMessage(content=question)]
     )
 
     while True:
         pending_question: str | None = None
-        async for _namespace, mode, chunk in graph.astream(
+        async for raw_namespace, mode, chunk in graph.astream(
             stream_input,
             config=run_config,
             context=configuration,
@@ -505,6 +745,8 @@ async def run_research_session(
                     mode,
                     chunk,
                     seen_recovery_ids=seen_recovery_ids,
+                    progress_tracker=progress_tracker,
+                    namespace=_normalize_namespace(raw_namespace),
                 ):
                     on_event(event)
 

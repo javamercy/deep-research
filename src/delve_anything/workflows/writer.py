@@ -443,7 +443,7 @@ async def write_report(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
     node = "write_report"
-    emit_progress_event(stage="writing", node=node, message="Checking research evidence.")
+    emit_progress_event(stage="writing", node=node, message="Gathering verified sources...")
     original = state["compressed_researches"]
     with collect_recovery_events() as events:
         source_ids = extract_evidence_source_ids(original)
@@ -469,6 +469,13 @@ async def write_report(
                 goto="__end__",
                 update=_finish_without_evidence(state, events, category="zero_evidence"),
             )
+
+        source_word = "source" if len(sources) == 1 else "sources"
+        emit_progress_event(
+            stage="writing",
+            node=node,
+            message=f"Writing report from {len(sources)} {source_word}...",
+        )
 
         try:
             model = init_model(
@@ -537,7 +544,7 @@ async def review_report(
     session_id = get_session_id(config)
     node = "review_report"
     emit_progress_event(
-        stage="writing", node=node, message="Reviewing the draft and checking citations."
+        stage="writing", node=node, message="Verifying report & fact-checking claims..."
     )
     draft_report = state["draft_report"]
     sources = state["allowed_sources_by_id"]
@@ -583,6 +590,11 @@ async def review_report(
         else:
             draft_report = _apply_report_review(draft_report, review)
 
+    emit_progress_event(
+        stage="writing",
+        node=node,
+        message="Putting on the final touches & numbering citations...",
+    )
     reviewed_report = remove_sources_sections(draft_report)
     rendered_report = _render_report(reviewed_report)
     report_source_ids = extract_source_ids(rendered_report)

@@ -192,7 +192,7 @@ async def assess_clarification(
     emit_progress_event(
         stage=_SCOPING_STAGE,
         node="assess_clarification",
-        message="Assessing whether clarification is needed.",
+        message="Checking if clarification is needed...",
     )
     messages = [
         SystemMessage(
@@ -298,7 +298,7 @@ async def write_research_brief(
     emit_progress_event(
         stage=_SCOPING_STAGE,
         node="write_research_brief",
-        message="Synthesizing research brief.",
+        message="Writing research brief...",
     )
     messages = [
         SystemMessage(
@@ -370,7 +370,7 @@ async def create_recon_queries(
     emit_progress_event(
         stage=_SCOPING_STAGE,
         node="create_recon_queries",
-        message="Generating reconnaissance search queries.",
+        message="Planning recon searches...",
     )
     messages = [
         SystemMessage(
@@ -443,10 +443,11 @@ async def run_recon_search(
 
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
+    search_word = "search" if len(queries) == 1 else "searches"
     emit_progress_event(
         stage=_SCOPING_STAGE,
         node="run_recon_search",
-        message=f"Running {len(queries)} reconnaissance search(es).",
+        message=f"Running {len(queries)} recon {search_word}...",
     )
 
     with collect_recovery_events() as collected_events:
@@ -509,7 +510,7 @@ async def create_plan(
     emit_progress_event(
         stage=_SCOPING_STAGE,
         node="create_plan",
-        message="Creating structured research plan.",
+        message="Building research plan...",
     )
     messages: list[BaseMessage] = [
         SystemMessage(content=CREATE_PLAN_SYSTEM_PROMPT.format(date=configuration.today_str)),

@@ -1,0 +1,289 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 730" width="1120" height="730" role="img" aria-labelledby="flow-title flow-desc">
+  <title id="flow-title">delve-anything end-to-end pipeline flow</title>
+  <desc id="flow-desc">Detailed LangGraph execution flow for deep_research_graph showing scoping_graph (with the clarification loop and optional recon search), supervisor_graph (with parallel researcher_graph loops writing and checking BaseStore), writer_graph (with report review and deterministic citation formatting against BaseStore), and the finalize_failure early-exit branch for fatal scoping or supervision errors.</desc>
+  <defs>
+    <style>
+      .sans { font-family: "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
+      .stage-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; fill: #E3262E; }
+      .graph-tag { font-size: 10.5px; font-weight: 500; fill: #6B7280; }
+      .node-title { font-size: 11.5px; font-weight: 700; fill: #1A1A1A; }
+      .mono-node { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10px; font-weight: 700; fill: #1A1A1A; }
+      .mono-dark { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10px; font-weight: 700; fill: #FFFFFF; }
+      .node-sub { font-size: 10px; font-weight: 400; fill: #525866; }
+      .dark-title { font-size: 11.5px; font-weight: 700; fill: #FFFFFF; }
+      .dark-sub { font-size: 10px; font-weight: 400; fill: #94A3B8; }
+      .code-badge { font-size: 9px; font-weight: 700; letter-spacing: 0.07em; fill: #047857; }
+      .code-title { font-size: 12px; font-weight: 700; fill: #064E3B; }
+      .code-sub { font-size: 10px; font-weight: 400; fill: #065F46; }
+      .edge-label { font-size: 9.5px; font-weight: 600; fill: #525866; }
+      .err-label { font-size: 9.5px; font-weight: 700; fill: #B91C1C; }
+      .legend { font-size: 11px; font-weight: 500; fill: #525866; }
+    </style>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4B5563" />
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#E3262E" />
+    </marker>
+    <marker id="arr-err" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#DC2626" />
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669" />
+    </marker>
+    <marker id="arr-light" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#94A3B8" />
+    </marker>
+  </defs>
+
+  <!-- Opaque outer card -->
+  <rect x="8" y="8" width="1104" height="714" rx="16" fill="#FFFFFF" stroke="#E2E5EB" stroke-width="1.5" />
+
+  <!-- Header -->
+  <circle cx="38" cy="34" r="5" fill="#E3262E" />
+  <text x="52" y="38" class="sans eyebrow" fill="#1A1A1A">DELVE-ANYTHING · STAGE-BY-STAGE PIPELINE FLOW</text>
+  <text x="1088" y="38" text-anchor="end" class="mono" font-size="11.5" fill="#6B7280">deep_research_graph</text>
+  <line x1="32" y1="54" x2="1088" y2="54" stroke="#ECEFF3" stroke-width="1" />
+
+  <!-- STAGE 1: SCOPING -->
+  <g>
+    <rect x="28" y="68" width="988" height="172" rx="12" fill="#F8F9FB" stroke="#E2E5EB" stroke-width="1.25" />
+    <text x="44" y="89" class="sans stage-label">STAGE 1 · SCOPING</text>
+    <text x="172" y="89" class="mono graph-tag">scoping_graph</text>
+
+    <!-- Question input -->
+    <rect x="44" y="108" width="84" height="48" rx="8" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="1.4" />
+    <rect x="66" y="114" width="40" height="3" rx="1.5" fill="#E3262E" />
+    <text x="86" y="133" text-anchor="middle" class="sans node-title">Question</text>
+    <text x="86" y="147" text-anchor="middle" class="sans node-sub">START</text>
+    <line x1="128" y1="132" x2="144" y2="132" stroke="#4B5563" stroke-width="1.5" marker-end="url(#arr-dark)" />
+
+    <!-- assess_clarification -->
+    <rect x="146" y="108" width="146" height="48" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.1" />
+    <text x="219" y="128" text-anchor="middle" class="mono-node">assess_clarification</text>
+    <text x="219" y="144" text-anchor="middle" class="sans node-sub">Check ambiguity</text>
+    <line x1="292" y1="132" x2="308" y2="132" stroke="#4B5563" stroke-width="1.5" marker-end="url(#arr-dark)" />
+
+    <!-- Decision: Clear enough? -->
+    <rect x="310" y="112" width="96" height="40" rx="20" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.4" />
+    <text x="358" y="135.5" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#9A3412">Clear enough?</text>
+
+    <!-- Clarification loop -->
+    <line x1="358" y1="152" x2="358" y2="179" stroke="#E3262E" stroke-width="1.5" marker-end="url(#arr-red)" />
+    <text x="366" y="169" class="sans" font-size="9.5" font-weight="700" fill="#E3262E">No</text>
+
+    <rect x="220" y="181" width="186" height="44" rx="8" fill="#FEF2F2" stroke="#E3262E" stroke-width="1.3" />
+    <text x="313" y="200" text-anchor="middle" class="mono-node" fill="#991B1B">ask_clarification</text>
+    <text x="313" y="215" text-anchor="middle" class="sans node-sub" fill="#991B1B">CLI prompt / Studio interrupt</text>
+
+    <path d="M 220 203 L 188 203 L 188 158" fill="none" stroke="#E3262E" stroke-width="1.5" marker-end="url(#arr-red)" />
+    <text x="180" y="184" text-anchor="end" class="sans" font-size="9.5" font-weight="600" fill="#E3262E">User reply</text>
+
+    <!-- Clear or skip clarification into write_research_brief -->
+    <line x1="406" y1="132" x2="462" y2="132" stroke="#4B5563" stroke-width="1.5" marker-end="url(#arr-dark)" />
+    <text x="434" y="124" text-anchor="middle" class="sans edge-label">Yes / skip</text>
+
+    <rect x="464" y="108" width="146" height="48" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.1" />
+    <text x="537" y="128" text-anchor="middle" class="mono-node">write_research_brief</text>
+    <text x="537" y="144" text-anchor="middle" class="sans node-sub">Scope &amp; report language</text>
+    <line x1="610" y1="132" x2="626" y2="132" stroke="#4B5563" stroke-width="1.5" marker-end="url(#arr-dark)" />
+
+    <!-- create_recon_queries -->
+    <rect x="628" y="108" width="150" height="48" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.1" />
+    <text x="703" y="128" text-anchor="middle" class="mono-node">create_recon_queries</text>
+    <text x="703" y="144" text-anchor="middle" class="sans node-sub">Up to 3 background queries</text>
+
+    <!-- Skip recon straight to create_plan -->
+    <line x1="778" y1="132" x2="854" y2="132" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-dark)" />
+    <text x="816" y="124" text-anchor="middle" class="sans edge-label">Skip recon</text>
+
+    <!-- Optional run_recon_search -->
+    <path d="M 672 156 L 672 203 L 692 203" fill="none" stroke="#4B5563" stroke-width="1.4" marker-end="url(#arr-dark)" />
+    <text x="665" y="182" text-anchor="end" class="sans edge-label">If needed</text>
+
+    <rect x="694" y="181" width="146" height="44" rx="8" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.1" stroke-dasharray="4 3" />
+    <text x="767" y="200" text-anchor="middle" class="mono-node">run_recon_search</text>
+    <text x="767" y="215" text-anchor="middle" class="sans node-sub">Tavily · guides plan only</text>
+
+    <path d="M 840 203 L 928 203 L 928 158" fill="none" stroke="#4B5563" stroke-width="1.4" marker-end="url(#arr-dark)" />
+
+    <!-- create_plan -->
+    <rect x="856" y="108" width="144" height="48" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.25" />
+    <text x="928" y="128" text-anchor="middle" class="mono-node">create_plan</text>
+    <text x="928" y="144" text-anchor="middle" class="sans node-sub">Tasks &amp; dependencies</text>
+  </g>
+
+  <!-- Stage 1 to Stage 2 handoff -->
+  <path d="M 928 240 L 928 255 L 142 255 L 142 270" fill="none" stroke="#4B5563" stroke-width="1.7" marker-end="url(#arr-dark)" />
+  <rect x="466" y="245" width="128" height="18" rx="9" fill="#FFFFFF" stroke="#E2E5EB" stroke-width="1" />
+  <text x="530" y="257.5" text-anchor="middle" class="sans edge-label">Research plan ready</text>
+
+  <!-- STAGE 2: RESEARCH -->
+  <g>
+    <rect x="28" y="272" width="988" height="176" rx="12" fill="#F8F9FB" stroke="#E2E5EB" stroke-width="1.25" />
+    <text x="44" y="293" class="sans stage-label">STAGE 2 · RESEARCH</text>
+    <text x="180" y="293" class="mono graph-tag">supervisor_graph</text>
+
+    <!-- supervise_research -->
+    <rect x="44" y="308" width="196" height="122" rx="9" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.25" />
+    <text x="142" y="330" text-anchor="middle" class="mono-node" font-size="10.8">supervise_research</text>
+    <line x1="60" y1="340" x2="224" y2="340" stroke="#ECEFF3" stroke-width="1" />
+    <text x="58" y="358" class="sans node-sub">• Checks task dependencies</text>
+    <text x="58" y="375" class="sans node-sub">• Dispatches ready tasks</text>
+    <text x="58" y="392" class="sans node-sub">• Adapts plan (≤ max added)</text>
+    <text x="58" y="409" class="sans node-sub">• Stops when done or at cap</text>
+
+    <!-- Dispatch and return arrows -->
+    <line x1="240" y1="342" x2="314" y2="342" stroke="#E3262E" stroke-width="1.65" marker-end="url(#arr-red)" />
+    <text x="277" y="333" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#E3262E">Dispatch ×N</text>
+
+    <line x1="316" y1="396" x2="242" y2="396" stroke="#4B5563" stroke-width="1.65" marker-end="url(#arr-dark)" />
+    <text x="279" y="388" text-anchor="middle" class="sans edge-label">Verified</text>
+    <text x="279" y="409" text-anchor="middle" class="sans edge-label">findings</text>
+
+    <!-- Parallel depth shadow cards -->
+    <rect x="328" y="306" width="672" height="128" rx="10" fill="#1A1D24" opacity="0.22" />
+    <rect x="322" y="301" width="672" height="128" rx="10" fill="#1A1D24" opacity="0.45" />
+
+    <!-- Front researcher_graph dark panel -->
+    <rect x="316" y="296" width="672" height="128" rx="10" fill="#1A1D24" />
+    <text x="332" y="317" class="mono-dark" font-size="11">researcher_graph</text>
+    <text x="456" y="317" class="sans" font-size="10.5" fill="#94A3B8">parallel per task (up to max_concurrent_researchers)</text>
+    <rect x="940" y="304" width="34" height="18" rx="9" fill="#E3262E" />
+    <text x="957" y="316.5" text-anchor="middle" class="sans" font-size="10" font-weight="700" fill="#FFFFFF">×N</text>
+
+    <!-- conduct_research and run_research_tools loop -->
+    <rect x="332" y="328" width="168" height="36" rx="6" fill="#262B36" stroke="#475569" stroke-width="1" />
+    <text x="416" y="344" text-anchor="middle" class="mono-dark">conduct_research</text>
+    <text x="416" y="357" text-anchor="middle" class="sans dark-sub">Plans queries / stops loop</text>
+
+    <line x1="388" y1="364" x2="388" y2="378" stroke="#94A3B8" stroke-width="1.3" marker-end="url(#arr-light)" />
+    <line x1="444" y1="380" x2="444" y2="366" stroke="#94A3B8" stroke-width="1.3" marker-end="url(#arr-light)" />
+
+    <rect x="332" y="380" width="168" height="36" rx="6" fill="#262B36" stroke="#475569" stroke-width="1" />
+    <text x="416" y="396" text-anchor="middle" class="mono-dark">run_research_tools</text>
+    <text x="416" y="409" text-anchor="middle" class="sans dark-sub">Tavily + summarize pages</text>
+
+    <!-- conduct_research to compress_research to review_research -->
+    <line x1="500" y1="346" x2="546" y2="346" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-light)" />
+    <text x="523" y="338" text-anchor="middle" class="sans" font-size="9" fill="#CBD5E1">done</text>
+
+    <rect x="548" y="328" width="176" height="46" rx="6" fill="#262B36" stroke="#475569" stroke-width="1" />
+    <text x="636" y="347" text-anchor="middle" class="mono-dark">compress_research</text>
+    <text x="636" y="363" text-anchor="middle" class="sans dark-sub">Condenses notes w/ source IDs</text>
+
+    <line x1="724" y1="351" x2="758" y2="351" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-light)" />
+
+    <rect x="760" y="328" width="212" height="46" rx="6" fill="#262B36" stroke="#475569" stroke-width="1" />
+    <text x="866" y="347" text-anchor="middle" class="mono-dark">review_research</text>
+    <text x="866" y="363" text-anchor="middle" class="sans dark-sub">Checks claims against BaseStore</text>
+
+    <text x="682" y="404" text-anchor="middle" class="sans" font-size="9.5" fill="#94A3B8">Search cap: max_researcher_tool_calls (≤ per-turn)</text>
+  </g>
+
+  <!-- SHARED SOURCE STORE RAIL -->
+  <g>
+    <rect x="316" y="474" width="460" height="34" rx="8" fill="#F3F4F6" stroke="#CBD5E1" stroke-width="1.25" stroke-dasharray="5 3" />
+    <text x="546" y="495" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#374151">Shared Source Store (<tspan class="mono" font-size="10.5">BaseStore</tspan>) — summarized pages by source ID</text>
+
+    <!-- From run_research_tools down to BaseStore -->
+    <line x1="416" y1="424" x2="416" y2="472" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="3 2.5" marker-end="url(#arr-dark)" />
+    <text x="424" y="464" class="sans" font-size="9" fill="#6B7280">writes pages</text>
+
+    <!-- From BaseStore up to review_research -->
+    <path d="M 744 474 L 744 460 L 866 460 L 866 376" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="3 2.5" marker-end="url(#arr-dark)" />
+    <text x="874" y="464" class="sans" font-size="9" fill="#6B7280">verifies claims</text>
+
+    <!-- From BaseStore down to Citation Formatter -->
+    <line x1="494" y1="508" x2="494" y2="562" stroke="#059669" stroke-width="1.4" stroke-dasharray="3 2.5" marker-end="url(#arr-green)" />
+    <text x="502" y="524" class="sans" font-size="9" fill="#047857">validates IDs</text>
+  </g>
+
+  <!-- Stage 2 to Stage 3 handoff -->
+  <line x1="118" y1="448" x2="118" y2="532" stroke="#4B5563" stroke-width="1.7" marker-end="url(#arr-dark)" />
+  <rect x="44" y="482" width="148" height="18" rx="9" fill="#FFFFFF" stroke="#E2E5EB" stroke-width="1" />
+  <text x="118" y="494.5" text-anchor="middle" class="sans edge-label">Verified findings ready</text>
+
+  <!-- STAGE 3: WRITING AND CITATIONS -->
+  <g>
+    <rect x="28" y="534" width="748" height="142" rx="12" fill="#F8F9FB" stroke="#E2E5EB" stroke-width="1.25" />
+    <text x="44" y="555" class="sans stage-label">STAGE 3 · WRITING &amp; CITATIONS</text>
+    <text x="242" y="555" class="mono graph-tag">writer_graph</text>
+
+    <!-- write_report -->
+    <rect x="44" y="572" width="148" height="74" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.1" />
+    <text x="118" y="595" text-anchor="middle" class="mono-node">write_report</text>
+    <text x="118" y="613" text-anchor="middle" class="sans node-sub">Synthesizes full draft</text>
+    <text x="118" y="628" text-anchor="middle" class="sans node-sub">(or fallback summary)</text>
+    <line x1="192" y1="609" x2="216" y2="609" stroke="#4B5563" stroke-width="1.5" marker-end="url(#arr-dark)" />
+
+    <!-- review_report -->
+    <rect x="218" y="572" width="148" height="74" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.1" />
+    <text x="292" y="595" text-anchor="middle" class="mono-node">review_report</text>
+    <text x="292" y="613" text-anchor="middle" class="sans node-sub">Audits vs. findings &amp;</text>
+    <text x="292" y="628" text-anchor="middle" class="sans node-sub">patches gaps</text>
+    <line x1="366" y1="609" x2="390" y2="609" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)" />
+
+    <!-- Deterministic Citation Formatter -->
+    <rect x="392" y="564" width="204" height="90" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5" />
+    <text x="494" y="582" text-anchor="middle" class="sans code-badge">DETERMINISTIC CODE</text>
+    <text x="494" y="600" text-anchor="middle" class="sans code-title">Citation Formatter</text>
+    <text x="494" y="617" text-anchor="middle" class="sans code-sub">Drops unknown source IDs,</text>
+    <text x="494" y="632" text-anchor="middle" class="sans code-sub">numbers [1]…[n] &amp; appends</text>
+    <text x="494" y="646" text-anchor="middle" class="sans code-sub">verified source list</text>
+    <line x1="596" y1="609" x2="620" y2="609" stroke="#4B5563" stroke-width="1.5" marker-end="url(#arr-dark)" />
+
+    <!-- Final Report END -->
+    <rect x="622" y="572" width="138" height="74" rx="9" fill="#1A1D24" />
+    <text x="691" y="595" text-anchor="middle" class="sans dark-title">Markdown Report</text>
+    <text x="691" y="613" text-anchor="middle" class="mono" font-size="10" fill="#34D399">END · completed</text>
+    <text x="691" y="629" text-anchor="middle" class="mono" font-size="10" fill="#FBBF24">or partial</text>
+  </g>
+
+  <!-- FATAL ERROR EARLY EXIT -->
+  <g>
+    <path d="M 1016 154 L 1062 154 L 1062 532" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-dasharray="5 3.5" marker-end="url(#arr-err)" />
+    <text x="1054" y="144" text-anchor="end" class="sans err-label">fatal</text>
+
+    <path d="M 1016 360 L 1062 360" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-dasharray="5 3.5" />
+    <circle cx="1062" cy="360" r="3" fill="#DC2626" />
+    <text x="1054" y="350" text-anchor="end" class="sans err-label">fatal</text>
+
+    <text x="1074" y="274" class="sans err-label" transform="rotate(90, 1074, 274)">early exit on fatal error</text>
+
+    <!-- finalize_failure container -->
+    <rect x="800" y="534" width="292" height="142" rx="12" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.4" />
+    <text x="816" y="555" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="#B91C1C">EARLY EXIT · FATAL ERROR</text>
+
+    <rect x="820" y="568" width="252" height="46" rx="8" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.3" />
+    <text x="946" y="588" text-anchor="middle" class="mono-node" fill="#991B1B">finalize_failure</text>
+    <text x="946" y="603" text-anchor="middle" class="sans node-sub" fill="#7F1D1D">Publishes fatal recovery summary</text>
+
+    <line x1="946" y1="614" x2="946" y2="632" stroke="#DC2626" stroke-width="1.5" marker-end="url(#arr-err)" />
+
+    <rect x="862" y="634" width="168" height="28" rx="14" fill="#991B1B" />
+    <text x="946" y="652" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FFFFFF">END · status: failed</text>
+  </g>
+
+  <!-- Footer legend -->
+  <g transform="translate(32, 692)">
+    <rect x="0" y="2" width="12" height="12" rx="3" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.2" />
+    <text x="18" y="12" class="sans legend">LLM node</text>
+
+    <rect x="92" y="2" width="12" height="12" rx="3" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.2" />
+    <text x="110" y="12" class="sans legend">Decision / interrupt</text>
+
+    <rect x="234" y="2" width="12" height="12" rx="3" fill="#1A1D24" />
+    <text x="252" y="12" class="sans legend">Parallel subgraph</text>
+
+    <rect x="370" y="2" width="12" height="12" rx="3" fill="#ECFDF5" stroke="#10B981" stroke-width="1.2" />
+    <text x="388" y="12" class="sans legend">Deterministic code</text>
+
+    <rect x="514" y="2" width="12" height="12" rx="3" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2" />
+    <text x="532" y="12" class="sans legend">Fatal early-exit branch</text>
+
+    <text x="1056" y="12" text-anchor="end" class="sans" font-size="10.5" fill="#6B7280">Transient errors trigger retries, fallbacks &amp; circuit breakers</text>
+  </g>
+</svg>

@@ -30,7 +30,7 @@ echo "Compare WebGPU support in Firefox and Safari" | delve-anything run > repor
 | `--no-clarify` | Turn off interactive clarifying questions |
 | `--raw` | Print plain Markdown to standard output even in an interactive terminal |
 | `-q`, `--quiet` | Hide progress, warnings, notices, and the usage summary on standard error |
-| `-v`, `--verbose` | Show search queries, plan changes, recovery details, logs, and full tracebacks on standard error |
+| `-v`, `--verbose` | Show recon and search queries, task topics, sub-agent progress steps, recovery details, exact token counts, logs, and full tracebacks on standard error |
 
 Notes on flags:
 
@@ -44,14 +44,14 @@ If your question is ambiguous, you may be asked to clarify before research start
 
 ### Output and telemetry
 
-Only the report goes to standard output (unless `-o` is used, in which case standard output stays empty). Progress, prompts, warnings, notices, and the end-of-run summary go to standard error, so piping and redirecting are safe. In an interactive terminal, the report is formatted as Markdown unless `--raw` is passed; when redirected or piped, raw UTF-8 Markdown with LF line endings is always written.
+Only the report goes to standard output (unless `-o` is used, in which case standard output stays empty). Live stage progress (grouped under **Scoping**, **Supervisor**, and **Writer**), prompts, warnings, notices, and the end-of-run summary go to standard error, so piping and redirecting are safe. In an interactive terminal, the report is formatted as Markdown unless `--raw` is passed; when redirected or piped, raw UTF-8 Markdown with LF line endings is always written.
 
 Redirected and piped standard streams always use UTF-8 (`stdin` also accepts a UTF-8 BOM).
 
 When a run ends (unless `--quiet` is set), a summary on standard error shows:
 
-- Run status (`completed`, `partial`, or `failed`) and elapsed duration
-- Model call count, input tokens (with cached tokens and cache hit rate when reported), output tokens (with reasoning tokens when reported)
+- Run status (`Completed`, `Partial`, or `Failed`) and elapsed duration
+- Model call count, input tokens (with cache hit rate when reported), and output tokens — formatted compactly by default (`1.25M in`, `184.2K out`) and with exact raw totals plus reasoning tokens under `--verbose`
 - Provider-reported cost in USD, when the provider returns it (Tavily usage is not included)
 - The count of material or fatal recovery notices, if any, and the saved file path when `-o` succeeded
 

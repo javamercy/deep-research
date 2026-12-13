@@ -412,7 +412,7 @@ def test_partial_exits_zero_and_failed_writes_only_to_stderr(
     )
     assert partial_code == 0
     assert "> **Limitations and recovery**" in partial_out
-    assert "partial" in partial_err
+    assert "Partial in " in partial_err
 
     # Failed run: scoping research_brief fails; stdout and -o stay untouched.
     chat_models.script("research_brief", outage)

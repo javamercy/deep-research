@@ -290,12 +290,71 @@ def test_render_telemetry_summary_displays_metrics_status_cost_and_saved_path(
     render_telemetry_summary(outcome, stderr_console=stderr_console, output_path=output_file)
 
     text = stderr_buf.getvalue()
-    assert "partial" in text
-    assert "4.2s" in text
-    assert "5" in text
-    assert "50.0%" in text
+    assert "Partial in 4.2s" in text
+    assert "5 calls" in text
+    assert "2.0K in (50.0% cached)" in text
+    assert "400 out" in text
     assert "$0.0456" in text
     assert str(output_file) in text
+
+    verbose_buf = io.StringIO()
+    verbose_console = _build_console(verbose_buf, is_terminal=False)
+    render_telemetry_summary(
+        outcome,
+        stderr_console=verbose_console,
+        output_path=output_file,
+        verbose=True,
+    )
+    verbose_text = verbose_buf.getvalue()
+    assert "Partial in 4.2s" in verbose_text
+    assert "calls=5" in verbose_text
+    assert "in=2,000" in verbose_text
+    assert "cached=1,000 (50.0%)" in verbose_text
+    assert "out=400" in verbose_text
+    assert "reasoning=120" in verbose_text
+    assert "cost=$0.0456" in verbose_text
+
+
+def test_progress_display_groups_stages_and_preserves_bracketed_task_ids() -> None:
+    buf = io.StringIO()
+    console = _build_console(buf, is_terminal=False)
+    events = (
+        RunEvent(kind="milestone", stage="scoping", message="Brief ready"),
+        RunEvent(
+            kind="milestone",
+            stage="supervision",
+            message="Round 1 · sent 1 sub-agent (red)",
+            symbol="→",
+        ),
+        RunEvent(
+            kind="verbose",
+            stage="research",
+            message='searching: "example"',
+            task_id="red",
+        ),
+        RunEvent(
+            kind="recovery",
+            stage="research",
+            message="Retrying search",
+            severity="warning",
+            task_id="red",
+        ),
+        RunEvent(kind="milestone", stage="research", message="red checked in (1/1)"),
+        RunEvent(kind="milestone", stage="writing", message="First draft written (2 sources)"),
+    )
+
+    with ProgressDisplay(console, quiet=False, verbose=True) as display:
+        for event in events:
+            display.emit(event)
+
+    output = buf.getvalue()
+    assert output.count("Scoping\n") == 1
+    assert output.count("Supervisor\n") == 1
+    assert output.count("Writer\n") == 1
+    assert "[red]" in output
+    assert "! Recovery [red]" in output
+    assert "→ Round 1 · sent 1 sub-agent (red)" in output
+    assert "✓ red checked in (1/1)" in output
 
 
 def test_render_config_and_diagnostic_views_write_clean_output(tmp_path: Path) -> None:

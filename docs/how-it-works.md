@@ -2,10 +2,7 @@
 
 A run moves through three stages: scoping, research, and writing. Each stage is a [LangGraph](https://langchain-ai.github.io/langgraph/) graph in `src/delve_anything/workflows/`, wired together by `deep_research_graph`.
 
-> [!IMPORTANT]
-> **Placeholder: pipeline flow diagram.**
-> Replace this callout with a visual diagram showing the full pipeline: Question, Clarification, Research brief, Background search, Research plan, Supervisor and parallel researchers, Draft report, Review and deterministic citations, and Final report.
-<!-- TODO: Replace placeholder above with a dedicated pipeline flow image. -->
+![delve-anything stage-by-stage pipeline flow showing scoping with clarification loop, supervisor and parallel researchers, writer with deterministic citations, and fatal error early exit](../assets/pipeline-flow.svg)
 
 ## 1. Scoping
 

@@ -478,7 +478,7 @@ async def conduct_research(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
     node = "conduct_research"
-    emit_progress_event(stage="research", node=node, message="Planning the next search.")
+    emit_progress_event(stage="research", node=node, message="Planning next search...")
     if state.get("researcher_tool_calls", 0) >= configuration.max_researcher_tool_calls:
         return Command(goto="compress_research")
 
@@ -580,7 +580,7 @@ async def run_research_tools(
             `AIMessage`.
     """
     emit_progress_event(
-        stage="research", node="run_research_tools", message="Searching for sources."
+        stage="research", node="run_research_tools", message="Searching for sources..."
     )
     last_message = state["researcher_messages"][-1] if state["researcher_messages"] else None
     if not isinstance(last_message, AIMessage):
@@ -709,7 +709,7 @@ async def compress_research(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
     node = "compress_research"
-    emit_progress_event(stage="research", node=node, message="Synthesizing retrieved evidence.")
+    emit_progress_event(stage="research", node=node, message="Synthesizing notes...")
     with collect_recovery_events() as events:
         try:
             sources = state.get("sources_by_id")
@@ -772,7 +772,7 @@ async def review_research(
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
     node = "review_research"
-    emit_progress_event(stage="research", node=node, message="Checking findings against sources.")
+    emit_progress_event(stage="research", node=node, message="Verifying claims against sources...")
     compressed_research = state["compressed_research"]
     if "sources_by_id" in state:
         sources_by_id = state["sources_by_id"]

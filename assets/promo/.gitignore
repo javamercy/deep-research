@@ -1,3 +1,0 @@
-# Videos are large; export them again with export.mjs.
-out/*
-!out/readme-loop.webp

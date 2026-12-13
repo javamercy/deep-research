@@ -606,9 +606,12 @@ async def supervise_research(
         )
         return Command(goto="__end__", update=coverage)
 
-    emit_progress_event(
-        stage="supervision", node="supervise_research", message="Assessing research coverage."
+    supervision_message = (
+        "Supervisor is cooking up Round 1..."
+        if current_iteration == 0
+        else "Supervisor is reviewing findings & thinking..."
     )
+    emit_progress_event(stage="supervision", node="supervise_research", message=supervision_message)
     system_message = SystemMessage(
         content=SUPERVISOR_SYSTEM_PROMPT.format(
             date=configuration.today_str,
@@ -685,7 +688,7 @@ async def delegate_research(
         ValueError: If the trailing message in `supervisor_messages` is not an `AIMessage`.
     """
     emit_progress_event(
-        stage="supervision", node="delegate_research", message="Checking research assignments."
+        stage="supervision", node="delegate_research", message="Spinning up sub-agents..."
     )
     last_message = state["supervisor_messages"][-1]
     if not isinstance(last_message, AIMessage):
@@ -867,7 +870,7 @@ async def run_researcher(
     session_id = get_session_id(config)
     with scope_research_task(task_input["task_id"]) as branch_events:
         emit_progress_event(
-            stage="supervision", node="run_researcher", message="Researching an assigned task."
+            stage="research", node="run_researcher", message="Starting sub-agent research..."
         )
         try:
             message = _format_researcher_message(

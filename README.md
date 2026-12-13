@@ -1,3 +1,5 @@
+<div align="center">
+
 # delve-anything
 
 [![CI](https://github.com/javamercy/delve-anything/actions/workflows/ci.yml/badge.svg)](https://github.com/javamercy/delve-anything/actions/workflows/ci.yml)
@@ -11,8 +13,9 @@
 
 [Quick Start](#quick-start) · [Examples](#examples--sample-reports) · [Usage](#usage) · [How It Works](#how-it-works) · [Models](#models--providers) · [Benchmarks](#benchmarks--evaluations) · [Documentation](#documentation)
 
-<!-- TODO: Export the hero animation via `node assets/promo/export.mjs --cut loop --size 540 --fps 25 --out assets/promo/out/readme-loop.webp` -->
-![A question becomes a clarified plan, parallel researchers search and check their findings, and one report comes out with numbered sources](assets/promo/out/readme-loop.webp)
+<img src="assets/readme-loop.webp" alt="A question becomes a clarified plan, parallel researchers search and check their findings, and one report comes out with numbered sources" width="100%">
+
+</div>
 
 > [!NOTE]
 > **Alpha release (`v0.1.0`).** Configuration schema, CLI flags, and report formatting may change between minor releases.
@@ -77,11 +80,11 @@ delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o
 
 ## Examples & Sample Reports
 
-> [!IMPORTANT]
-> **Placeholder: live run examples pending before `v0.1.0`.**
-> Add a terminal recording/transcript and curated sample reports from live runs here.
-
 ### Terminal session
+
+> [!IMPORTANT]
+> **Placeholder: terminal session example pending before `v0.1.0`.**
+> Replace the placeholder below with a live terminal recording or captured transcript.
 
 <!-- TODO: Replace with a dedicated terminal screenshot/recording or captured transcript showing clarification, live progress, and end-of-run telemetry. -->
 
@@ -92,13 +95,13 @@ $ delve-anything run "Compare masked diffusion LLMs with autoregressive models" 
 
 ### Sample reports
 
-<!-- TODO: Link curated Markdown reports (e.g., under examples/) with observed runtime, token usage, and provider-reported cost. -->
+Generated with the default OpenRouter configuration (`openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, limits `5 × 5 × 5`, December 2026). Costs are OpenRouter-reported LLM spend and exclude Tavily search usage.
 
-| Question | Model Preset | Runtime | Tokens / Cost | Report |
-| --- | --- | --- | --- | --- |
-| _TBD (Technical comparison)_ | Default (OpenRouter) | _TBD_ | _TBD_ | _Coming soon_ |
-| _TBD (Industry / engineering analysis)_ | Mixed (`default_model` + frontier writer) | _TBD_ | _TBD_ | _Coming soon_ |
-| _TBD (Fast / low-budget run)_ | Light limits (`2 × 3 × 3`) | _TBD_ | _TBD_ | _Coming soon_ |
+| Topic | Domain | Sources | Runtime | Tokens / LLM Cost | Report |
+| --- | --- | --- | --- | --- | --- |
+| Microplastics in blood and brain: proven health evidence vs. practical home swaps | Health | 178 | 12m 12s | 2.61M (33% cached) / $0.32 | [View report](examples/microplastics-health-evidence.md) |
+| Why Argentina fell behind: competing economic-history explanations and unresolved debates | Economic History | 142 | 12m 34s | 3.25M (34% cached) / $0.33 | [View report](examples/argentina-economic-puzzle.md) |
+| Renting vs. buying for 5–7 years in a high-rate US market: amortization, taxes, and opportunity cost | Personal Finance | 135 | 16m 27s | 3.79M (35% cached) / $0.46 | [View report](examples/rent-vs-buy-high-rate-market.md) |
 
 ## Usage
 
@@ -150,7 +153,7 @@ You can tune the trade-off between thoroughness, speed, and cost in `./delve-any
 
 - **`max_supervisor_iterations` (default `5`):** Limits how many delegation rounds the supervisor can run. Lower values finish sooner with fewer follow-up waves, while higher values allow deeper dependency chains and gap-filling rounds.
 - **`max_concurrent_researchers` (default `5`):** Limits how many independent tasks run in parallel per round. Lower values reduce burst API load and spread work across more rounds; higher values complete wide plans in fewer rounds.
-- **`max_researcher_tool_calls` (default `6`):** Limits how many web searches each researcher can run per task. Since each search can return up to 5 pages for summarization, lowering this directly reduces search and summarization spend at the cost of shallower investigation.
+- **`max_researcher_tool_calls` (default `5`):** Limits how many web searches each researcher can run per task. Since each search can return up to 5 pages for summarization, lowering this directly reduces search and summarization spend at the cost of shallower investigation.
 
 See [Controlling cost and time](docs/configuration.md#controlling-cost-and-time) for how every budget and concurrency setting affects run behavior, and [Where to spend](docs/models.md#where-to-spend) for per-role model choices.
 
@@ -158,12 +161,7 @@ See [Controlling cost and time](docs/configuration.md#controlling-cost-and-time)
 
 Every run executes three LangGraph stages: **scoping**, **research**, and **writing**.
 
-> [!IMPORTANT]
-> **Placeholder: pipeline architecture diagram.**
-> Replace this callout with a dedicated image showing the Scoping, Supervisor and Parallel Researchers, and Writing and Citation Verification flow.
-<!-- TODO: Replace placeholder above with dedicated architecture image, e.g.:
-![delve-anything pipeline architecture: scoping, supervisor-led parallel research, and writing with code-verified citations](assets/pipeline-architecture.png)
--->
+![delve-anything pipeline architecture: scoping, supervisor-led parallel research, and writing with code-verified citations](assets/pipeline-architecture.svg)
 
 1. **Scope & plan:** Evaluates whether clarification is needed, distills a structured research brief, optionally runs up to 3 quick reconnaissance searches, and generates a dependency-aware task plan.
 2. **Parallel research:** A supervisor dispatches ready tasks to parallel researchers. Each researcher queries Tavily, summarizes pages under deduplicated source IDs, compresses findings, and runs a source-checking review pass before returning results to the supervisor.

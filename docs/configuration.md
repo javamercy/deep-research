@@ -69,9 +69,9 @@ All numeric limits below must be positive integers (`>= 1`).
 | `allow_clarification` | `true` | Allow scoping to pause and ask a clarifying question before research starts |
 | `max_supervisor_iterations` | `5` | Maximum rounds of supervisor delegation |
 | `max_concurrent_researchers` | `5` | Maximum parallel researchers dispatched per round |
-| `max_researcher_tool_calls` | `6` | Maximum tool calls allowed per researcher |
-| `max_researcher_tool_calls_per_turn` | `3` | Maximum tool calls a researcher can execute in a single turn |
-| `max_added_plan_tasks` | `2` | Maximum new tasks the supervisor can add to the original plan |
+| `max_researcher_tool_calls` | `5` | Maximum tool calls allowed per researcher |
+| `max_researcher_tool_calls_per_turn` | `2` | Maximum tool calls a researcher can execute in a single turn |
+| `max_added_plan_tasks` | `1` | Maximum new tasks the supervisor can add to the original plan |
 | `max_content_length` | `20000` | Character limit for raw webpage content sent to summarization |
 | `max_structured_output_retries` | `3` | Total attempts for model calls that must return structured output |
 | `circuit_breaker_failure_threshold` | `3` | Consecutive exhausted transient failures before a session circuit breaker skips a provider or Tavily |
@@ -109,7 +109,7 @@ If you hit provider or Tavily rate limits, lower these values.
 
 ## Controlling cost and time
 
-Each research search returns up to five pages, and each uncached page triggers a summarization call. With the defaults (`5 × 5 × 6`), the hard ceiling is 150 research searches, though the plan and supervisor normally finish well before that limit.
+Each research search returns up to five pages, and each uncached page triggers a summarization call. With the defaults (`5 × 5 × 5`), the hard ceiling is 125 research searches, though the plan and supervisor normally finish well before that limit.
 
 Rather than relying on one fixed preset, tune individual parameters based on the behavior you want:
 
@@ -119,14 +119,14 @@ Rather than relying on one fixed preset, tune individual parameters based on the
 - **`max_concurrent_researchers` (default `5`):** Caps how many dependency-ready tasks run in parallel within a single supervisor round. If the supervisor delegates more tasks than this cap in one turn, excess calls are deferred to the next round rather than dropped.
   - *Lowering it* reduces peak bursts of Tavily searches and summarization LLM calls (helpful when hitting rate limits), but pushes independent tasks into later rounds, which increases total rounds needed and can interact with `max_supervisor_iterations`.
   - *Raising it* finishes wide plans with many independent tasks in fewer rounds and lower wall-clock latency, at the cost of higher peak concurrency (still bounded by `max_concurrent_tavily_calls`, `max_concurrent_summarizations`, and `max_concurrent_llm_calls`).
-- **`max_researcher_tool_calls` (default `6`):** Caps total `tavily_search` calls per researcher task before the researcher routes to compression and source review.
+- **`max_researcher_tool_calls` (default `5`):** Caps total `tavily_search` calls per researcher task before the researcher routes to compression and source review.
   - *Lowering it* directly cuts Tavily usage, page summarizations, and per-task latency, but gives each researcher fewer chances to refine queries, verify edge cases, or recover from weak initial results.
   - *Raising it* allows deeper, multi-step investigation on hard or narrow tasks, at the cost of more searches, summarizations, and longer researcher context.
-- **`max_researcher_tool_calls_per_turn` (default `3`):** Caps how many searches a researcher can execute in a single turn (bounded by remaining `max_researcher_tool_calls`).
-  - *Lowering it* (for example to `1` or `2`) makes the researcher inspect results before choosing the next query: more adaptive searching, at the cost of more researcher LLM turns and slightly higher latency.
+- **`max_researcher_tool_calls_per_turn` (default `2`):** Caps how many searches a researcher can execute in a single turn (bounded by remaining `max_researcher_tool_calls`).
+  - *Lowering it* (to `1`) makes the researcher inspect results before choosing the next query: more adaptive searching, at the cost of more researcher LLM turns and slightly higher latency.
   - *Raising it* batches more queries in parallel per turn: fewer researcher LLM turns and faster execution, with less adaptation between queries.
-- **`max_added_plan_tasks` (default `2`):** Caps how many emergent tasks the supervisor can add to the original plan during research.
-  - *Lowering it* keeps execution tighter to the initial plan and prevents scope creep.
+- **`max_added_plan_tasks` (default `1`):** Caps how many emergent tasks the supervisor can add to the original plan during research.
+  - *Keeping it at `1`* keeps execution tight to the initial plan and prevents scope creep.
   - *Raising it* lets the supervisor spin up more follow-up tasks when unexpected leads or gaps appear (subject to remaining `max_supervisor_iterations`).
 - **`max_content_length` (default `20000`):** Caps how many characters of each retrieved webpage are sent to the summarization model.
   - *Lowering it* reduces summarization input tokens and helps avoid context-limit errors on smaller-context models, at the risk of truncating long articles or technical docs.
