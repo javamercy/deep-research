@@ -176,7 +176,7 @@ def test_config_init_show_and_path_subcommands(
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
 
     init_code, init_out, init_err = _invoke_cli(
-        ["config", "init", "--model", "openai:gpt-5.4"],
+        ["config", "init", "--model", "openai:gpt-6-luna"],
         cwd=cwd,
     )
     expected_user_config = xdg_dir / "delve-anything" / "config.json"
@@ -187,7 +187,7 @@ def test_config_init_show_and_path_subcommands(
     assert json.loads(expected_user_config.read_text(encoding="utf-8"))["as_of"] is None
 
     refuse_code, _, refuse_err = _invoke_cli(
-        ["config", "init", "--model", "anthropic:claude-sonnet-4-6"],
+        ["config", "init", "--model", "anthropic:claude-haiku-5-5"],
         cwd=cwd,
     )
     assert refuse_code == 2
@@ -196,8 +196,8 @@ def test_config_init_show_and_path_subcommands(
     show_code, show_out, _ = _invoke_cli(["config", "show", "--raw"], cwd=cwd)
     assert show_code == 0
     shown = json.loads(show_out)
-    assert shown["default_model"] == "openai:gpt-5.4"
-    assert shown["writer_llm_config"]["model"] == "openai:gpt-5.4"
+    assert shown["default_model"] == "openai:gpt-6-luna"
+    assert shown["writer_llm_config"]["model"] == "openai:gpt-6-luna"
 
     path_code, path_out, _ = _invoke_cli(["config", "path"], cwd=cwd)
     assert path_code == 0
@@ -217,10 +217,10 @@ def test_doctor_reports_healthy_warnings_and_required_failures(
     (cwd / "delve-anything.json").write_text(
         json.dumps(
             {
-                "default_model": "openai:gpt-5.4",
+                "default_model": "openai:gpt-6-luna",
                 "writer_llm_config": {
-                    "model": "openai:gpt-5.4",
-                    "fallback_models": [{"model": "anthropic:claude-sonnet-4-6"}],
+                    "model": "openai:gpt-6-luna",
+                    "fallback_models": [{"model": "anthropic:claude-haiku-5-5"}],
                 },
             }
         ),
@@ -252,7 +252,7 @@ def test_run_fails_fast_on_missing_primary_keys_and_warns_on_missing_fallback(
     cwd.mkdir()
 
     missing_code, _, missing_err = _invoke_cli(
-        ["run", "--model", "openai:gpt-5.4", "Compare rail routes."],
+        ["run", "--model", "openai:gpt-6-luna", "Compare rail routes."],
         cwd=cwd,
     )
     assert missing_code == 2
@@ -264,12 +264,12 @@ def test_run_fails_fast_on_missing_primary_keys_and_warns_on_missing_fallback(
         writer_llm_config={
             "model": "scripted:writer",
             "max_retries": 1,
-            "fallback_models": [{"model": "anthropic:claude-sonnet-4-6"}],
+            "fallback_models": [{"model": "anthropic:claude-haiku-5-5"}],
         },
     )
     _script_full_run(chat_models, tavily_client)
     # `_build_candidates` instantiates fallback runnables eagerly even when unused.
-    chat_models.script("claude-sonnet-4-6")
+    chat_models.script("claude-haiku-5-5")
     code, out, err = _invoke_cli(
         ["run", "--config", str(config_file), "Compare rail routes."],
         cwd=cwd,

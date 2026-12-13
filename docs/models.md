@@ -1,113 +1,138 @@
 # Models
 
-Models are written as `provider:model`, for example `openai:gpt-5.4`. By default every role uses `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, so one OpenRouter key is enough.
+Models use `provider:model` notation, such as `openai:gpt-6-luna`, `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, or `ollama:qwen4:35b-a3b`. Provider prefixes are normalized to lowercase with underscores (so `google-genai:` becomes `google_genai:`), and colons inside the model ID are preserved.
+
+By default, all 11 pipeline roles use `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, so a single OpenRouter key is enough to start.
 
 ## Use one model for everything
 
-For a single run:
+For a single CLI run:
 
 ```bash
-delve-anything run --model openai:gpt-5.4 "Your question"
+delve-anything run --model openai:gpt-6-luna "Your question"
 ```
 
-As your default, set `default_model` in the config file or `DELVE_ANYTHING_DEFAULT_MODEL`.
+To generate a starter config file pre-filled with one model:
 
-The two differ in one way: `--model` replaces every role, while `default_model` only fills in roles you haven't configured.
+```bash
+delve-anything config init --model openai:gpt-6-luna
+```
 
-Either way, the built-in reasoning levels and output limits below are dropped and the provider's own defaults apply, because those values were chosen for the default model.
+As a persistent default, set `default_model` in your JSON config file, set `DELVE_ANYTHING_DEFAULT_MODEL` in your environment or `.env`, or set `default_model` in LangGraph Studio's configuration panel.
+
+How they differ:
+
+- `--model` replaces `default_model` and all 11 roles for that run, overriding any per-role settings in config files.
+- `default_model` fills in only the roles you have not configured explicitly.
+
+Whenever you override a model through `--model`, `default_model`, or a per-role `*_llm_config` entry, the built-in `reasoning_effort`, `max_output_tokens`, OpenRouter routing `provider_kwargs`, and `structured_output_kwargs` for that role are dropped and the provider's own defaults apply. Those built-in values are tuned specifically for the default model.
 
 ## Providers
 
-| Provider | Prefix | Key |
-| --- | --- | --- |
-| OpenRouter | `openrouter:` | `OPENROUTER_API_KEY` |
-| OpenAI | `openai:` | `OPENAI_API_KEY` |
-| Anthropic | `anthropic:` | `ANTHROPIC_API_KEY` |
-| Google | `google_genai:` | `GOOGLE_API_KEY` or `GEMINI_API_KEY` |
-| Ollama | `ollama:` | None |
+| Provider | Prefix | API key | Notes |
+| --- | --- | --- | --- |
+| OpenRouter | `openrouter:` | `OPENROUTER_API_KEY` | Default provider; included out of the box |
+| OpenAI | `openai:` | `OPENAI_API_KEY` | Included out of the box |
+| Anthropic | `anthropic:` | `ANTHROPIC_API_KEY` | Included out of the box |
+| Google Gemini | `google_genai:` | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | Included out of the box (`google-genai:` also accepted) |
+| Ollama | `ollama:` | None (local) | Included out of the box |
 
-Any model you choose must support tool calling and structured output.
+Every model you choose must support tool calling and structured output.
 
-**Google** needs an optional package:
+### Provider notes
 
-```bash
-uv tool install "delve-anything[google] @ git+https://github.com/javamercy/delve-anything"
-```
+**OpenRouter:** Built-in role defaults include OpenRouter routing filters (`openrouter_provider`) and strict JSON schema structured output. `delve-anything` automatically translates `max_output_tokens` to `max_completion_tokens`, `reasoning_effort` to `reasoning: {"effort": ...}`, and `timeout_seconds` to milliseconds, and sends the thread `session_id` to improve prompt-cache affinity.
 
-**Ollama** often starts with a context window too small for research. Raise it, and allow more time for local generation:
+**OpenAI and OpenAI-compatible servers:** Uses standard LangChain parameters with streaming enabled by default. If you point `openai:` at a custom OpenAI-compatible endpoint via `"provider_kwargs": { "base_url": "..." }`, the server may omit token counts while streaming; add `"stream_usage": true` to `provider_kwargs` if your server supports it.
+
+**Anthropic and Google Gemini:** Both work out of the box with streaming enabled by default and pass `max_tokens`, `reasoning_effort`, `timeout`, and `temperature` directly.
+
+**Ollama:** Local models often start with a context window too small for deep research. Raise `num_ctx` and allow a longer `timeout_seconds` on each role you run locally:
 
 ```json
 {
   "researcher_llm_config": {
-    "model": "ollama:qwen3:32b",
+    "model": "ollama:qwen4:35b-a3b",
     "timeout_seconds": 600,
     "provider_kwargs": { "num_ctx": 32768 }
   }
 }
 ```
 
-This changes one role. Repeat it for each role you run locally.
+For Ollama, `max_output_tokens` maps to `num_predict`, `timeout_seconds` is merged into `client_kwargs.timeout`, streaming is always on, and `reasoning_effort` is ignored. Setting `default_model` to an Ollama model does not set `num_ctx`, so configure `provider_kwargs` on the roles that need a larger context window.
 
-**Other providers** supported by LangChain's [`init_chat_model`](https://docs.langchain.com/oss/python/langchain/models) can work if you install their package, for example with `uv tool install --with langchain-groq ...`. `doctor` can't check their keys, and they are not tested here.
+**Other LangChain providers:** Any provider supported by LangChain's [`init_chat_model`](https://docs.langchain.com/oss/python/langchain/models) can work once its integration package is installed (for example, `uv tool install --with langchain-groq git+https://github.com/javamercy/delve-anything`, or `uv add` in a local clone). Unlisted providers receive standard kwargs (`temperature`, `max_tokens`, `reasoning_effort`, `timeout`) and do not force `streaming: true` automatically. `delve-anything doctor` skips strict API key checks for custom providers, and they are not tested in CI.
 
 ## The 11 roles
 
-Each role can have its own model.
+Each role can have its own model and tuning options. Built-in reasoning levels and output token limits apply only when using the default model configuration.
 
-| Setting | Job | Reasoning | Max output tokens |
-| --- | --- | --- | --- |
-| `clarification_llm_config` | Decide whether to ask you a question | low | 16,000 |
-| `research_brief_llm_config` | Write the research brief | low | 16,000 |
-| `recon_queries_llm_config` | Choose background searches | low | 8,000 |
-| `research_plan_llm_config` | Write the plan | high | 64,000 |
-| `supervisor_llm_config` | Delegate tasks and update the plan | high | 64,000 |
-| `researcher_llm_config` | Choose searches | low | 16,000 |
-| `summarization_llm_config` | Summarize each web page | none | 16,000 |
-| `compression_llm_config` | Condense a researcher's findings | low | 32,000 |
-| `research_reviewer_llm_config` | Check findings against sources | low | 32,000 |
-| `writer_llm_config` | Write the report | high | 64,000 |
-| `report_reviewer_llm_config` | Review the report | high | 64,000 |
+| Setting | Job | Output mode | Default reasoning | Default max output tokens |
+| --- | --- | --- | --- | --- |
+| `clarification_llm_config` | Decide whether to ask a clarifying question | Structured | `low` | `16,000` |
+| `research_brief_llm_config` | Synthesize the research brief | Structured | `low` | `16,000` |
+| `recon_queries_llm_config` | Choose up to 3 background searches | Structured | `low` | `8,000` |
+| `research_plan_llm_config` | Build the dependency-aware task plan | Structured | `high` | `64,000` |
+| `supervisor_llm_config` | Delegate tasks, update the plan, and decide when to stop | Tool calling | `high` | `64,000` |
+| `researcher_llm_config` | Choose web searches for a task | Tool calling | `low` | `16,000` |
+| `summarization_llm_config` | Summarize each retrieved web page for the query | Structured | `none` | `16,000` |
+| `compression_llm_config` | Condense a researcher's notes with source IDs | Structured | `low` | `32,000` |
+| `research_reviewer_llm_config` | Check findings against stored sources | Structured | `low` | `32,000` |
+| `writer_llm_config` | Draft the final report | Plain text | `high` | `64,000` |
+| `report_reviewer_llm_config` | Review the draft and patch gaps or unsupported claims | Tool-backed structured | `high` | `64,000` |
 
 ### Where to spend
 
-These are starting points based on what each role does, not benchmark results.
+These are starting points based on how often each role runs and how much context it handles, not benchmark results:
 
-- **Use a stronger model** for the writer, the plan, and the supervisor. They run few times and shape the whole report.
-- **Use a fast, cheap model** for summarization. It runs once for most pages and is usually the largest number of calls.
-- **Check the context window** of the writer, report reviewer, and compression models. They receive the most text.
+- **Use a stronger model** for `research_plan_llm_config`, `supervisor_llm_config`, `writer_llm_config`, and `report_reviewer_llm_config`. They run few times and shape the structure and quality of the report.
+- **Keep `writer_llm_config` and `report_reviewer_llm_config` on the same model** when you care about prompt caching. Both roles share the same system/findings prefix and tool definitions so the reviewer can reuse the writer's KV cache.
+- **Use a fast, inexpensive model** for `summarization_llm_config`. It runs once per uncached page and typically accounts for the largest share of model calls.
+- **Check the context window** for `writer_llm_config`, `report_reviewer_llm_config`, and `compression_llm_config`, since they receive the most text.
 
-A mixed setup:
+Example mixed setup:
 
 ```json
 {
-  "default_model": "openai:gpt-5.4",
+  "default_model": "openai:gpt-6-luna",
+  "summarization_llm_config": {
+    "model": "google_genai:gemini-3.8-flash"
+  },
   "writer_llm_config": {
-    "model": "anthropic:claude-sonnet-4-6",
+    "model": "openai:gpt-6-luna",
+    "reasoning_effort": "high",
     "max_output_tokens": 32000,
-    "fallback_models": [{ "model": "openai:gpt-5.4" }]
+    "fallback_models": [{ "model": "anthropic:claude-haiku-5-5" }]
+  },
+  "report_reviewer_llm_config": {
+    "model": "openai:gpt-6-luna",
+    "reasoning_effort": "high",
+    "max_output_tokens": 32000,
+    "fallback_models": [{ "model": "anthropic:claude-haiku-5-5" }]
   }
 }
 ```
 
 ## Options for a role
 
+Every `*_llm_config` field accepts an object with these options (unknown fields are rejected):
+
 | Option | Default | What it does |
 | --- | --- | --- |
-| `model` | Required | `provider:model` |
-| `max_output_tokens` | Provider default | Longest allowed response |
+| `model` | Required | `provider:model` identifier |
+| `reasoning_effort` | Provider default | Reasoning level (such as `none`, `low`, `medium`, or `high`) if the model supports it; ignored for Ollama |
+| `max_output_tokens` | Provider default | Positive integer (`> 0`) limiting output length (`max_tokens`, `max_completion_tokens` on OpenRouter, `num_predict` on Ollama) |
 | `temperature` | Provider default | Sampling temperature |
-| `reasoning_effort` | Provider default | For example `low`, `medium`, or `high`, if the model supports it. Ignored for Ollama |
-| `timeout_seconds` | `60` | Longest wait for the next part of a response |
-| `max_retries` | `3` | Total attempts per call; `1` turns retries off |
-| `fallback_models` | None | Models to try, in order, if this one keeps failing |
-| `provider_kwargs` | None | Extra options passed to the LangChain model class |
-| `structured_output_kwargs` | None | Extra options for structured output |
+| `timeout_seconds` | `60.0` | Positive number (`> 0`) for the request timeout in seconds; set `null` to use the provider default |
+| `max_retries` | `3` | Total attempts per call (`>= 1`; `1` disables retries; `null` uses fallback or `1`) |
+| `fallback_models` | `[]` | Ordered list of backup role configs tried if the primary model fails or its circuit is open |
+| `provider_kwargs` | `{}` | Extra keyword arguments forwarded to LangChain's `init_chat_model` (overrides translated defaults) |
+| `structured_output_kwargs` | `{}` | Extra keyword arguments forwarded to `with_structured_output` on structured roles |
 
-Things to know:
+### Important behaviors
 
-- **A role is replaced as a whole.** If you set only `model`, the built-in reasoning level and output limit for that role no longer apply.
-- **Responses are streamed**, so `timeout_seconds` limits the wait for the first or next part, not the whole response. Raise it for models that think silently for a long time, and for slow local models.
-- **If a provider doesn't support streaming,** set `"provider_kwargs": { "streaming": false }` and raise `timeout_seconds` to cover the whole response.
-- **Custom OpenAI-compatible servers** (`base_url`) may not report token counts while streaming. Add `"stream_usage": true` to `provider_kwargs` if the server supports it.
-- **Fallbacks need their own keys.** `doctor` warns you if one is missing. A fallback can't have fallbacks of its own.
-- **Structured roles** use `max_structured_output_retries` for the main model instead of `max_retries`.
+- **Whole-role replacement:** In JSON config files, defining a `*_llm_config` object replaces that entire role. Setting only `model` drops the built-in reasoning level, output limit, and default kwargs for that role.
+- **Streaming and timeouts:** Responses stream by default on OpenRouter, OpenAI, Anthropic, Google Gemini, and Ollama, so `timeout_seconds` limits the silence between chunks rather than total generation time. Raise it for models that think silently before emitting text or for slow local models. If a provider or endpoint does not support streaming, set `"provider_kwargs": { "streaming": false }` and raise `timeout_seconds` to cover the full response.
+- **Retries and structured roles:** `delve-anything` disables SDK-level retries automatically so retry delays happen outside the concurrency limiters. On structured roles (the 7 `Structured` roles plus `report_reviewer_llm_config`), the primary model uses top-level `max_structured_output_retries` instead of `max_retries`, while each fallback entry uses its own `max_retries`.
+- **Fallback chains:** `fallback_models` are tried in order when the primary model exhausts retries, hits a non-retryable provider or context-limit error, or is skipped by an open session circuit breaker. Each fallback can specify its own `reasoning_effort`, `max_output_tokens`, `timeout_seconds`, `max_retries`, and kwargs, and requires its own provider API key (`delve-anything doctor` warns if a fallback key is missing). Nested `fallback_models` inside a fallback entry are not allowed.
+- **`provider_kwargs` and `structured_output_kwargs`:** Keys in `provider_kwargs` take precedence over translated defaults such as `timeout`, `max_tokens`, or `streaming`. `structured_output_kwargs` applies to the 7 `Structured` roles (`include_raw=False` is always enforced) and is not used by `report_reviewer_llm_config`, which validates structured output via tool calling.

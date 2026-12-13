@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 from dataclasses import dataclass
@@ -20,7 +19,7 @@ from delve_anything.configuration import (
 from delve_anything.models import parse_model_spec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
 _APP_DIR_NAME: Final[str] = "delve-anything"
 _USER_CONFIG_FILENAME: Final[str] = "config.json"
@@ -31,7 +30,6 @@ _XDG_CONFIG_HOME_ENV: Final[str] = "XDG_CONFIG_HOME"
 _TAVILY_API_KEY_ENV: Final[str] = "TAVILY_API_KEY"
 _LANGSMITH_TRACING_ENV: Final[str] = "LANGSMITH_TRACING"
 _LANGSMITH_API_KEY_ENV: Final[str] = "LANGSMITH_API_KEY"
-_GOOGLE_GENAI_PACKAGE: Final[str] = "langchain_google_genai"
 
 _PROVIDER_API_KEY_ENVS: Final[Mapping[str, tuple[str, ...]]] = {
     "openrouter": ("OPENROUTER_API_KEY",),
@@ -93,10 +91,6 @@ class DiagnosticReport:
     def warnings(self) -> tuple[DiagnosticCheck, ...]:
         """Non-blocking diagnostic warnings."""
         return tuple(check for check in self.checks if check.status == "warning")
-
-
-def _default_is_package_installed(package_name: str) -> bool:
-    return importlib.util.find_spec(package_name) is not None
 
 
 def _has_non_blank_env(env: Mapping[str, str], variable_name: str) -> bool:
@@ -174,78 +168,43 @@ def _check_provider(
     *,
     env: Mapping[str, str],
     is_required: bool,
-    is_package_installed: Callable[[str], bool],
-) -> tuple[DiagnosticCheck, ...]:
+) -> DiagnosticCheck:
     tier = "Primary" if is_required else "Fallback"
     failure_status: CheckStatus = "error" if is_required else "warning"
 
     if provider in _KEYLESS_PROVIDERS:
-        return (
-            DiagnosticCheck(
-                name=f"{tier} LLM provider ({provider})",
-                status="ok",
-                detail="No API key required (local Ollama server).",
-                is_required=is_required,
-            ),
+        return DiagnosticCheck(
+            name=f"{tier} LLM provider ({provider})",
+            status="ok",
+            detail="No API key required (local Ollama server).",
+            is_required=is_required,
         )
 
     expected_vars = _PROVIDER_API_KEY_ENVS.get(provider)
     if expected_vars is None:
-        return (
-            DiagnosticCheck(
-                name=f"{tier} LLM provider ({provider})",
-                status="info",
-                detail="Custom LangChain provider; strict credential check skipped.",
-                is_required=False,
-            ),
+        return DiagnosticCheck(
+            name=f"{tier} LLM provider ({provider})",
+            status="info",
+            detail="Custom LangChain provider; strict credential check skipped.",
+            is_required=False,
         )
 
-    checks: list[DiagnosticCheck] = []
     present_var = next((var for var in expected_vars if _has_non_blank_env(env, var)), None)
     if present_var is not None:
-        checks.append(
-            DiagnosticCheck(
-                name=f"{tier} LLM provider ({provider})",
-                status="ok",
-                detail=f"{present_var} is set.",
-                is_required=is_required,
-            )
-        )
-    else:
-        expected_label = " or ".join(expected_vars)
-        checks.append(
-            DiagnosticCheck(
-                name=f"{tier} LLM provider ({provider})",
-                status=failure_status,
-                detail=f"Missing {expected_label}.",
-                is_required=is_required,
-            )
+        return DiagnosticCheck(
+            name=f"{tier} LLM provider ({provider})",
+            status="ok",
+            detail=f"{present_var} is set.",
+            is_required=is_required,
         )
 
-    if provider == "google_genai":
-        if is_package_installed(_GOOGLE_GENAI_PACKAGE):
-            checks.append(
-                DiagnosticCheck(
-                    name=f"{tier} LLM package ({provider})",
-                    status="ok",
-                    detail=f"{_GOOGLE_GENAI_PACKAGE} is installed.",
-                    is_required=is_required,
-                )
-            )
-        else:
-            checks.append(
-                DiagnosticCheck(
-                    name=f"{tier} LLM package ({provider})",
-                    status=failure_status,
-                    detail=(
-                        f"Missing optional package {_GOOGLE_GENAI_PACKAGE}. "
-                        'Install with `uvx --from ".[google]"` or `uv sync --extra google`.'
-                    ),
-                    is_required=is_required,
-                )
-            )
-
-    return tuple(checks)
+    expected_label = " or ".join(expected_vars)
+    return DiagnosticCheck(
+        name=f"{tier} LLM provider ({provider})",
+        status=failure_status,
+        detail=f"Missing {expected_label}.",
+        is_required=is_required,
+    )
 
 
 def _build_langsmith_check(env: Mapping[str, str]) -> DiagnosticCheck:
@@ -558,9 +517,8 @@ def diagnose_configuration(
     *,
     env: Mapping[str, str] | None = None,
     paths: Sequence[DiscoveredPath] = (),
-    is_package_installed: Callable[[str], bool] | None = None,
 ) -> DiagnosticReport:
-    """Run offline credential, package, and tracing diagnostics for `configuration`.
+    """Run offline credential and tracing diagnostics for `configuration`.
 
     Checks `TAVILY_API_KEY` (required), every unique primary LLM provider across
     the 11 role configs (required), every unique fallback-only LLM provider
@@ -568,9 +526,6 @@ def diagnose_configuration(
     (informational).
     """
     source_env = os.environ if env is None else env
-    package_checker = (
-        _default_is_package_installed if is_package_installed is None else is_package_installed
-    )
 
     checks: list[DiagnosticCheck] = []
     if _has_non_blank_env(source_env, _TAVILY_API_KEY_ENV):
@@ -594,22 +549,20 @@ def diagnose_configuration(
 
     primary_providers, fallback_providers = _collect_role_providers(configuration)
     for provider in primary_providers:
-        checks.extend(
+        checks.append(
             _check_provider(
                 provider,
                 env=source_env,
                 is_required=True,
-                is_package_installed=package_checker,
             )
         )
 
     for provider in fallback_providers:
-        checks.extend(
+        checks.append(
             _check_provider(
                 provider,
                 env=source_env,
                 is_required=False,
-                is_package_installed=package_checker,
             )
         )
 
@@ -622,12 +575,12 @@ def ensure_required_checks(
     *,
     user_config_dir: Path,
 ) -> None:
-    """Raise `CliUsageError` listing missing required credentials or packages."""
+    """Raise `CliUsageError` listing missing required credentials."""
     failures = report.required_failures
     if not failures:
         return
 
-    lines = ["Missing required credentials or dependencies:"]
+    lines = ["Missing required credentials:"]
     for check in failures:
         lines.append(f"  - {check.name}: {check.detail}")
     lines.append(

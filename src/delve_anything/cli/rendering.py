@@ -418,7 +418,7 @@ def render_error(
     show_traceback: bool = False,
 ) -> None:
     """Render a concise error message (and optional Rich traceback) to `stderr`."""
-    stderr_console.print(f"[bold red]Error:[/bold red] {escape(message)}")
+    stderr_console.print(f"[bold red]Error:[/bold red] {escape(message)}", soft_wrap=True)
     if show_traceback and exc is not None:
         traceback_renderable = Traceback.from_exception(type(exc), exc, exc.__traceback__)
         stderr_console.print(traceback_renderable)

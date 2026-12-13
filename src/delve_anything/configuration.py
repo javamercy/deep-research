@@ -60,8 +60,8 @@ class LLMModelConfig(BaseAppModel):
     Attributes:
         model: Model identifier in `'provider:model'` format (for example,
             `'openrouter:deepseek/deepseek-v4.1-flash-1017:floor'`,
-            `'openai:gpt-5.4'`, `'anthropic:claude-sonnet-4-6'`,
-            `'google_genai:gemini-3.1-pro-preview'`, or `'ollama:qwen3:32b'`).
+            `'openai:gpt-6-luna'`, `'anthropic:claude-haiku-5-5'`,
+            `'google_genai:gemini-3.8-flash'`, or `'ollama:qwen4:35b-a3b'`).
         max_output_tokens: Maximum output tokens (`max_tokens` for most
             providers, `max_completion_tokens` for OpenRouter, `num_predict`
             for Ollama), or `None` to use the provider default.

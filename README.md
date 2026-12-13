@@ -5,9 +5,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)](CHANGELOG.md)
 
-**Ask a question in your terminal and get a source-cited Markdown report.**
+**Ask a question and get a source-cited Markdown report from your terminal or in LangGraph Studio.**
 
-`delve-anything` is a multi-agent deep research CLI built on [LangGraph](https://langchain-ai.github.io/langgraph/). It scopes your question into a dependency-aware plan, dispatches parallel web researchers with source verification, and synthesizes one Markdown report with deterministically verified numbered citations. Runs on Linux, macOS, and Windows with any supported LLM provider.
+`delve-anything` is a multi-agent deep research system built on [LangGraph](https://langchain-ai.github.io/langgraph/). It scopes your question into a dependency-aware plan, dispatches parallel web researchers with source verification, and synthesizes one Markdown report with deterministically verified numbered citations. Run it as a standalone CLI on Linux, macOS, and Windows, or interactively in [LangGraph Studio](#run-in-langgraph-studio), with any supported LLM provider.
 
 [Quick Start](#quick-start) · [Examples](#examples--sample-reports) · [Usage](#usage) · [How It Works](#how-it-works) · [Models](#models--providers) · [Benchmarks](#benchmarks--evaluations) · [Documentation](#documentation)
 
@@ -21,10 +21,10 @@
 
 - **Dependency-aware planning:** Clarifies ambiguous questions interactively (skippable or auto-disabled in pipes), runs optional quick background reconnaissance, and breaks the topic into tasks with explicit objectives, success criteria, and dependencies.
 - **Parallel supervisor-led research:** A supervisor dispatches parallel researchers per round, reviews verified findings, adapts the plan when gaps emerge, and enforces concurrency and iteration budgets.
-- **Code-verified citations:** Every retrieved page is summarized under a stable source ID, checked against sources during review, and finalized deterministically in code — ungrounded citation IDs are dropped before numbering.
+- **Code-verified citations:** Every retrieved page is summarized under a stable source ID, checked against sources during review, and finalized deterministically in code. Ungrounded citation IDs are dropped before numbering.
 - **Fault-tolerant execution:** Selective retries with backoff, ordered fallback models, session-scoped circuit breakers, context compaction, and partial-report salvage keep transient provider or search errors from wasting a run.
-- **Provider-agnostic across 11 roles:** Works out of the box with OpenRouter (default), OpenAI, Anthropic, Google Gemini, and Ollama — or any LangChain `init_chat_model` provider. Override every role with `--model` or tune all 11 pipeline roles independently.
-- **Built for scripts and terminals:** Sends only the Markdown report to `stdout` (or `-o PATH`) and keeps Rich progress, prompts, warnings, and usage telemetry on `stderr`, with UTF-8 stream handling and predictable exit codes (`0`, `1`, `2`, `130`).
+- **Provider-agnostic across 11 roles:** Works out of the box with OpenRouter (default), OpenAI, Anthropic, Google Gemini, and Ollama, plus any LangChain `init_chat_model` provider. Override every role with `--model` or tune all 11 pipeline roles independently.
+- **Terminal CLI and LangGraph Studio:** Run fast, scriptable research from the command line (report on `stdout` or `-o PATH`, progress and telemetry on `stderr`, predictable exit codes `0`, `1`, `2`, `130`), or launch LangGraph Studio to run and inspect the full pipeline or any individual stage visually in a browser.
 
 ## Quick Start
 
@@ -78,7 +78,7 @@ delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o
 ## Examples & Sample Reports
 
 > [!IMPORTANT]
-> **Placeholder — live run examples pending before `v0.1.0`.**
+> **Placeholder: live run examples pending before `v0.1.0`.**
 > Add a terminal recording/transcript and curated sample reports from live runs here.
 
 ### Terminal session
@@ -96,17 +96,17 @@ $ delve-anything run "Compare masked diffusion LLMs with autoregressive models" 
 
 | Question | Model Preset | Runtime | Tokens / Cost | Report |
 | --- | --- | --- | --- | --- |
-| _TBD — Technical comparison_ | Default (OpenRouter) | _TBD_ | _TBD_ | _Coming soon_ |
-| _TBD — Industry / engineering analysis_ | Mixed (`default_model` + frontier writer) | _TBD_ | _TBD_ | _Coming soon_ |
-| _TBD — Fast / low-budget run_ | Light limits (`2 × 3 × 3`) | _TBD_ | _TBD_ | _Coming soon_ |
+| _TBD (Technical comparison)_ | Default (OpenRouter) | _TBD_ | _TBD_ | _Coming soon_ |
+| _TBD (Industry / engineering analysis)_ | Mixed (`default_model` + frontier writer) | _TBD_ | _TBD_ | _Coming soon_ |
+| _TBD (Fast / low-budget run)_ | Light limits (`2 × 3 × 3`) | _TBD_ | _TBD_ | _Coming soon_ |
 
 ## Usage
 
-### Common workflows
+### Terminal CLI
 
 ```bash
 # Override all 11 pipeline roles with a single model (requires OPENAI_API_KEY)
-delve-anything run --model openai:gpt-5.4 "Compare WebGPU support in Firefox and Safari" -o report.md
+delve-anything run --model openai:gpt-6-luna "Compare WebGPU support in Firefox and Safari" -o report.md
 
 # Non-interactive pipeline usage (report to stdout, silence stderr)
 echo "Summarize recent advances in post-quantum TLS" | delve-anything run --quiet > report.md
@@ -123,29 +123,44 @@ delve-anything config path
 delve-anything config show
 ```
 
-### Controlling cost and runtime
+See [Command line](docs/cli.md) for all flags, stream rules, and exit codes.
 
-A deep research run issues multiple LLM calls and web searches, so latency and cost depend on the question, your chosen models, and your concurrency/budget limits. Each finished run prints a telemetry summary (status, duration, model calls, token counts, and provider-reported cost) to `stderr`.
+### Run in LangGraph Studio
 
-For a faster, lower-cost setup, create `./delve-anything.json` (or `~/.config/delve-anything/config.json`):
+To run research interactively in a browser, with visual graph execution, live clarification interrupts, managed thread persistence, and per-node state inspection, launch the local LangGraph server from a clone of the repository:
 
-```json
-{
-  "max_supervisor_iterations": 3,
-  "max_concurrent_researchers": 3,
-  "max_researcher_tool_calls": 3
-}
+```bash
+git clone https://github.com/javamercy/delve-anything
+cd delve-anything
+uv sync
+cp .env.example .env   # add TAVILY_API_KEY and your model provider key
+uv run langgraph dev
 ```
 
-See [Controlling cost and time](docs/configuration.md#controlling-cost-and-time) for full tuning details.
+LangGraph Studio reads keys and `DELVE_ANYTHING_*` variables from `.env`, lets you edit `Configuration` settings directly in the Studio UI, and exposes all five graphs from [langgraph.json](langgraph.json):
+
+- `delve_anything`: the full end-to-end research pipeline
+- `scoping_graph`, `researcher_graph`, `supervisor_graph`, `writer_graph`: standalone stage graphs for focused runs or debugging
+
+### Controlling cost and runtime
+
+A deep research run issues multiple LLM calls and web searches, so latency and cost depend on the question, your chosen models, and your research budget limits. CLI runs print a telemetry summary (status, duration, model calls, token counts, and provider-reported cost) to `stderr`.
+
+You can tune the trade-off between thoroughness, speed, and cost in `./delve-anything.json`, `~/.config/delve-anything/config.json`, `DELVE_ANYTHING_*` environment variables, or LangGraph Studio's configuration panel:
+
+- **`max_supervisor_iterations` (default `5`):** Limits how many delegation rounds the supervisor can run. Lower values finish sooner with fewer follow-up waves, while higher values allow deeper dependency chains and gap-filling rounds.
+- **`max_concurrent_researchers` (default `5`):** Limits how many independent tasks run in parallel per round. Lower values reduce burst API load and spread work across more rounds; higher values complete wide plans in fewer rounds.
+- **`max_researcher_tool_calls` (default `6`):** Limits how many web searches each researcher can run per task. Since each search can return up to 5 pages for summarization, lowering this directly reduces search and summarization spend at the cost of shallower investigation.
+
+See [Controlling cost and time](docs/configuration.md#controlling-cost-and-time) for how every budget and concurrency setting affects run behavior, and [Where to spend](docs/models.md#where-to-spend) for per-role model choices.
 
 ## How It Works
 
-Every run executes three LangGraph stages — **scoping**, **research**, and **writing** — inside an in-memory session:
+Every run executes three LangGraph stages: **scoping**, **research**, and **writing**.
 
 > [!IMPORTANT]
-> **Placeholder — pipeline architecture diagram.**
-> Replace this callout with a dedicated image showing the Scoping → Supervisor ↔ Parallel Researchers → Writing & Citation Verification flow.
+> **Placeholder: pipeline architecture diagram.**
+> Replace this callout with a dedicated image showing the Scoping, Supervisor and Parallel Researchers, and Writing and Citation Verification flow.
 <!-- TODO: Replace placeholder above with dedicated architecture image, e.g.:
 ![delve-anything pipeline architecture: scoping, supervisor-led parallel research, and writing with code-verified citations](assets/pipeline-architecture.png)
 -->
@@ -176,7 +191,7 @@ Any selected model must support tool calling and structured output. See [Models]
 ## Benchmarks & Evaluations
 
 > [!IMPORTANT]
-> **Placeholder — benchmark results pending.**
+> **Placeholder: benchmark results pending.**
 > Populate this section once end-to-end benchmark runs and calibrated LangSmith evaluations are finalized.
 
 ### End-to-end benchmarks
@@ -186,12 +201,12 @@ Any selected model must support tool calling and structured output. See [Models]
 | Configuration | Quality Score | Citation Groundedness | Median Runtime | Median Cost |
 | --- | --- | --- | --- | --- |
 | Default (OpenRouter) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
-| Single-model (`openai:gpt-5.4`) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Single-model (`openai:gpt-6-luna`) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 | Mixed (fast researcher + frontier writer) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 
 ### Stage-level evaluations
 
-The repository includes offline LangSmith evaluation suites under [`evals/`](evals/) for the scoping stage (`clarification`, `research_brief`, `recon_queries`, and `research_plan`). See [Contributing — Evals](CONTRIBUTING.md#evals) for how to sync datasets and run them.
+The repository includes offline LangSmith evaluation suites under [`evals/`](evals/) for the scoping stage (`clarification`, `research_brief`, `recon_queries`, and `research_plan`). See [Contributing: Evals](CONTRIBUTING.md#evals) for how to sync datasets and run them.
 
 ## Documentation
 
@@ -212,13 +227,13 @@ The repository includes offline LangSmith evaluation suites under [`evals/`](eva
 
 - **Verify critical claims.** Code-verified citations guarantee that every numbered reference corresponds to a retrieved page, not that the source is authoritative or that the model interpreted it flawlessly.
 - **Public web only.** Search runs through Tavily; `delve-anything` cannot read local files or pages behind authentication.
-- **No checkpoint resume.** CLI runs keep state in memory and discard it on exit — an interrupted run must be started again.
+- **No CLI checkpoint resume.** CLI runs keep state in memory and discard it on exit, so an interrupted CLI run must be started again. Use [LangGraph Studio](#run-in-langgraph-studio) when you want managed thread persistence and step-by-step inspection.
 
 ### Privacy & Security
 
-- **Data flow:** Your question and intermediate research are sent to your configured LLM provider(s), and search queries are sent to Tavily. If you opt in to [LangSmith tracing](docs/configuration.md#tracing), trace payloads are sent to LangSmith. The CLI itself collects no analytics or telemetry.
+- **Data flow:** Your question and intermediate research are sent to your configured LLM provider(s), and search queries are sent to Tavily. If you opt in to [LangSmith tracing](docs/configuration.md#tracing), trace payloads are sent to LangSmith. `delve-anything` collects no analytics or telemetry of its own.
 - **Secret handling:** API keys are loaded strictly from environment variables or `.env` files, never from JSON configuration files.
-- **Untrusted web content:** Retrieved web pages are untrusted input and may contain prompt-injection attempts. Researchers can only search the web — they have no filesystem or code-execution tools. See [SECURITY.md](SECURITY.md) for details and responsible disclosure.
+- **Untrusted web content:** Retrieved web pages are untrusted input and may contain prompt-injection attempts. Researchers can only search the web; they have no filesystem or code-execution tools. See [SECURITY.md](SECURITY.md) for details and responsible disclosure.
 
 ## Development
 
@@ -229,7 +244,7 @@ uv sync
 uv run python scripts/check.py   # format, lint (ruff), type-check (pyrefly), and offline tests (pytest)
 ```
 
-To inspect and step through the LangGraph graphs interactively, run `uv run langgraph dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor workflow.
+See [Run in LangGraph Studio](#run-in-langgraph-studio) to step through the graphs locally, and [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor workflow.
 
 ## Acknowledgments
 

@@ -175,7 +175,7 @@ def test_load_configuration_merges_layers_with_whole_role_replacement(
         json.dumps(
             {
                 "max_supervisor_iterations": 4,
-                "writer_llm_config": {"model": "openai:gpt-5.4"},
+                "writer_llm_config": {"model": "openai:gpt-6-luna"},
             }
         ),
         encoding="utf-8",
@@ -196,7 +196,7 @@ def test_load_configuration_merges_layers_with_whole_role_replacement(
     assert config.max_concurrent_researchers == 3
     assert config.max_added_plan_tasks == 4
     assert config.allow_clarification is False
-    assert config.writer_llm_config.model == "openai:gpt-5.4"
+    assert config.writer_llm_config.model == "openai:gpt-6-luna"
     assert config.writer_llm_config.provider_kwargs == {}
     assert config.writer_llm_config.reasoning_effort is None
 
@@ -210,7 +210,7 @@ def test_load_configuration_model_override_replaces_all_eleven_roles(tmp_path: P
         json.dumps(
             {
                 "writer_llm_config": {
-                    "model": "anthropic:claude-sonnet-4-6",
+                    "model": "anthropic:claude-haiku-5-5",
                     "reasoning_effort": "high",
                     "max_output_tokens": 32_000,
                 }
@@ -222,13 +222,13 @@ def test_load_configuration_model_override_replaces_all_eleven_roles(tmp_path: P
     config = load_configuration(
         cwd=cwd,
         user_config_dir=user_dir,
-        model_override="openai:gpt-5.4",
+        model_override="openai:gpt-6-luna",
     )
 
-    assert config.default_model == "openai:gpt-5.4"
+    assert config.default_model == "openai:gpt-6-luna"
     for field_name in _ROLE_CONFIG_FIELDS:
         role_config = getattr(config, field_name)
-        assert role_config.model == "openai:gpt-5.4"
+        assert role_config.model == "openai:gpt-6-luna"
         assert role_config.reasoning_effort is None
         assert role_config.max_output_tokens is None
         assert role_config.provider_kwargs == {}
@@ -240,12 +240,12 @@ def test_load_configuration_reads_json_from_stdin_dash(tmp_path: Path) -> None:
         cwd=tmp_path,
         user_config_dir=tmp_path / "xdg",
         explicit_config="-",
-        stdin_text='{"max_supervisor_iterations": 2, "default_model": "openai:gpt-5.4"}',
+        stdin_text='{"max_supervisor_iterations": 2, "default_model": "openai:gpt-6-luna"}',
     )
 
     assert config.max_supervisor_iterations == 2
-    assert config.default_model == "openai:gpt-5.4"
-    assert config.researcher_llm_config.model == "openai:gpt-5.4"
+    assert config.default_model == "openai:gpt-6-luna"
+    assert config.researcher_llm_config.model == "openai:gpt-6-luna"
 
 
 @pytest.mark.parametrize(
@@ -291,54 +291,54 @@ def test_load_configuration_rejects_missing_explicit_config_and_invalid_model(
 
 
 def test_build_init_config_json_includes_all_roles_and_null_as_of() -> None:
-    raw = build_init_config_json(model="anthropic:claude-sonnet-4-6")
+    raw = build_init_config_json(model="anthropic:claude-haiku-5-5")
     parsed = json.loads(raw)
 
     assert parsed["as_of"] is None
-    assert parsed["default_model"] == "anthropic:claude-sonnet-4-6"
+    assert parsed["default_model"] == "anthropic:claude-haiku-5-5"
     for field_name in _ROLE_CONFIG_FIELDS:
-        assert parsed[field_name]["model"] == "anthropic:claude-sonnet-4-6"
+        assert parsed[field_name]["model"] == "anthropic:claude-haiku-5-5"
         assert parsed[field_name]["provider_kwargs"] == {}
 
     round_tripped = Configuration.model_validate(parsed)
-    assert round_tripped.writer_llm_config.model == "anthropic:claude-sonnet-4-6"
+    assert round_tripped.writer_llm_config.model == "anthropic:claude-haiku-5-5"
 
 
 def test_write_init_config_file_creates_parents_and_respects_force(tmp_path: Path) -> None:
     target = tmp_path / "nested" / "config.json"
 
-    written = write_init_config_file(target, model="openai:gpt-5.4")
+    written = write_init_config_file(target, model="openai:gpt-6-luna")
 
     assert written == target
-    assert json.loads(target.read_text(encoding="utf-8"))["default_model"] == "openai:gpt-5.4"
+    assert json.loads(target.read_text(encoding="utf-8"))["default_model"] == "openai:gpt-6-luna"
 
     with pytest.raises(CliUsageError, match="--force"):
-        write_init_config_file(target, model="anthropic:claude-sonnet-4-6", force=False)
+        write_init_config_file(target, model="anthropic:claude-haiku-5-5", force=False)
 
-    write_init_config_file(target, model="anthropic:claude-sonnet-4-6", force=True)
+    write_init_config_file(target, model="anthropic:claude-haiku-5-5", force=True)
     assert (
         json.loads(target.read_text(encoding="utf-8"))["default_model"]
-        == "anthropic:claude-sonnet-4-6"
+        == "anthropic:claude-haiku-5-5"
     )
 
 
 def test_format_configuration_json_round_trips_configuration() -> None:
-    config = Configuration(default_model="openai:gpt-5.4", max_supervisor_iterations=3)
+    config = Configuration(default_model="openai:gpt-6-luna", max_supervisor_iterations=3)
 
     formatted = format_configuration_json(config)
     parsed = json.loads(formatted)
 
-    assert parsed["default_model"] == "openai:gpt-5.4"
+    assert parsed["default_model"] == "openai:gpt-6-luna"
     assert parsed["max_supervisor_iterations"] == 3
     assert Configuration.model_validate(parsed).max_supervisor_iterations == 3
 
 
 def test_diagnose_configuration_checks_tavily_primary_fallback_and_langsmith() -> None:
     config = Configuration(
-        default_model="openai:gpt-5.4",
+        default_model="openai:gpt-6-luna",
         writer_llm_config=LLMModelConfig(
-            model="openai:gpt-5.4",
-            fallback_models=(LLMModelConfig(model="anthropic:claude-sonnet-4-6"),),
+            model="openai:gpt-6-luna",
+            fallback_models=(LLMModelConfig(model="anthropic:claude-haiku-5-5"),),
         ),
     )
 
@@ -366,28 +366,51 @@ def test_diagnose_configuration_fails_on_missing_tavily_or_primary_keys(tmp_path
         ensure_required_checks(report, user_config_dir=tmp_path)
 
 
-def test_diagnose_configuration_supports_google_genai_keys_and_package_check() -> None:
-    config = Configuration(default_model="google_genai:gemini-3.1-pro-preview")
+@pytest.mark.parametrize(
+    "key_var",
+    [
+        pytest.param("GOOGLE_API_KEY", id="google-api-key"),
+        pytest.param("GEMINI_API_KEY", id="gemini-api-key"),
+    ],
+)
+def test_diagnose_configuration_accepts_either_google_genai_key(key_var: str) -> None:
+    config = Configuration(default_model="google_genai:gemini-3.8-flash")
 
-    missing_pkg_report = diagnose_configuration(
+    report = diagnose_configuration(
         config,
-        env={"TAVILY_API_KEY": "tvly-test", "GEMINI_API_KEY": "gem-test"},
-        is_package_installed=lambda pkg: pkg != "langchain_google_genai",
+        env={"TAVILY_API_KEY": "tvly-test", key_var: "goog-test"},
     )
-    assert missing_pkg_report.has_required_failures
-    assert any(".[google]" in check.detail for check in missing_pkg_report.required_failures)
 
-    healthy_report = diagnose_configuration(
-        config,
-        env={"TAVILY_API_KEY": "tvly-test", "GOOGLE_API_KEY": "goog-test"},
-        is_package_installed=lambda _pkg: True,
+    assert not report.has_required_failures
+    assert [check.name for check in report.checks] == [
+        "Search provider (tavily)",
+        "Primary LLM provider (google_genai)",
+        "LangSmith tracing",
+    ]
+    assert any(
+        check.name == "Primary LLM provider (google_genai)"
+        and check.status == "ok"
+        and f"{key_var} is set." in check.detail
+        for check in report.checks
     )
-    assert not healthy_report.has_required_failures
+
+
+def test_diagnose_configuration_fails_when_both_google_genai_keys_are_missing() -> None:
+    config = Configuration(default_model="google_genai:gemini-3.8-flash")
+
+    report = diagnose_configuration(config, env={"TAVILY_API_KEY": "tvly-test"})
+
+    assert report.has_required_failures
+    assert any(
+        check.name == "Primary LLM provider (google_genai)"
+        and "GOOGLE_API_KEY or GEMINI_API_KEY" in check.detail
+        for check in report.required_failures
+    )
 
 
 def test_diagnose_configuration_allows_ollama_and_unknown_providers_without_api_key() -> None:
     config = Configuration(
-        default_model="ollama:qwen3:32b",
+        default_model="ollama:qwen4:35b-a3b",
         writer_llm_config=LLMModelConfig(model="bedrock_converse:anthropic.claude"),
     )
 
@@ -401,7 +424,7 @@ def test_diagnose_configuration_allows_ollama_and_unknown_providers_without_api_
 
 
 def test_diagnose_configuration_warns_when_langsmith_tracing_enabled_without_key() -> None:
-    config = Configuration(default_model="ollama:qwen3:32b")
+    config = Configuration(default_model="ollama:qwen4:35b-a3b")
 
     report = diagnose_configuration(
         config,

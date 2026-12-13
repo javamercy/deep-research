@@ -22,7 +22,7 @@ uv run pytest                    # tests only
 uv run python scripts/check.py   # format, lint, types, and tests
 ```
 
-`check.py` formats and fixes files in place. It also runs before each commit and push. CI runs the same checks, with tests on Linux, macOS, and Windows.
+`check.py` formats and fixes files in place. It also runs before each commit and push. CI runs the same checks on Linux, macOS, and Windows, plus a wheel build and CLI smoke test.
 
 Tests are offline: they use scripted models and fail if they try to reach the network. Please add a test with each behavior change.
 
@@ -33,9 +33,11 @@ Tests are offline: they use scripted models and fail if they try to reach the ne
 | `src/delve_anything/workflows/` | The LangGraph stages |
 | `src/delve_anything/prompts/` | Model instructions |
 | `src/delve_anything/schemas/`, `state/` | Data passed between stages |
-| `src/delve_anything/models.py`, `recovery.py` | Providers, retries, and error handling |
-| `src/delve_anything/search/`, `tools/` | Web search and model tools |
+| `src/delve_anything/configuration.py`, `concurrency.py` | Runtime settings, env overrides, and concurrency bulkheads |
+| `src/delve_anything/models.py`, `recovery.py` | Providers, retries, fallbacks, and error handling |
+| `src/delve_anything/search/`, `tools/`, `memory/` | Web search, model tools, and source storage |
 | `src/delve_anything/cli/` | The command line |
+| `src/delve_anything/studio.py`, `langgraph.json` | LangGraph Studio graph exports |
 | `tests/` | Unit, integration, and acceptance tests |
 | `evals/` | Quality checks that run on LangSmith |
 
@@ -49,7 +51,7 @@ To step through the graphs in a browser:
 uv run langgraph dev
 ```
 
-It reads keys from `.env` and makes real, paid requests when you run a graph.
+It reads keys and `DELVE_ANYTHING_*` variables from `.env`, exposes `delve_anything` plus the four standalone stage graphs (`scoping_graph`, `researcher_graph`, `supervisor_graph`, and `writer_graph`), and makes real, paid requests when you run a graph.
 
 ## Evals
 

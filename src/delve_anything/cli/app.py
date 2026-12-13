@@ -272,7 +272,7 @@ def _build_argument_parser() -> argparse.ArgumentParser:
 
     doctor_parser = subparsers.add_parser(
         "doctor",
-        help="Run offline environment, config, API key, and provider package diagnostics.",
+        help="Run offline environment, config, API key, and tracing diagnostics.",
     )
     doctor_parser.add_argument(
         "--config",

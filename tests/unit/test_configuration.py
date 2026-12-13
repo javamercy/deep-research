@@ -27,8 +27,8 @@ def test_flat_fallback_models_preserve_isolated_provider_kwargs() -> None:
         model="openrouter:deepseek/deepseek-v4.1-flash-1017:floor",
         provider_kwargs={"openrouter_provider": {"allow_fallbacks": False}},
         fallback_models=(
-            LLMModelConfig(model="anthropic:claude-sonnet-4-6", reasoning_effort="medium"),
-            LLMModelConfig(model="openai:gpt-5.4"),
+            LLMModelConfig(model="anthropic:claude-haiku-5-5", reasoning_effort="medium"),
+            LLMModelConfig(model="openai:gpt-6-luna"),
         ),
     )
 
@@ -36,13 +36,13 @@ def test_flat_fallback_models_preserve_isolated_provider_kwargs() -> None:
 
     assert len(config.writer_llm_config.fallback_models) == 2
     assert config.writer_llm_config.fallback_models[0].provider_kwargs == {}
-    assert config.writer_llm_config.fallback_models[1].model == "openai:gpt-5.4"
+    assert config.writer_llm_config.fallback_models[1].model == "openai:gpt-6-luna"
 
 
 def test_nested_fallback_models_are_rejected() -> None:
     nested = LLMModelConfig(
-        model="anthropic:claude-sonnet-4-6",
-        fallback_models=(LLMModelConfig(model="openai:gpt-5.4"),),
+        model="anthropic:claude-haiku-5-5",
+        fallback_models=(LLMModelConfig(model="openai:gpt-6-luna"),),
     )
 
     with pytest.raises(ValidationError, match="Nested fallback_models"):
@@ -69,12 +69,12 @@ def test_circuit_breaker_failure_threshold_rejects_non_positive_values(
 
 
 def test_default_model_populates_all_eleven_roles_with_clean_provider_defaults() -> None:
-    config = Configuration(default_model="openai:gpt-5.4")
+    config = Configuration(default_model="openai:gpt-6-luna")
 
-    assert config.default_model == "openai:gpt-5.4"
+    assert config.default_model == "openai:gpt-6-luna"
     for field_name in _ROLE_CONFIG_FIELDS:
         role_config = getattr(config, field_name)
-        assert role_config.model == "openai:gpt-5.4"
+        assert role_config.model == "openai:gpt-6-luna"
         assert role_config.reasoning_effort is None
         assert role_config.max_output_tokens is None
         assert role_config.temperature is None
@@ -85,15 +85,18 @@ def test_default_model_populates_all_eleven_roles_with_clean_provider_defaults()
 
 
 def test_default_model_normalizes_provider_alias() -> None:
-    config = Configuration(default_model="google-genai:gemini-3.1-pro-preview")
+    config = Configuration(default_model="google-genai:gemini-3.8-flash")
 
-    assert config.default_model == "google_genai:gemini-3.1-pro-preview"
-    assert config.writer_llm_config.model == "google_genai:gemini-3.1-pro-preview"
+    assert config.default_model == "google_genai:gemini-3.8-flash"
+    assert config.writer_llm_config.model == "google_genai:gemini-3.8-flash"
 
 
 @pytest.mark.parametrize(
     "invalid_model",
-    [pytest.param("gpt-5.4", id="missing-provider"), pytest.param("openai:", id="missing-model")],
+    [
+        pytest.param("gpt-6-luna", id="missing-provider"),
+        pytest.param("openai:", id="missing-model"),
+    ],
 )
 def test_default_model_rejects_invalid_model_spec(invalid_model: str) -> None:
     with pytest.raises(ValidationError, match="provider:model"):
@@ -119,38 +122,38 @@ def test_blank_default_model_normalizes_to_none_and_keeps_builtin_defaults(
 def test_default_model_preserves_explicit_per_role_overrides() -> None:
     config = Configuration.model_validate(
         {
-            "default_model": "openai:gpt-5.4",
+            "default_model": "openai:gpt-6-luna",
             "writer_llm_config": {
-                "model": "anthropic:claude-sonnet-4-6",
+                "model": "anthropic:claude-haiku-5-5",
                 "reasoning_effort": "high",
                 "max_output_tokens": 32_000,
             },
         }
     )
 
-    assert config.default_model == "openai:gpt-5.4"
-    assert config.writer_llm_config.model == "anthropic:claude-sonnet-4-6"
+    assert config.default_model == "openai:gpt-6-luna"
+    assert config.writer_llm_config.model == "anthropic:claude-haiku-5-5"
     assert config.writer_llm_config.reasoning_effort == "high"
     assert config.writer_llm_config.max_output_tokens == 32_000
     for field_name in _ROLE_CONFIG_FIELDS:
         if field_name == "writer_llm_config":
             continue
-        assert getattr(config, field_name).model == "openai:gpt-5.4"
+        assert getattr(config, field_name).model == "openai:gpt-6-luna"
 
 
 def test_default_model_env_var_populates_omitted_roles(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DELVE_ANYTHING_DEFAULT_MODEL", "anthropic:claude-sonnet-4-6")
+    monkeypatch.setenv("DELVE_ANYTHING_DEFAULT_MODEL", "anthropic:claude-haiku-5-5")
 
     config = Configuration()
 
-    assert config.default_model == "anthropic:claude-sonnet-4-6"
-    assert config.supervisor_llm_config.model == "anthropic:claude-sonnet-4-6"
+    assert config.default_model == "anthropic:claude-haiku-5-5"
+    assert config.supervisor_llm_config.model == "anthropic:claude-haiku-5-5"
     assert config.supervisor_llm_config.provider_kwargs == {}
     assert config.clarification_llm_config.structured_output_kwargs == {}
 
 
 def test_unprefixed_env_var_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DEFAULT_MODEL", "anthropic:claude-sonnet-4-6")
+    monkeypatch.setenv("DEFAULT_MODEL", "anthropic:claude-haiku-5-5")
 
     config = Configuration()
 

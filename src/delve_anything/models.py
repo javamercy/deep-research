@@ -566,7 +566,7 @@ def parse_model_spec(model: str) -> tuple[str, str]:
         raise ValueError(
             f"Model {model!r} must use 'provider:model' format "
             "(for example, 'openrouter:deepseek/deepseek-v4.1-flash-1017:floor', "
-            "'openai:gpt-6-luna', or 'anthropic:claude-sonnet-5.5')."
+            "'openai:gpt-6-luna', or 'anthropic:claude-haiku-5-5')."
         )
 
     return provider, model_id

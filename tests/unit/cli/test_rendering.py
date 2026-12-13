@@ -300,7 +300,7 @@ def test_render_telemetry_summary_displays_metrics_status_cost_and_saved_path(
 
 def test_render_config_and_diagnostic_views_write_clean_output(tmp_path: Path) -> None:
     json_buf = io.StringIO()
-    raw_json = '{\n  "default_model": "openai:gpt-5.4"\n}\n'
+    raw_json = '{\n  "default_model": "openai:gpt-6-luna"\n}\n'
     render_config_json(
         raw_json,
         stdout_console=_build_console(json_buf, is_terminal=False),
@@ -348,3 +348,17 @@ def test_render_config_and_diagnostic_views_write_clean_output(tmp_path: Path) -
     err_buf = io.StringIO()
     render_error("Bad bracket [value]", stderr_console=_build_console(err_buf, is_terminal=False))
     assert "Bad bracket [value]" in err_buf.getvalue()
+
+
+def test_render_error_does_not_hard_wrap_long_messages() -> None:
+    err_buf = io.StringIO()
+    long_path = (
+        "/tmp/pytest-of-runner/pytest-0/test_failed_save_prints_report_and_exits_1/report.md"
+    )
+    message = (
+        f"Could not save the report to {long_path}: No space left on device. Printing it instead."
+    )
+
+    render_error(message, stderr_console=_build_console(err_buf, is_terminal=False))
+
+    assert err_buf.getvalue() == f"Error: {message}\n"
