@@ -358,3 +358,110 @@ def test_normalize_stream_chunk_tracks_recon_rounds_subagents_and_citations() ->
         review_events[0].message
         == "Report verified & citations polished (2 cited · with limitations note)"
     )
+
+
+def test_normalize_stream_chunk_handles_lifecycle_events_and_deduplicates_updates() -> None:
+    seen_ids: set[str] = set()
+    tracker = StreamProgressTracker()
+
+    recon_planned = normalize_stream_chunk(
+        "custom",
+        {
+            "type": "lifecycle",
+            "stage": "scoping",
+            "node": "create_recon_queries",
+            "event": "recon_planned",
+            "data": {"queries": ["q1", "q2"]},
+        },
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+    recon_done = normalize_stream_chunk(
+        "custom",
+        {
+            "type": "lifecycle",
+            "stage": "scoping",
+            "node": "run_recon_search",
+            "event": "recon_completed",
+            "data": {"count": 2},
+        },
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+    dispatched = normalize_stream_chunk(
+        "custom",
+        {
+            "type": "lifecycle",
+            "stage": "supervision",
+            "node": "delegate_research",
+            "event": "tasks_dispatched",
+            "data": {"tasks": [{"task_id": "arch", "topic": "Compare arch"}]},
+        },
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+    search_queries = normalize_stream_chunk(
+        "custom",
+        {
+            "type": "lifecycle",
+            "stage": "research",
+            "node": "run_research_tools",
+            "event": "search_queries",
+            "task_id": "arch",
+            "data": {"queries": ["masked diffusion"]},
+        },
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+    task_finished = normalize_stream_chunk(
+        "custom",
+        {
+            "type": "lifecycle",
+            "stage": "research",
+            "node": "run_researcher",
+            "event": "task_finished",
+            "task_id": "arch",
+            "data": {"has_findings": True},
+        },
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+    duplicate_update = normalize_stream_chunk(
+        "updates",
+        {"run_researcher": {"compressed_researches": [("Compare arch", "findings")]}},
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+    research_done = normalize_stream_chunk(
+        "custom",
+        {
+            "type": "lifecycle",
+            "stage": "supervision",
+            "node": "delegate_research",
+            "event": "research_completed",
+        },
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+    draft_written = normalize_stream_chunk(
+        "custom",
+        {
+            "type": "lifecycle",
+            "stage": "writing",
+            "node": "write_report",
+            "event": "draft_written",
+            "data": {"source_count": 3},
+        },
+        seen_recovery_ids=seen_ids,
+        progress_tracker=tracker,
+    )
+
+    assert len(recon_planned) == 2
+    assert recon_done[0].message == "Recon complete (2 searches)"
+    assert dispatched[0].message == "Round 1 · sent 1 sub-agent (arch)"
+    assert search_queries[0].task_id == "arch"
+    assert search_queries[0].message == 'searching: "masked diffusion"'
+    assert task_finished[0].message == "arch checked in (1/1)"
+    assert duplicate_update == ()
+    assert research_done[0].message == "Research wrapped · 1 task verified"
+    assert draft_written[0].message == "First draft written (3 sources)"

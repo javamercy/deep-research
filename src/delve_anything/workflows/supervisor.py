@@ -43,6 +43,7 @@ from delve_anything.prompts.supervisor import (
 from delve_anything.recovery import (
     classify_error,
     collect_recovery_events,
+    emit_lifecycle_event,
     emit_progress_event,
     emit_recovery_event,
     scope_research_task,
@@ -604,6 +605,11 @@ async def supervise_research(
             events=state.get("recovery_events", []),
             node="supervise_research",
         )
+        emit_lifecycle_event(
+            stage="supervision",
+            node="supervise_research",
+            event="research_completed",
+        )
         return Command(goto="__end__", update=coverage)
 
     supervision_message = (
@@ -709,6 +715,11 @@ async def delegate_research(
                 events=state.get("recovery_events", []),
                 node="delegate_research",
             )
+            emit_lifecycle_event(
+                stage="supervision",
+                node="delegate_research",
+                event="research_completed",
+            )
             return Command(goto="__end__", update=coverage)
 
         logger.warning(
@@ -731,9 +742,21 @@ async def delegate_research(
     )
     tool_messages.extend(_build_unknown_tool_messages(calls.unknown_calls))
 
+    if calls.update_plan_calls:
+        emit_lifecycle_event(
+            stage="supervision",
+            node="delegate_research",
+            event="plan_updated",
+        )
+
     if calls.has_research_complete:
         coverage = _audit_coverage(
             research_plan, events=state.get("recovery_events", []), node="delegate_research"
+        )
+        emit_lifecycle_event(
+            stage="supervision",
+            node="delegate_research",
+            event="research_completed",
         )
         return Command(
             goto="__end__",
@@ -753,6 +776,21 @@ async def delegate_research(
         tool_messages.extend(delegation_messages)
 
         if sends:
+            emit_lifecycle_event(
+                stage="supervision",
+                node="delegate_research",
+                event="tasks_dispatched",
+                data={
+                    "tasks": [
+                        {
+                            "task_id": send.arg["task_id"],
+                            "topic": send.arg["research_topic"],
+                        }
+                        for send in sends
+                        if isinstance(send.arg, Mapping)
+                    ]
+                },
+            )
             return Command(
                 goto=sends,
                 update={
@@ -882,7 +920,7 @@ async def run_researcher(
                 research_topic=task_input["research_topic"],
             )
             output = await researcher_graph.ainvoke(researcher_input, config=config)
-            return _render_researcher_output(task_input, output)
+            result = _render_researcher_output(task_input, output)
         except (GraphBubbleUp, asyncio.CancelledError):
             raise
         except Exception as exc:
@@ -896,9 +934,18 @@ async def run_researcher(
                 failure.category,
                 exc_info=True,
             )
-            return _isolate_researcher(
+            result = _isolate_researcher(
                 task_input, category=failure.category, events=tuple(branch_events)
             )
+
+        emit_lifecycle_event(
+            stage="research",
+            node="run_researcher",
+            event="task_finished",
+            task_id=task_input["task_id"],
+            data={"has_findings": bool(result.get("compressed_researches"))},
+        )
+        return result
 
 
 def build_supervisor_graph(

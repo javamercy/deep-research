@@ -726,3 +726,32 @@ def emit_progress_event(
         payload["task_id"] = task_id
 
     _write_custom_stream_event(payload)
+
+
+def emit_lifecycle_event(
+    *,
+    stage: RecoveryStage,
+    node: str,
+    event: str,
+    task_id: str | None = None,
+    data: Mapping[str, Any] | None = None,  # Any: JSON-serializable custom stream metadata.
+) -> None:
+    """Emit a structured `lifecycle` custom stream event across subgraph boundaries.
+
+    Unlike LangGraph `updates` chunks—which subgraphs filter through their
+    `output_schema`—custom stream events reach outer stream consumers intact.
+    """
+    payload: dict[str, Any] = {  # Any: JSON custom stream payload forwarded to stream consumers.
+        "type": "lifecycle",
+        "stage": stage,
+        "node": node,
+        "event": event,
+    }
+    if task_id is None and (task := _RESEARCH_TASK.get()):
+        task_id = task[0]
+    if task_id is not None:
+        payload["task_id"] = task_id
+    if data:
+        payload["data"] = dict(data)
+
+    _write_custom_stream_event(payload)

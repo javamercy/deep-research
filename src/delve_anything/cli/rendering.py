@@ -83,6 +83,16 @@ def _ensure_trailing_newline(text: str) -> str:
     return text if text.endswith("\n") else f"{text}\n"
 
 
+def _truncate_single_line(text: str, *, max_width: int) -> str:
+    """Clamp plain text to a single terminal line so Rich spinners never wrap."""
+    single_line = " ".join(text.split())
+    if len(single_line) <= max_width:
+        return single_line
+    if max_width <= 3:
+        return single_line[: max(0, max_width)]
+    return f"{single_line[: max_width - 3].rstrip()}..."
+
+
 def configure_cli_logging(*, verbose: bool, stderr_console: Console) -> None:
     """Silence library logs and warnings by default, or route them to `stderr` in verbose mode."""
     logging.captureWarnings(True)
@@ -200,8 +210,15 @@ class ProgressDisplay:
 
         if event.kind == "progress":
             if self._status is not None:
+                # Spinner dots + space take 2 columns; `stage_label · ` takes len + 3.
+                prefix_width = 2 + len(stage_label) + 3
+                available_body_width = max(16, self._console.width - prefix_width - 1)
+                plain_body = (
+                    f"[{event.task_id}] {event.message}" if event.task_id else event.message
+                )
+                truncated_body = _truncate_single_line(plain_body, max_width=available_body_width)
                 self._status.update(
-                    f"[bold cyan]{stage_label}[/bold cyan] [dim]·[/dim] {task_prefix}{safe_message}"
+                    f"[bold cyan]{stage_label}[/bold cyan] [dim]·[/dim] {escape(truncated_body)}"
                 )
             if self._status is None or self._verbose:
                 self._console.print(

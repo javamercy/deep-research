@@ -357,6 +357,36 @@ def test_progress_display_groups_stages_and_preserves_bracketed_task_ids() -> No
     assert "✓ red checked in (1/1)" in output
 
 
+def test_progress_display_truncates_long_spinner_status_to_single_line() -> None:
+    buf = io.StringIO()
+    console = Console(file=buf, force_terminal=True, no_color=True, width=60)
+    captured_statuses: list[str] = []
+
+    with ProgressDisplay(console, quiet=False, verbose=False) as display:
+        assert display._status is not None
+        original_update = display._status.update
+
+        def record_update(status: object = None, **kwargs: object) -> None:
+            if isinstance(status, str):
+                captured_statuses.append(status)
+            original_update(status, **kwargs)  # type: ignore[arg-type]
+
+        display._status.update = record_update  # type: ignore[method-assign]
+        display.emit(
+            RunEvent(
+                kind="progress",
+                stage="research",
+                task_id="very_long_research_task_identifier_name",
+                message="Verifying claims against sources...",
+            )
+        )
+
+    assert len(captured_statuses) == 1
+    rendered_plain = console.render_str(captured_statuses[0]).plain
+    assert rendered_plain.endswith("...")
+    assert len(rendered_plain) + 2 < console.width
+
+
 def test_render_config_and_diagnostic_views_write_clean_output(tmp_path: Path) -> None:
     json_buf = io.StringIO()
     raw_json = '{\n  "default_model": "openai:gpt-6-luna"\n}\n'

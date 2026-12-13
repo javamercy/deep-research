@@ -146,7 +146,26 @@ async def test_run_research_session_streams_progress_and_returns_completed_repor
     assert outcome.elapsed_seconds >= 0.0
     assert outcome.usage.llm_calls >= 7
     assert any(event.kind == "progress" for event in events)
-    assert any(event.kind == "milestone" for event in events)
+    milestones = [event.message for event in events if event.kind == "milestone"]
+    assert milestones == [
+        "Brief ready",
+        "Plan ready · 1 task (east)",
+        "Round 1 · sent 1 sub-agent (east)",
+        "east checked in (1/1)",
+        "Research wrapped · 1 task verified",
+        "First draft written (1 source)",
+        "Report verified & citations polished (1 cited)",
+    ]
+    assert any(
+        event.kind == "verbose"
+        and event.task_id == "east"
+        and event.message == 'searching: "rail east"'
+        for event in events
+    )
+    assert any(
+        event.kind == "progress" and event.message == "1 sub-agent out hunting sources..."
+        for event in events
+    )
 
 
 async def test_run_research_session_handles_multi_turn_clarification_and_blank_skip(

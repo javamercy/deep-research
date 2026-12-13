@@ -37,6 +37,7 @@ from delve_anything.prompts.scoping import (
 from delve_anything.recovery import (
     classify_error,
     collect_recovery_events,
+    emit_lifecycle_event,
     emit_progress_event,
     emit_recovery_event,
 )
@@ -408,6 +409,14 @@ async def create_recon_queries(
                 ),
             )
 
+    if recon_queries.queries:
+        emit_lifecycle_event(
+            stage=_SCOPING_STAGE,
+            node="create_recon_queries",
+            event="recon_planned",
+            data={"queries": list(recon_queries.queries)},
+        )
+
     return Command(
         goto="run_recon_search",
         update=_attach_recovery_events(
@@ -477,6 +486,13 @@ async def run_recon_search(
             )
 
     landscape_context = landscape_context_to_xml(search_results) if search_results else ""
+    if landscape_context:
+        emit_lifecycle_event(
+            stage=_SCOPING_STAGE,
+            node="run_recon_search",
+            event="recon_completed",
+            data={"count": len(queries)},
+        )
     return Command(
         goto="create_plan",
         update=_attach_recovery_events(

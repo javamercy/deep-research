@@ -47,6 +47,7 @@ from delve_anything.recovery import (
     OutputValidationError,
     classify_error,
     collect_recovery_events,
+    emit_lifecycle_event,
     emit_progress_event,
     emit_recovery_event,
 )
@@ -597,6 +598,21 @@ async def run_research_tools(
     executed_messages: list[ToolMessage] = []
     events: list[RecoveryEvent] = []
     if allowed_calls:
+        search_queries = [
+            query.strip()
+            for call in allowed_calls
+            if call.get("name") == "tavily_search"
+            and isinstance(call.get("args"), Mapping)
+            and isinstance(query := call["args"].get("query"), str)
+            and query.strip()
+        ]
+        if search_queries:
+            emit_lifecycle_event(
+                stage="research",
+                node="run_research_tools",
+                event="search_queries",
+                data={"queries": search_queries},
+            )
         tool_input: ResearcherState | dict[str, object] = (
             {
                 **state,

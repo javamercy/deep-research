@@ -7,11 +7,11 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)](CHANGELOG.md)
 
-**Ask a question and get a source-cited Markdown report from your terminal or in LangGraph Studio.**
+**One question in. A _COMPREHENSIVE_ source-verified research _REPORT_ out.**
 
-`delve-anything` is a multi-agent deep research system built on [LangGraph](https://langchain-ai.github.io/langgraph/). It scopes your question into a dependency-aware plan, dispatches parallel web researchers with source verification, and synthesizes one Markdown report with deterministically verified numbered citations. Run it as a standalone CLI on Linux, macOS, and Windows, or interactively in [LangGraph Studio](#run-in-langgraph-studio), with any supported LLM provider.
+`delve-anything` turns a single prompt into a parallel web investigation. It clarifies what matters, maps out a research plan, sends specialist agents to hunt and fact-check live sources, and compiles one comprehensive Markdown report where every numbered citation is verified. Bring any model provider and run it from your terminal or visually in [LangGraph Studio](#run-in-langgraph-studio).
 
-[Quick Start](#quick-start) · [Examples](#examples--sample-reports) · [Usage](#usage) · [How It Works](#how-it-works) · [Models](#models--providers) · [Benchmarks](#benchmarks--evaluations) · [Documentation](#documentation)
+[Quick Start](#quick-start) · [Examples](#examples--sample-reports) · [Usage](#usage) · [How It Works](#how-it-works) · [Models](#models--providers) · [Documentation](#documentation)
 
 <img src="assets/readme-loop.webp" alt="A question becomes a clarified plan, parallel researchers search and check their findings, and one report comes out with numbered sources" width="100%">
 
@@ -22,12 +22,50 @@
 
 ## Why `delve-anything`?
 
-- **Dependency-aware planning:** Clarifies ambiguous questions interactively (skippable or auto-disabled in pipes), runs optional quick background reconnaissance, and breaks the topic into tasks with explicit objectives, success criteria, and dependencies.
-- **Parallel supervisor-led research:** A supervisor dispatches parallel researchers per round, reviews verified findings, adapts the plan when gaps emerge, and enforces concurrency and iteration budgets.
-- **Code-verified citations:** Every retrieved page is summarized under a stable source ID, checked against sources during review, and finalized deterministically in code. Ungrounded citation IDs are dropped before numbering.
-- **Fault-tolerant execution:** Selective retries with backoff, ordered fallback models, session-scoped circuit breakers, context compaction, and partial-report salvage keep transient provider or search errors from wasting a run.
-- **Provider-agnostic across 11 roles:** Works out of the box with OpenRouter (default), OpenAI, Anthropic, Google Gemini, and Ollama, plus any LangChain `init_chat_model` provider. Override every role with `--model` or tune all 11 pipeline roles independently.
-- **Terminal CLI and LangGraph Studio:** Run fast, scriptable research from the command line (report on `stdout` or `-o PATH`, progress and telemetry on `stderr`, predictable exit codes `0`, `1`, `2`, `130`), or launch LangGraph Studio to run and inspect the full pipeline or any individual stage visually in a browser.
+<table>
+<tr>
+<td valign="top" width="50%">
+
+**Citations you can trust**<br>
+Every claim is checked against retrieved pages, and code—not the LLM—numbers the final references, automatically dropping any ungrounded citation.
+
+</td>
+<td valign="top" width="50%">
+
+**Plans before it searches**<br>
+Clarifies vague prompts up front, runs quick background recon when needed, and breaks complex questions into ordered tasks in your language.
+
+</td>
+</tr>
+<tr>
+<td valign="top" width="50%">
+
+**Parallel researchers that adapt**<br>
+Multiple agents search the web at once while a supervisor reviews verified findings and spins up follow-up tasks whenever gaps appear.
+
+</td>
+<td valign="top" width="50%">
+
+**Built to survive long runs**<br>
+Automatic retries, fallback models, and partial-report salvage keep a timeout or rate limit from wiping out minutes of research.
+
+</td>
+</tr>
+<tr>
+<td valign="top" width="50%">
+
+**Any provider, smart budgets**<br>
+Ready out of the box for OpenRouter, OpenAI, Anthropic, Gemini, and local Ollama. Use one model everywhere, or tune all 11 roles to spend only where it matters.
+
+</td>
+<td valign="top" width="50%">
+
+**Terminal-native or visual**<br>
+Run from the CLI with live progress, cost tracking, and pipe-friendly Markdown, or open LangGraph Studio to step through the pipeline in a browser.
+
+</td>
+</tr>
+</table>
 
 ## Quick Start
 
@@ -82,15 +120,50 @@ delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o
 
 ### Terminal session
 
-> [!IMPORTANT]
-> **Placeholder: terminal session example pending before `v0.1.0`.**
-> Replace the placeholder below with a live terminal recording or captured transcript.
-
-<!-- TODO: Replace with a dedicated terminal screenshot/recording or captured transcript showing clarification, live progress, and end-of-run telemetry. -->
+Captured on the default OpenRouter model with lighter `2 × 2 × 2` budget limits (`max_supervisor_iterations`, `max_concurrent_researchers`, `max_researcher_tool_calls`):
 
 ```text
-$ delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o report.md
-[Placeholder: interactive clarification prompt, stage progress, and telemetry summary]
+$ delve-anything run "Compare Rust and Go for my next backend service" -o rust-vs-go.md
+
+Scoping
+  Clarification needed
+  Happy to compare Rust and Go for your backend service—a few quick details will make the
+  comparison actually useful for your situation:
+
+  - **Workload:** What kind of service is it (e.g., high-throughput API, CPU-heavy processing,
+    low-latency real-time, simple CRUD)?
+  - **Scale/latency needs:** Rough throughput or latency targets, if known.
+  - **Team:** Your team's current experience with Rust and/or Go, and how much ramp-up time you
+    have.
+  - **Priorities:** What matters most—raw performance, development speed, memory footprint,
+    hiring pool, safety/security, ecosystem maturity?
+
+  Even partial answers (or "not sure" on any) will let me focus the comparison.
+  (Press Enter to skip and proceed with assumptions)
+  Your answer: High-throughput JSON API (~20k req/s, p99 < 30ms), small team of 4 Python/TS devs, prioritizing dev speed and predictable tail latency.
+  [00:35] ✓ Brief ready
+  [00:41] ✓ Recon complete (3 searches)
+  [00:51] ✓ Plan ready · 4 tasks (concurrency_runtime_and_tail_latency,
+          http_json_libraries_and_service_architecture,
+          developer_productivity_and_rampup_python_ts, ecosystem_maturity_hiring_and_footprint)
+
+Supervisor
+  [01:00] → Round 1 · sent 2 sub-agents (concurrency_runtime_and_tail_latency,
+          http_json_libraries_and_service_architecture)
+  [02:01] ✓ http_json_libraries_and_service_architecture checked in (1/2)
+  [02:18] ✓ concurrency_runtime_and_tail_latency checked in (2/2)
+  [02:54] → Round 2 · sent 2 sub-agents (concurrency_runtime_and_tail_latency,
+          developer_productivity_and_rampup_python_ts)
+  [03:49] ✓ developer_productivity_and_rampup_python_ts checked in (1/2)
+  [04:32] ✓ concurrency_runtime_and_tail_latency checked in (2/2)
+  [04:32] ✓ Research wrapped · 3 tasks verified
+
+Writer
+  [06:15] ✓ First draft written (40 sources)
+  [07:27] ✓ Report verified & citations polished (39 cited)
+
+Completed in 7m 27.4s · 61 calls · 395.2K in (21.1% cached) · 162.9K out · $0.0889
+Saved report: rust-vs-go.md
 ```
 
 ### Sample reports
@@ -185,26 +258,6 @@ Models use `provider:model` notation. By default, all 11 roles use `openrouter:d
 | Other LangChain providers | `<provider>:` | Provider-specific | Install via `uv tool install --with <pkg>` |
 
 Any selected model must support tool calling and structured output. See [Models](docs/models.md) for per-role configuration across all 11 roles, reasoning effort, streaming timeouts, and fallback chains.
-
-## Benchmarks & Evaluations
-
-> [!IMPORTANT]
-> **Placeholder: benchmark results pending.**
-> Populate this section once end-to-end benchmark runs and calibrated LangSmith evaluations are finalized.
-
-### End-to-end benchmarks
-
-<!-- TODO: Add benchmark methodology, dataset/rubric description, and side-by-side results across model presets (quality, citation groundedness, latency, and cost). -->
-
-| Configuration | Quality Score | Citation Groundedness | Median Runtime | Median Cost |
-| --- | --- | --- | --- | --- |
-| Default (OpenRouter) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
-| Single-model (`openai:gpt-6-luna`) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
-| Mixed (fast researcher + frontier writer) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
-
-### Stage-level evaluations
-
-The repository includes offline LangSmith evaluation suites under [`evals/`](evals/) for the scoping stage (`clarification`, `research_brief`, `recon_queries`, and `research_plan`). See [Contributing: Evals](CONTRIBUTING.md#evals) for how to sync datasets and run them.
 
 ## Documentation
 

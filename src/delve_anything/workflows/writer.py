@@ -53,6 +53,7 @@ from delve_anything.recovery import (
     ContractViolationError,
     classify_error,
     collect_recovery_events,
+    emit_lifecycle_event,
     emit_progress_event,
     emit_recovery_event,
 )
@@ -518,6 +519,12 @@ async def write_report(
                 goto="__end__", update=_finish_report(report, state=state, events=events)
             )
 
+    emit_lifecycle_event(
+        stage="writing",
+        node=node,
+        event="draft_written",
+        data={"source_count": len(sources)},
+    )
     return Command(
         goto="review_report",
         update={
