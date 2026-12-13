@@ -10,10 +10,10 @@ from langchain_core.runnables import RunnableConfig
 from tests.doubles.chat_model import ScriptedChatModels
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from deep_research import models
-from deep_research.configuration import Configuration
-from deep_research.recovery import reset_circuit_breakers
-from deep_research.search import tavily
+from delve_anything import models
+from delve_anything.configuration import Configuration
+from delve_anything.recovery import reset_circuit_breakers
+from delve_anything.search import tavily
 
 
 def _fail_on_violations(subject: str, violations: list[str]) -> None:
@@ -55,7 +55,7 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stop the developer's shell settings and tracing from affecting results."""
     monkeypatch.setenv("COLUMNS", "120")
     for field_name in Configuration.model_fields:
-        monkeypatch.delenv(f"DEEP_RESEARCH_{field_name.upper()}", raising=False)
+        monkeypatch.delenv(f"DELVE_ANYTHING_{field_name.upper()}", raising=False)
     for variable_name in (
         "TAVILY_API_KEY",
         "OPENROUTER_API_KEY",
@@ -64,9 +64,9 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
         "LANGSMITH_API_KEY",
-        "DEEP_RESEARCH_LLM_MAX_CONCURRENCY",
-        "DEEP_RESEARCH_LLM_SUMMARIZATION_MAX_CONCURRENCY",
-        "DEEP_RESEARCH_TAVILY_MAX_CONCURRENCY",
+        "DELVE_ANYTHING_LLM_MAX_CONCURRENCY",
+        "DELVE_ANYTHING_LLM_SUMMARIZATION_MAX_CONCURRENCY",
+        "DELVE_ANYTHING_TAVILY_MAX_CONCURRENCY",
     ):
         monkeypatch.delenv(variable_name, raising=False)
     for variable_name in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):

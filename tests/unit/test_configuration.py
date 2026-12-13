@@ -1,14 +1,11 @@
-"""Configuration defaults, fallback chains, circuit breaker, and `default_model` validation.
-
-Spec: docs/exception-handling/spec.md §4.2, §9.1; docs/cli/SPEC.md §6.1.
-"""
+"""Configuration defaults, fallback chains, circuit breaker, and `default_model` validation."""
 
 from datetime import date
 
 import pytest
 from pydantic import ValidationError
 
-from deep_research.configuration import Configuration, LLMModelConfig, format_prompt_date
+from delve_anything.configuration import Configuration, LLMModelConfig, format_prompt_date
 
 _ROLE_CONFIG_FIELDS: tuple[str, ...] = (
     "clarification_llm_config",
@@ -142,7 +139,7 @@ def test_default_model_preserves_explicit_per_role_overrides() -> None:
 
 
 def test_default_model_env_var_populates_omitted_roles(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DEEP_RESEARCH_DEFAULT_MODEL", "anthropic:claude-sonnet-4-6")
+    monkeypatch.setenv("DELVE_ANYTHING_DEFAULT_MODEL", "anthropic:claude-sonnet-4-6")
 
     config = Configuration()
 

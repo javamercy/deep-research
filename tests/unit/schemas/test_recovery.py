@@ -1,13 +1,10 @@
-"""Recovery event schema validation and error message sanitization.
-
-Spec: docs/exception-handling/spec.md §3.3, §7.1.
-"""
+"""Recovery event schema validation and error message sanitization."""
 
 import pytest
 from pydantic import ValidationError
 from tests.builders.recovery import build_recovery_event
 
-from deep_research.schemas.recovery import sanitize_error_message
+from delve_anything.schemas.recovery import sanitize_error_message
 
 
 @pytest.mark.parametrize(

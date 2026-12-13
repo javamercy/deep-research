@@ -1,7 +1,4 @@
-"""Supervisor branch isolation, coverage, and evidence-aware exits.
-
-Spec: docs/exception-handling/spec.md §3, §5.2-5.3, §6.3-6.4, §7.
-"""
+"""Supervisor branch isolation, coverage, and evidence-aware exits."""
 
 import asyncio
 
@@ -14,22 +11,22 @@ from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from deep_research.configuration import LLMModelConfig
-from deep_research.recovery import ContractViolationError
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask, TaskStatus
-from deep_research.schemas.researcher import (
+from delve_anything.configuration import LLMModelConfig
+from delve_anything.recovery import ContractViolationError
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask, TaskStatus
+from delve_anything.schemas.researcher import (
     ResearchFinding,
     ResearchSection,
     ResearchSynthesisOutput,
 )
-from deep_research.state.supervisor import SupervisorInputState
-from deep_research.tools.supervisor import (
+from delve_anything.state.supervisor import SupervisorInputState
+from delve_anything.tools.supervisor import (
     ConductResearch,
     ResearchComplete,
     UpdateResearchPlan,
     UpdateResearchTask,
 )
-from deep_research.workflows.supervisor import build_supervisor_graph
+from delve_anything.workflows.supervisor import build_supervisor_graph
 
 
 def _build_input(*task_ids: str) -> SupervisorInputState:

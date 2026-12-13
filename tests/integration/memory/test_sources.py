@@ -7,12 +7,12 @@ import asyncio
 
 from langgraph.store.memory import InMemoryStore
 
-from deep_research.memory.sources import (
+from delve_anything.memory.sources import (
     append_source_extraction,
     get_source_by_id,
     get_sources_by_ids,
 )
-from deep_research.schemas.sources import SourceExtraction, StoredSource
+from delve_anything.schemas.sources import SourceExtraction, StoredSource
 
 
 async def _save(

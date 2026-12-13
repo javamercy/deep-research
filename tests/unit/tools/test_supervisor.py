@@ -1,6 +1,5 @@
 """Supervisor tool payload validation.
 
-Spec: docs/architecture/CONTEXT.md, Patterns 02 and 06.
 Baseline: the supervisor tool schemas' field descriptions and validators.
 """
 
@@ -11,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import ValidationError
 
-from deep_research.tools.supervisor import (
+from delve_anything.tools.supervisor import (
     AddResearchTask,
     ConductResearch,
     UpdateResearchPlan,
@@ -19,7 +18,7 @@ from deep_research.tools.supervisor import (
 )
 
 if TYPE_CHECKING:
-    from deep_research.schemas.research_plan import TaskStatus
+    from delve_anything.schemas.research_plan import TaskStatus
 
 
 @pytest.fixture

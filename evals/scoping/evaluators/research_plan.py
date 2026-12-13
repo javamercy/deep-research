@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Final
 from langsmith import EvaluationResult
 from pydantic import ValidationError
 
-from deep_research.formatting import research_plan_to_xml
-from deep_research.schemas.research_plan import ResearchPlan, TaskStatus, validate_task_text
+from delve_anything.formatting import research_plan_to_xml
+from delve_anything.schemas.research_plan import ResearchPlan, TaskStatus, validate_task_text
 from evals.checks import (
     NON_LATIN_SCRIPT_RATIO_LIMIT,
     compute_non_latin_script_ratio,
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from re import Pattern
 
-    from deep_research.configuration import LLMModelConfig
+    from delve_anything.configuration import LLMModelConfig
     from evals.types import EvalPayload, EvaluatorFunc
 
 _VALID_STRUCTURE_KEY: Final[str] = "research_plan_valid_structure"

@@ -1,10 +1,10 @@
 {
   "graphs": {
-    "scoping_graph": "./src/deep_research/studio.py:scoping_graph",
-    "researcher_graph": "./src/deep_research/studio.py:researcher_graph",
-    "supervisor_graph": "./src/deep_research/studio.py:supervisor_graph",
-    "writer_graph": "./src/deep_research/studio.py:writer_graph",
-    "deep_research": "./src/deep_research/studio.py:deep_research_graph"
+    "scoping_graph": "./src/delve_anything/studio.py:scoping_graph",
+    "researcher_graph": "./src/delve_anything/studio.py:researcher_graph",
+    "supervisor_graph": "./src/delve_anything/studio.py:supervisor_graph",
+    "writer_graph": "./src/delve_anything/studio.py:writer_graph",
+    "delve_anything": "./src/delve_anything/studio.py:deep_research_graph"
   },
   "env": ".env",
   "source": {

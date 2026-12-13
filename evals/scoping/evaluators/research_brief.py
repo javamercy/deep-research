@@ -30,7 +30,7 @@ from evals.scoping.prompts import (
 )
 
 if TYPE_CHECKING:
-    from deep_research.configuration import LLMModelConfig
+    from delve_anything.configuration import LLMModelConfig
     from evals.types import EvalPayload, EvaluatorFunc
 
 _LENGTH_KEY: Final[str] = "research_brief_not_short_and_long"

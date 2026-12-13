@@ -1,12 +1,11 @@
 """CommonMark report splitting and text transformation.
 
-Spec: docs/architecture/decisions.html, patterns 12 and 15.
 Baseline: documented heading precedence.
 """
 
 import pytest
 
-from deep_research.markdown import apply_outside_code, split_markdown_report
+from delve_anything.markdown import apply_outside_code, split_markdown_report
 
 
 def test_report_splitting_preserves_nested_markdown() -> None:

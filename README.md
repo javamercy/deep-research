@@ -1,129 +1,239 @@
-# deep-research
+# delve-anything
 
-Multi-agent deep research system built on LangGraph. A research question is scoped into a brief and structured plan, a supervisor delegates tasks to parallel web researchers, and a writer synthesizes and citation-checks the final Markdown report.
+[![CI](https://github.com/javamercy/delve-anything/actions/workflows/ci.yml/badge.svg)](https://github.com/javamercy/delve-anything/actions/workflows/ci.yml)
+[![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776ab)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)](CHANGELOG.md)
 
-## Quick Start (`uvx`)
+**Ask a question in your terminal and get a source-cited Markdown report.**
 
-Set your search key (`TAVILY_API_KEY`) and LLM provider key (OpenRouter is configured by default, or use `--model` with OpenAI, Anthropic, Google GenAI, or Ollama):
+`delve-anything` is a multi-agent deep research CLI built on [LangGraph](https://langchain-ai.github.io/langgraph/). It scopes your question into a dependency-aware plan, dispatches parallel web researchers with source verification, and synthesizes one Markdown report with deterministically verified numbered citations. Runs on Linux, macOS, and Windows with any supported LLM provider.
+
+[Quick Start](#quick-start) · [Examples](#examples--sample-reports) · [Usage](#usage) · [How It Works](#how-it-works) · [Models](#models--providers) · [Benchmarks](#benchmarks--evaluations) · [Documentation](#documentation)
+
+<!-- TODO: Export the hero animation via `node assets/promo/export.mjs --cut loop --size 540 --fps 25 --out assets/promo/out/readme-loop.webp` -->
+![A question becomes a clarified plan, parallel researchers search and check their findings, and one report comes out with numbered sources](assets/promo/out/readme-loop.webp)
+
+> [!NOTE]
+> **Alpha release (`v0.1.0`).** Configuration schema, CLI flags, and report formatting may change between minor releases.
+
+## Why `delve-anything`?
+
+- **Dependency-aware planning:** Clarifies ambiguous questions interactively (skippable or auto-disabled in pipes), runs optional quick background reconnaissance, and breaks the topic into tasks with explicit objectives, success criteria, and dependencies.
+- **Parallel supervisor-led research:** A supervisor dispatches parallel researchers per round, reviews verified findings, adapts the plan when gaps emerge, and enforces concurrency and iteration budgets.
+- **Code-verified citations:** Every retrieved page is summarized under a stable source ID, checked against sources during review, and finalized deterministically in code — ungrounded citation IDs are dropped before numbering.
+- **Fault-tolerant execution:** Selective retries with backoff, ordered fallback models, session-scoped circuit breakers, context compaction, and partial-report salvage keep transient provider or search errors from wasting a run.
+- **Provider-agnostic across 11 roles:** Works out of the box with OpenRouter (default), OpenAI, Anthropic, Google Gemini, and Ollama — or any LangChain `init_chat_model` provider. Override every role with `--model` or tune all 11 pipeline roles independently.
+- **Built for scripts and terminals:** Sends only the Markdown report to `stdout` (or `-o PATH`) and keeps Rich progress, prompts, warnings, and usage telemetry on `stderr`, with UTF-8 stream handling and predictable exit codes (`0`, `1`, `2`, `130`).
+
+## Quick Start
+
+### Prerequisites
+
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (automatically manages Python 3.13+)
+- A [Tavily](https://tavily.com/) API key for web search (`TAVILY_API_KEY`)
+- An [OpenRouter](https://openrouter.ai/) API key for the default model (`OPENROUTER_API_KEY`), or credentials for another [supported provider](#models--providers)
+
+### 1. Install
+
+Install globally as a `uv` tool:
+
+```bash
+uv tool install git+https://github.com/javamercy/delve-anything
+```
+
+To pin a specific release tag, append `@v0.1.0` to the URL.
+
+Or run once without installing:
+
+```bash
+uvx --from git+https://github.com/javamercy/delve-anything delve-anything run "Your question"
+```
+
+### 2. Configure API keys
 
 ```bash
 export TAVILY_API_KEY="tvly-..."
 export OPENROUTER_API_KEY="sk-or-..."
-
-# Run directly from the repository via uvx
-uvx --from . deep-research run "Compare masked diffusion LLMs with autoregressive models"
-
-# Run directly from GitHub from any directory
-uvx --from git+https://github.com/javamercy/deep-research deep-research run "Compare masked diffusion LLMs with autoregressive models"
-
-# Override all 11 pipeline roles with a single model
-uvx --from . deep-research run --model openai:gpt-5.4 "Compare WebGPU support in Firefox and Safari"
-
-# Use Google GenAI (install optional extra)
-uvx --from ".[google]" deep-research run --model google_genai:gemini-3.1-pro-preview "Compare WebGPU support in Firefox and Safari"
-
-# Install globally as a uv tool
-uv tool install .
-deep-research run "Compare masked diffusion LLMs with autoregressive models"
 ```
 
-Inside this repository you can also invoke `uv run deep-research ...` or `uv run python -m deep_research ...`.
+On Windows PowerShell:
 
-## CLI Subcommands
+```powershell
+$env:TAVILY_API_KEY = "tvly-..."
+$env:OPENROUTER_API_KEY = "sk-or-..."
+```
 
-### `deep-research run`
+You can also store keys in `./.env` or `~/.config/delve-anything/.env`. See [.env.example](.env.example) and [API keys and `.env`](docs/configuration.md#api-keys-and-env).
+
+### 3. Verify your setup and run
 
 ```bash
-deep-research run [options] [question]
+delve-anything doctor
+delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o report.md
 ```
 
-- **Question input:** Pass a positional `question`, pipe via `stdin` (`echo "..." | deep-research run`), or omit it in an interactive terminal to be prompted.
-- **Stream separation:** Progress spinner, milestone logs, clarification prompts, warnings, errors, and end-of-run telemetry go strictly to `stderr`; only the final Markdown report goes to `stdout`.
-- **Output file (`-o` / `--output PATH`):** Writes raw UTF-8 Markdown to `PATH` (creating parent directories) and suppresses `stdout`. On a failed run (`run_status == "failed"`), nothing is written to `stdout` or `-o` and the failure summary is shown on `stderr` (exit code `1`).
-- **Clarifications:** Enabled by default on interactive TTYs (press Enter at a clarification prompt to skip with reasonable assumptions). Pass `--no-clarify` to skip, or pipe `stdin` to auto-disable clarifications.
-- **Verbosity:** Default shows a hybrid spinner + milestone log; `-v` / `--verbose` adds search queries, plan tasks, recovery details, and structured logs; `-q` / `--quiet` suppresses progress and telemetry on `stderr`.
-- **Raw stdout (`--raw`):** Emit raw Markdown even on an interactive TTY (piped/redirected `stdout` is always raw).
+`doctor` runs offline at zero cost to validate your configuration JSON and required API keys before you spend tokens.
 
-### `deep-research config`
+## Examples & Sample Reports
+
+> [!IMPORTANT]
+> **Placeholder — live run examples pending before `v0.1.0`.**
+> Add a terminal recording/transcript and curated sample reports from live runs here.
+
+### Terminal session
+
+<!-- TODO: Replace with a dedicated terminal screenshot/recording or captured transcript showing clarification, live progress, and end-of-run telemetry. -->
+
+```text
+$ delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o report.md
+[Placeholder: interactive clarification prompt, stage progress, and telemetry summary]
+```
+
+### Sample reports
+
+<!-- TODO: Link curated Markdown reports (e.g., under examples/) with observed runtime, token usage, and provider-reported cost. -->
+
+| Question | Model Preset | Runtime | Tokens / Cost | Report |
+| --- | --- | --- | --- | --- |
+| _TBD — Technical comparison_ | Default (OpenRouter) | _TBD_ | _TBD_ | _Coming soon_ |
+| _TBD — Industry / engineering analysis_ | Mixed (`default_model` + frontier writer) | _TBD_ | _TBD_ | _Coming soon_ |
+| _TBD — Fast / low-budget run_ | Light limits (`2 × 3 × 3`) | _TBD_ | _TBD_ | _Coming soon_ |
+
+## Usage
+
+### Common workflows
 
 ```bash
-# Scaffold a full editable config.json in ~/.config/deep-research/config.json (or $XDG_CONFIG_HOME/deep-research/config.json)
-deep-research config init
-deep-research config init --model anthropic:claude-sonnet-4-6
+# Override all 11 pipeline roles with a single model (requires OPENAI_API_KEY)
+delve-anything run --model openai:gpt-5.4 "Compare WebGPU support in Firefox and Safari" -o report.md
 
-# Scaffold a project-local ./deep-research.json
-deep-research config init --local --force
+# Non-interactive pipeline usage (report to stdout, silence stderr)
+echo "Summarize recent advances in post-quantum TLS" | delve-anything run --quiet > report.md
 
-# Inspect the effective merged Configuration as JSON
-deep-research config show
-deep-research config show --raw | jq .
+# Skip clarification prompts and inspect search queries, plan changes, and recovery details
+delve-anything run --no-clarify --verbose "Your question"
 
-# Show all discovered config and .env file paths in precedence order
-deep-research config path
+# Generate a starter config file to customize per-role models, fallbacks, and budgets
+delve-anything config init          # ~/.config/delve-anything/config.json
+delve-anything config init --local  # ./delve-anything.json
+
+# Inspect active config paths and final merged settings
+delve-anything config path
+delve-anything config show
 ```
 
-### `deep-research doctor`
+### Controlling cost and runtime
 
-Run offline local diagnostics (zero network calls, zero token spend) to verify config JSON validity, `TAVILY_API_KEY`, primary LLM provider keys/packages, optional `fallback_models` keys, and LangSmith tracing status:
+A deep research run issues multiple LLM calls and web searches, so latency and cost depend on the question, your chosen models, and your concurrency/budget limits. Each finished run prints a telemetry summary (status, duration, model calls, token counts, and provider-reported cost) to `stderr`.
 
-```bash
-deep-research doctor
-```
-
-## Configuration & `.env` Precedence
-
-User defaults respect `$XDG_CONFIG_HOME/deep-research/` and fall back to `~/.config/deep-research/`.
-
-**`.env` loading order (highest wins):**
-1. Shell environment variables
-2. `--env-file PATH`
-3. `./.env`
-4. `$XDG_CONFIG_HOME/deep-research/.env` (or `~/.config/deep-research/.env`)
-
-**`Configuration` JSON precedence (highest wins):**
-1. CLI overrides (`--model`, `--no-clarify`, non-TTY auto-skip)
-2. `--config PATH` (or `--config -` to pipe JSON on `stdin` with a positional `question`)
-3. `./deep-research.json`
-4. `$XDG_CONFIG_HOME/deep-research/config.json` (or `~/.config/deep-research/config.json`)
-5. `DEEP_RESEARCH_*` environment variables (e.g., `DEEP_RESEARCH_DEFAULT_MODEL`, `DEEP_RESEARCH_MAX_SUPERVISOR_ITERATIONS`)
-6. `Configuration` class defaults
-
-### Example `config.json`
-
-Use `default_model` to set a single model across all omitted roles (with safe provider defaults) while still overriding individual roles when needed:
+For a faster, lower-cost setup, create `./delve-anything.json` (or `~/.config/delve-anything/config.json`):
 
 ```json
 {
-  "default_model": "openai:gpt-5.4",
-  "allow_clarification": true,
-  "max_concurrent_researchers": 4,
-  "max_supervisor_iterations": 4,
-  "writer_llm_config": {
-    "model": "anthropic:claude-sonnet-4-6",
-    "reasoning_effort": "high",
-    "max_output_tokens": 32000,
-    "fallback_models": [
-      {
-        "model": "openai:gpt-5.4"
-      }
-    ]
-  }
+  "max_supervisor_iterations": 3,
+  "max_concurrent_researchers": 3,
+  "max_researcher_tool_calls": 3
 }
 ```
 
-## Development & Verification
+See [Controlling cost and time](docs/configuration.md#controlling-cost-and-time) for full tuning details.
+
+## How It Works
+
+Every run executes three LangGraph stages — **scoping**, **research**, and **writing** — inside an in-memory session:
+
+> [!IMPORTANT]
+> **Placeholder — pipeline architecture diagram.**
+> Replace this callout with a dedicated image showing the Scoping → Supervisor ↔ Parallel Researchers → Writing & Citation Verification flow.
+<!-- TODO: Replace placeholder above with dedicated architecture image, e.g.:
+![delve-anything pipeline architecture: scoping, supervisor-led parallel research, and writing with code-verified citations](assets/pipeline-architecture.png)
+-->
+
+1. **Scope & plan:** Evaluates whether clarification is needed, distills a structured research brief, optionally runs up to 3 quick reconnaissance searches, and generates a dependency-aware task plan.
+2. **Parallel research:** A supervisor dispatches ready tasks to parallel researchers. Each researcher queries Tavily, summarizes pages under deduplicated source IDs, compresses findings, and runs a source-checking review pass before returning results to the supervisor.
+3. **Write, review & verify citations:** A writer synthesizes all verified findings, a reviewer patches gaps or unsupported statements against the evidence, and deterministic code drops unknown source IDs, numbers remaining citations, and appends the source list.
+
+Every run finishes with an explicit status: `completed`, `partial` (delivered with a **Limitations and recovery** header explaining what degraded), or `failed` (no report written; actionable error on `stderr`).
+
+See [How it works](docs/how-it-works.md) for the full pipeline and failure-recovery matrix.
+
+## Models & Providers
+
+Models use `provider:model` notation. By default, all 11 roles use `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`.
+
+| Provider | Model Prefix | API Key | Notes |
+| --- | --- | --- | --- |
+| OpenRouter | `openrouter:` | `OPENROUTER_API_KEY` | Default provider |
+| OpenAI | `openai:` | `OPENAI_API_KEY` | Included out of the box |
+| Anthropic | `anthropic:` | `ANTHROPIC_API_KEY` | Included out of the box |
+| Google Gemini | `google_genai:` | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | Included out of the box |
+| Ollama | `ollama:` | None (local) | Included; raise `num_ctx` and `timeout_seconds` |
+| Other LangChain providers | `<provider>:` | Provider-specific | Install via `uv tool install --with <pkg>` |
+
+Any selected model must support tool calling and structured output. See [Models](docs/models.md) for per-role configuration across all 11 roles, reasoning effort, streaming timeouts, and fallback chains.
+
+## Benchmarks & Evaluations
+
+> [!IMPORTANT]
+> **Placeholder — benchmark results pending.**
+> Populate this section once end-to-end benchmark runs and calibrated LangSmith evaluations are finalized.
+
+### End-to-end benchmarks
+
+<!-- TODO: Add benchmark methodology, dataset/rubric description, and side-by-side results across model presets (quality, citation groundedness, latency, and cost). -->
+
+| Configuration | Quality Score | Citation Groundedness | Median Runtime | Median Cost |
+| --- | --- | --- | --- | --- |
+| Default (OpenRouter) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Single-model (`openai:gpt-5.4`) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Mixed (fast researcher + frontier writer) | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+
+### Stage-level evaluations
+
+The repository includes offline LangSmith evaluation suites under [`evals/`](evals/) for the scoping stage (`clarification`, `research_brief`, `recon_queries`, and `research_plan`). See [Contributing — Evals](CONTRIBUTING.md#evals) for how to sync datasets and run them.
+
+## Documentation
+
+| Document | Description |
+| --- | --- |
+| [How it works](docs/how-it-works.md) | Pipeline stages, deterministic citations, and failure recovery |
+| [Command line](docs/cli.md) | Subcommands (`run`, `config`, `doctor`), flags, stream behavior, and exit codes |
+| [Configuration](docs/configuration.md) | Precedence rules, JSON config, `.env` files, concurrency, cost control, and LangSmith tracing |
+| [Models](docs/models.md) | Provider setup, the 11 model roles, role options, and fallback chains |
+| [Troubleshooting](docs/troubleshooting.md) | Common setup, runtime, output, and Windows issues |
+| [Contributing](CONTRIBUTING.md) | Dev setup, offline tests, linting/type-checking, LangGraph Studio, and evals |
+| [Changelog](CHANGELOG.md) | Version history and release notes |
+| [Security](SECURITY.md) | Vulnerability reporting, untrusted web content, and secret hygiene |
+
+## Limitations, Privacy & Security
+
+### Limitations
+
+- **Verify critical claims.** Code-verified citations guarantee that every numbered reference corresponds to a retrieved page, not that the source is authoritative or that the model interpreted it flawlessly.
+- **Public web only.** Search runs through Tavily; `delve-anything` cannot read local files or pages behind authentication.
+- **No checkpoint resume.** CLI runs keep state in memory and discard it on exit — an interrupted run must be started again.
+
+### Privacy & Security
+
+- **Data flow:** Your question and intermediate research are sent to your configured LLM provider(s), and search queries are sent to Tavily. If you opt in to [LangSmith tracing](docs/configuration.md#tracing), trace payloads are sent to LangSmith. The CLI itself collects no analytics or telemetry.
+- **Secret handling:** API keys are loaded strictly from environment variables or `.env` files, never from JSON configuration files.
+- **Untrusted web content:** Retrieved web pages are untrusted input and may contain prompt-injection attempts. Researchers can only search the web — they have no filesystem or code-execution tools. See [SECURITY.md](SECURITY.md) for details and responsible disclosure.
+
+## Development
 
 ```bash
-# Run the full test suite (fully offline)
-uv run pytest
-
-# Format, lint, and type-check (ruff + pyrefly)
-uv run python scripts/check.py
+git clone https://github.com/javamercy/delve-anything
+cd delve-anything
+uv sync
+uv run python scripts/check.py   # format, lint (ruff), type-check (pyrefly), and offline tests (pytest)
 ```
+
+To inspect and step through the LangGraph graphs interactively, run `uv run langgraph dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor workflow.
 
 ## Acknowledgments
 
-This project was inspired by LangChain's [Open Deep Research](https://github.com/langchain-ai/open_deep_research) and adapts parts of it. The architecture has since been substantially redesigned and extended. It is not affiliated with or endorsed by LangChain.
+`delve-anything` was inspired by LangChain's [Open Deep Research](https://github.com/langchain-ai/open_deep_research) and adapts parts of it (including portions of the clarification prompt and schema). The architecture has since been substantially redesigned and extended. This project is not affiliated with or endorsed by LangChain.
 
 ## License
 

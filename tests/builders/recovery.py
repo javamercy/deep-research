@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from deep_research.schemas.recovery import RecoveryEvent
+from delve_anything.schemas.recovery import RecoveryEvent
 
 
 # Any: overrides are heterogeneous `RecoveryEvent` fields validated by Pydantic.

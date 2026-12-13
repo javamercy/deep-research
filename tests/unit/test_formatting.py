@@ -1,10 +1,9 @@
 """Prompt XML contracts.
 
-Spec: docs/architecture/decisions.html, patterns 8, 11, 13, and 15.
 Baseline: documented XML shape, escaping, order, and optional elements.
 """
 
-from deep_research.formatting import (
+from delve_anything.formatting import (
     citation_issues_to_xml,
     compressed_research_to_xml,
     compressed_researches_to_xml,
@@ -14,15 +13,15 @@ from deep_research.formatting import (
     research_plan_to_xml,
     stored_sources_to_xml,
 )
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
-from deep_research.schemas.researcher import CompressedResearch, ResearchFinding, ResearchSection
-from deep_research.schemas.sources import (
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.researcher import CompressedResearch, ResearchFinding, ResearchSection
+from delve_anything.schemas.sources import (
     ProcessedSearchResult,
     SourceExtraction,
     StoredSource,
     TavilySearchResult,
 )
-from deep_research.schemas.writer import Report, ReportSection
+from delve_anything.schemas.writer import Report, ReportSection
 
 
 def test_reconnaissance_xml_includes_only_public_snippet_fields() -> None:

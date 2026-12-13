@@ -1,7 +1,4 @@
-"""Clarification and mandatory-gate recovery behavior of the scoping workflow.
-
-Spec: docs/cli/SPEC.md §4.2; docs/exception-handling/spec.md §3.1, §4.1-§4.3, §5.2, §6.2, §7.1-§7.2.
-"""
+"""Clarification and mandatory-gate recovery behavior of the scoping workflow."""
 
 import asyncio
 
@@ -18,15 +15,15 @@ from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from deep_research.configuration import LLMModelConfig
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
-from deep_research.schemas.scoping import (
+from delve_anything.configuration import LLMModelConfig
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.scoping import (
     ClarificationAnswer,
     ClarificationDecision,
     ReconQueries,
     ResearchQuestion,
 )
-from deep_research.workflows.scoping import build_scoping_graph
+from delve_anything.workflows.scoping import build_scoping_graph
 
 _RESEARCH_PLAN = ResearchPlan(
     tasks=[

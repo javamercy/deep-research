@@ -1,7 +1,4 @@
-"""Monotonic run-status and deduplicating recovery-event state reducers.
-
-Spec: docs/exception-handling/spec.md §5.1, §7.1.
-"""
+"""Monotonic run-status and deduplicating recovery-event state reducers."""
 
 from typing import TypedDict
 
@@ -11,8 +8,8 @@ from langgraph.graph import StateGraph
 from langgraph.types import Send
 from tests.builders.recovery import build_recovery_event
 
-from deep_research.schemas.recovery import RunStatus
-from deep_research.state.base import (
+from delve_anything.schemas.recovery import RunStatus
+from delve_anything.state.base import (
     RecoveryEvents,
     RunStatusChannel,
     append_recovery_events,

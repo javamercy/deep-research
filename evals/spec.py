@@ -1,6 +1,6 @@
 """Immutable specification model wiring a LangSmith evaluation suite."""
 
-from deep_research.schemas.base import BaseAppModel
+from delve_anything.schemas.base import BaseAppModel
 from evals.types import EvaluatorFunc, SummaryEvaluatorFunc, TargetFunc
 
 

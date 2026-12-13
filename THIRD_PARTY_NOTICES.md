@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-`deep-research` is released under the [MIT License](LICENSE). It also contains material from the project below, which stays under its own license.
+`delve-anything` is released under the [MIT License](LICENSE). It also contains material from the project below, which stays under its own license.
 
 ## Open Deep Research
 
@@ -8,7 +8,7 @@
 - Copyright: (c) 2025 LangChain
 - License: MIT
 
-`deep-research` was inspired by Open Deep Research and adapts parts of it, including portions of the clarification prompt and schema. The rest of the system has been substantially redesigned and extended. This project is not affiliated with or endorsed by LangChain.
+`delve-anything` was inspired by Open Deep Research and adapts parts of it, including portions of the clarification prompt and schema. The rest of the system has been substantially redesigned and extended. This project is not affiliated with or endorsed by LangChain.
 
     MIT License
 

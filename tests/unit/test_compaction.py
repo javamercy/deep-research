@@ -1,10 +1,7 @@
-"""Evidence-preserving compaction.
+"""Evidence-preserving compaction."""
 
-Spec: docs/exception-handling/spec.md §6.4-6.5.
-"""
-
-from deep_research.compaction import compact_compressed_researches, compact_stored_sources
-from deep_research.schemas.sources import SourceExtraction, StoredSource
+from delve_anything.compaction import compact_compressed_researches, compact_stored_sources
+from delve_anything.schemas.sources import SourceExtraction, StoredSource
 
 
 def _build_source(excerpts: str | None) -> StoredSource:

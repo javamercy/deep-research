@@ -6,7 +6,7 @@ Baseline: ResearchQuestion.validate_research_brief and ReconQueries.trim_queries
 import pytest
 from pydantic import ValidationError
 
-from deep_research.schemas.scoping import ReconQueries, ResearchQuestion
+from delve_anything.schemas.scoping import ReconQueries, ResearchQuestion
 
 
 @pytest.mark.parametrize("length", [pytest.param(199, id="short"), pytest.param(2001, id="long")])

@@ -1,6 +1,5 @@
 """Atomic plan changes, dispatch eligibility, and supervisor status deltas.
 
-Spec: docs/architecture/CONTEXT.md, Patterns 02 and 06.
 Baseline: format_plan_status docstring and the existing update diagnostics.
 """
 
@@ -10,15 +9,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from deep_research.plan_updates import (
+from delve_anything.plan_updates import (
     PlanMutationError,
     apply_plan_update,
     format_plan_status,
     promote_tasks_to_in_progress,
     validate_delegation_target,
 )
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask, TaskStatus
-from deep_research.tools.supervisor import AddResearchTask, UpdateResearchPlan, UpdateResearchTask
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask, TaskStatus
+from delve_anything.tools.supervisor import AddResearchTask, UpdateResearchPlan, UpdateResearchTask
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

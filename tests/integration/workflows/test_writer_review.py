@@ -1,6 +1,5 @@
 """Apply a successful report review before delivering cited Markdown.
 
-Spec: docs/architecture/decisions.html, patterns 13 and 15.
 Baseline: the writer's documented sparse patch conflict rules.
 """
 
@@ -13,9 +12,9 @@ from langgraph.store.memory import InMemoryStore
 from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import build_tool_response
 
-from deep_research.schemas.writer import ReportReview, ReportSectionInsertion, ReportSectionUpdate
-from deep_research.state.writer import WriterInputState
-from deep_research.workflows.writer import build_writer_graph
+from delve_anything.schemas.writer import ReportReview, ReportSectionInsertion, ReportSectionUpdate
+from delve_anything.state.writer import WriterInputState
+from delve_anything.workflows.writer import build_writer_graph
 
 if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig

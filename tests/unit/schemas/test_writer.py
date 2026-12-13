@@ -1,12 +1,11 @@
 """Normalization of writer review fields.
 
-Spec: docs/architecture/decisions.html, pattern 15.
 Baseline: the report review schemas' documented replacement semantics.
 """
 
 import pytest
 
-from deep_research.schemas.writer import ReportReview, ReportSectionInsertion, ReportSectionUpdate
+from delve_anything.schemas.writer import ReportReview, ReportSectionInsertion, ReportSectionUpdate
 
 
 @pytest.mark.parametrize(

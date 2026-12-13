@@ -1,7 +1,4 @@
-"""Error classification, session circuit breakers, collectors, and custom stream emission.
-
-Spec: docs/exception-handling/spec.md §3.1, §3.2, §4.3, §7.2.
-"""
+"""Error classification, session circuit breakers, collectors, and custom stream emission."""
 
 import asyncio
 import json
@@ -37,7 +34,7 @@ from tavily.errors import (
 )
 from tests.builders.recovery import build_recovery_event
 
-from deep_research.recovery import (
+from delve_anything.recovery import (
     CircuitOpenError,
     ContractViolationError,
     OutputValidationError,
@@ -49,7 +46,7 @@ from deep_research.recovery import (
     record_circuit_failure,
     record_circuit_success,
 )
-from deep_research.schemas.recovery import ErrorCategory, ErrorClass
+from delve_anything.schemas.recovery import ErrorCategory, ErrorClass
 
 
 class _MinimalGoogleLikeError(Exception):

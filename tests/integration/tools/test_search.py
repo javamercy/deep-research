@@ -1,8 +1,4 @@
-"""Resilience of the `tavily_search` tool across store errors and open circuits.
-
-Spec: docs/exception-handling/spec.md §3.1, §4.3, §6.4.
-Spec: docs/architecture/decisions.html, normalized query cache.
-"""
+"""Resilience of the `tavily_search` tool across store errors and open circuits."""
 
 import asyncio
 from typing import Any
@@ -18,9 +14,9 @@ from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from deep_research.recovery import ContractViolationError, collect_recovery_events
-from deep_research.schemas.sources import ContentSummary
-from deep_research.tools.search import tavily_search
+from delve_anything.recovery import ContractViolationError, collect_recovery_events
+from delve_anything.schemas.sources import ContentSummary
+from delve_anything.tools.search import tavily_search
 
 
 class _PartiallyFailingStore(InMemoryStore):

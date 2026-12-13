@@ -1,7 +1,4 @@
-"""Webpage summarization fallback behavior and control/contract propagation.
-
-Spec: docs/exception-handling/spec.md §3.1, §5.2, §6.4.
-"""
+"""Webpage summarization fallback behavior and control/contract propagation."""
 
 import httpx
 import openai
@@ -9,9 +6,9 @@ import pytest
 from langchain_core.runnables import RunnableLambda
 from langgraph.errors import GraphInterrupt
 
-from deep_research.recovery import ContractViolationError, collect_recovery_events
-from deep_research.schemas.sources import ContentSummary, TavilySearchResult
-from deep_research.search.summarization import summarize_search_result
+from delve_anything.recovery import ContractViolationError, collect_recovery_events
+from delve_anything.schemas.sources import ContentSummary, TavilySearchResult
+from delve_anything.search.summarization import summarize_search_result
 
 
 def _search_result() -> TavilySearchResult:

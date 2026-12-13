@@ -1,5 +1,5 @@
 [project]
-name = "deep-research"
+name = "delve-anything"
 version = "0.1.0"
 description = "Multi-agent deep research CLI that plans, searches the web, and writes cited reports"
 readme = "README.md"
@@ -22,6 +22,7 @@ classifiers = [
 dependencies = [
     "langchain>=1.4.2",
     "langchain-anthropic>=1.9.0",
+    "langchain-google-genai>=4.3.1",
     "langchain-ollama>=1.2.0",
     "langchain-openai>=1.8.7",
     "langchain-openrouter>=0.3.0",
@@ -34,17 +35,16 @@ dependencies = [
     "tavily-python>=0.8.4",
 ]
 
-[project.optional-dependencies]
-google = ["langchain-google-genai>=4.3.1"]
-
 [project.urls]
-Homepage = "https://github.com/javamercy/deep-research"
-Repository = "https://github.com/javamercy/deep-research"
-Issues = "https://github.com/javamercy/deep-research/issues"
-Releases = "https://github.com/javamercy/deep-research/releases"
+Homepage = "https://github.com/javamercy/delve-anything"
+Repository = "https://github.com/javamercy/delve-anything"
+Documentation = "https://github.com/javamercy/delve-anything/tree/main/docs"
+Changelog = "https://github.com/javamercy/delve-anything/blob/main/CHANGELOG.md"
+Issues = "https://github.com/javamercy/delve-anything/issues"
+Releases = "https://github.com/javamercy/delve-anything/releases"
 
 [project.scripts]
-deep-research = "deep_research.cli.app:main"
+delve-anything = "delve_anything.cli.app:main"
 
 [dependency-groups]
 dev = [
@@ -98,7 +98,7 @@ convention = "google"
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = [
     "pydantic.BaseModel",
-    "deep_research.schemas.base.BaseAppModel",
+    "delve_anything.schemas.base.BaseAppModel",
 ]
 runtime-evaluated-decorators = [
     "langchain_core.tools.tool",

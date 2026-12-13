@@ -1,9 +1,9 @@
-"""Deterministic report recovery. Spec: docs/exception-handling/spec.md §5.3-5.4, §6.5-6.6."""
+"""Deterministic report recovery."""
 
 import pytest
 from tests.builders.recovery import build_recovery_event
 
-from deep_research.fallback_report import (
+from delve_anything.fallback_report import (
     build_failure_summary_report,
     has_verified_findings,
     inject_partial_report_callout,

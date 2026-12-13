@@ -1,13 +1,12 @@
 """Task identity normalization and plan dependency validation.
 
-Spec: docs/architecture/CONTEXT.md, Pattern 02.
 Baseline: ResearchTask field validators and ResearchPlan validator.
 """
 
 import pytest
 from pydantic import ValidationError
 
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
 
 
 def _build_task(task_id: str, depends_on: list[str]) -> ResearchTask:

@@ -1,7 +1,4 @@
-"""End-to-end CLI acceptance scenarios covering subcommands, streaming, output, and exit codes.
-
-Spec: docs/cli/SPEC.md §3-§9, §11 (Scenarios C1-C12).
-"""
+"""End-to-end CLI acceptance scenarios covering subcommands, streaming, output, and exit codes."""
 
 from __future__ import annotations
 
@@ -13,29 +10,29 @@ import sys
 from typing import TYPE_CHECKING
 
 import httpx
+import pytest
 from langchain_core.messages import AIMessage
 from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import build_tool_response
 
-from deep_research.cli.app import run_cli
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
-from deep_research.schemas.researcher import (
+from delve_anything.cli.app import run_cli
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.researcher import (
     ResearchFinding,
     ResearchSection,
     ResearchSynthesisOutput,
 )
-from deep_research.schemas.scoping import (
+from delve_anything.schemas.scoping import (
     ClarificationDecision,
     ReconQueries,
     ResearchQuestion,
 )
-from deep_research.schemas.writer import ReportReview
-from deep_research.tools.supervisor import ConductResearch, ResearchComplete
+from delve_anything.schemas.writer import ReportReview
+from delve_anything.tools.supervisor import ConductResearch, ResearchComplete
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from tests.doubles.chat_model import ScriptedChatModels
     from tests.doubles.tavily import ScriptedTavilyClient
 
@@ -168,11 +165,11 @@ def _invoke_cli(
     return code, stdout.getvalue(), stderr.getvalue()
 
 
-def test_c4_config_init_show_and_path_subcommands(
+def test_config_init_show_and_path_subcommands(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Scenario C4: `config init`, `config show`, and `config path`."""
+    """`config init`, `config show`, and `config path`."""
     xdg_dir = tmp_path / "xdg"
     cwd = tmp_path / "project"
     cwd.mkdir()
@@ -182,7 +179,7 @@ def test_c4_config_init_show_and_path_subcommands(
         ["config", "init", "--model", "openai:gpt-5.4"],
         cwd=cwd,
     )
-    expected_user_config = xdg_dir / "deep-research" / "config.json"
+    expected_user_config = xdg_dir / "delve-anything" / "config.json"
     assert init_code == 0
     assert init_out == ""
     assert expected_user_config.is_file()
@@ -208,16 +205,16 @@ def test_c4_config_init_show_and_path_subcommands(
     assert "exists" in path_out
 
 
-def test_c5_doctor_reports_healthy_warnings_and_required_failures(
+def test_doctor_reports_healthy_warnings_and_required_failures(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Scenario C5: offline `doctor` diagnostics exit codes."""
+    """Offline `doctor` diagnostics exit codes."""
     xdg_dir = tmp_path / "xdg"
     cwd = tmp_path / "project"
     cwd.mkdir()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
-    (cwd / "deep-research.json").write_text(
+    (cwd / "delve-anything.json").write_text(
         json.dumps(
             {
                 "default_model": "openai:gpt-5.4",
@@ -243,13 +240,13 @@ def test_c5_doctor_reports_healthy_warnings_and_required_failures(
     assert "warning" in ok_out.lower()
 
 
-def test_c3_run_fails_fast_on_missing_primary_keys_and_warns_on_missing_fallback(
+def test_run_fails_fast_on_missing_primary_keys_and_warns_on_missing_fallback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     chat_models: ScriptedChatModels,
     tavily_client: ScriptedTavilyClient,
 ) -> None:
-    """Scenario C3: fail-fast exit 2 on primary keys, non-blocking warning on fallback keys."""
+    """Fail-fast exit 2 on primary keys, non-blocking warning on fallback keys."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cwd = tmp_path / "project"
     cwd.mkdir()
@@ -262,7 +259,7 @@ def test_c3_run_fails_fast_on_missing_primary_keys_and_warns_on_missing_fallback
     assert "OPENAI_API_KEY" in missing_err
 
     config_file = _write_scripted_config(
-        cwd / "deep-research.json",
+        cwd / "delve-anything.json",
         allow_clarification=False,
         writer_llm_config={
             "model": "scripted:writer",
@@ -282,13 +279,13 @@ def test_c3_run_fails_fast_on_missing_primary_keys_and_warns_on_missing_fallback
     assert "ANTHROPIC_API_KEY" in err
 
 
-def test_c6_question_resolution_and_config_stdin_conflict(
+def test_question_resolution_and_config_stdin_conflict(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     chat_models: ScriptedChatModels,
     tavily_client: ScriptedTavilyClient,
 ) -> None:
-    """Scenario C6: piped question, `--config -` conflict, and blank question."""
+    """Piped question, `--config -` conflict, and blank question."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cwd = tmp_path / "project"
     cwd.mkdir()
@@ -305,7 +302,7 @@ def test_c6_question_resolution_and_config_stdin_conflict(
     assert blank_code == 2
     assert "empty" in blank_err.lower()
 
-    _write_scripted_config(cwd / "deep-research.json", allow_clarification=False)
+    _write_scripted_config(cwd / "delve-anything.json", allow_clarification=False)
     _script_full_run(chat_models, tavily_client)
     piped_code, piped_out, _ = _invoke_cli(
         ["run"],
@@ -317,17 +314,17 @@ def test_c6_question_resolution_and_config_stdin_conflict(
     assert "# Rail Schedule" in piped_out
 
 
-def test_c7_clarification_prompt_and_blank_skip_on_tty(
+def test_clarification_prompt_and_blank_skip_on_tty(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     chat_models: ScriptedChatModels,
     tavily_client: ScriptedTavilyClient,
 ) -> None:
-    """Scenario C7: TTY clarification prompt + blank Enter skip resumes cleanly."""
+    """TTY clarification prompt + blank Enter skip resumes cleanly."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cwd = tmp_path / "project"
     cwd.mkdir()
-    _write_scripted_config(cwd / "deep-research.json", allow_clarification=True)
+    _write_scripted_config(cwd / "delve-anything.json", allow_clarification=True)
     clarification_model = chat_models.script(
         "clarification",
         build_tool_response(
@@ -362,17 +359,17 @@ def test_c7_clarification_prompt_and_blank_skip_on_tty(
     )
 
 
-def test_c8_c9_output_file_suppresses_stdout_and_quiet_silences_stderr(
+def test_output_file_suppresses_stdout_and_quiet_silences_stderr(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     chat_models: ScriptedChatModels,
     tavily_client: ScriptedTavilyClient,
 ) -> None:
-    """Scenarios C8 & C9: `-o` writes raw Markdown & suppresses stdout; `-q` silences stderr."""
+    """`-o` writes raw Markdown & suppresses stdout; `-q` silences stderr."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cwd = tmp_path / "project"
     cwd.mkdir()
-    _write_scripted_config(cwd / "deep-research.json", allow_clarification=False)
+    _write_scripted_config(cwd / "delve-anything.json", allow_clarification=False)
     _script_full_run(chat_models, tavily_client)
     report_path = tmp_path / "artifacts" / "final.md"
 
@@ -388,17 +385,17 @@ def test_c8_c9_output_file_suppresses_stdout_and_quiet_silences_stderr(
     assert "# Rail Schedule" in report_path.read_text(encoding="utf-8")
 
 
-def test_c10_partial_exits_zero_and_failed_writes_only_to_stderr(
+def test_partial_exits_zero_and_failed_writes_only_to_stderr(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     chat_models: ScriptedChatModels,
     tavily_client: ScriptedTavilyClient,
 ) -> None:
-    """Scenario C10: `partial` exits 0 with report; `failed` exits 1 without touching `-o`/`stdout`."""
+    """`partial` exits 0 with report; `failed` exits 1 without touching `-o`/`stdout`."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cwd = tmp_path / "project"
     cwd.mkdir()
-    _write_scripted_config(cwd / "deep-research.json", allow_clarification=False)
+    _write_scripted_config(cwd / "delve-anything.json", allow_clarification=False)
     request = httpx.Request("POST", "https://provider.example")
     outage = httpx.HTTPStatusError(
         "Service unavailable",
@@ -430,11 +427,11 @@ def test_c10_partial_exits_zero_and_failed_writes_only_to_stderr(
     assert "Research Could Not Be Completed" in failed_err
 
 
-def test_c11_eof_at_interactive_prompt_exits_130(
+def test_eof_at_interactive_prompt_exits_130(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Scenario C11: Ctrl+D / EOF at interactive prompt exits 130 cleanly."""
+    """Ctrl+D / EOF at interactive prompt exits 130 cleanly."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cwd = tmp_path / "project"
     cwd.mkdir()
@@ -451,10 +448,10 @@ def test_c11_eof_at_interactive_prompt_exits_130(
     assert "Interrupted." in err
 
 
-def test_c12_python_module_entrypoint_help_and_version() -> None:
-    """Scenario C12: `python -m deep_research --help` and `--version` succeed cleanly."""
+def test_python_module_entrypoint_help_and_version() -> None:
+    """`python -m delve_anything --help` and `--version` succeed cleanly."""
     help_proc = subprocess.run(
-        [sys.executable, "-m", "deep_research", "--help"],
+        [sys.executable, "-m", "delve_anything", "--help"],
         capture_output=True,
         text=True,
         check=False,
@@ -465,13 +462,13 @@ def test_c12_python_module_entrypoint_help_and_version() -> None:
     assert "doctor" in help_proc.stdout
 
     version_proc = subprocess.run(
-        [sys.executable, "-m", "deep_research", "--version"],
+        [sys.executable, "-m", "delve_anything", "--version"],
         capture_output=True,
         text=True,
         check=False,
     )
     assert version_proc.returncode == 0
-    assert "deep-research" in version_proc.stdout
+    assert "delve-anything" in version_proc.stdout
 
 
 def test_piped_output_is_utf8_under_legacy_code_page(tmp_path: Path) -> None:
@@ -480,7 +477,7 @@ def test_piped_output_is_utf8_under_legacy_code_page(tmp_path: Path) -> None:
     cwd.mkdir()
 
     process = subprocess.run(
-        [sys.executable, "-m", "deep_research", "config", "path"],
+        [sys.executable, "-m", "delve_anything", "config", "path"],
         cwd=cwd,
         env={**os.environ, "PYTHONIOENCODING": "cp1252", "XDG_CONFIG_HOME": str(tmp_path / "xdg")},
         capture_output=True,
@@ -497,7 +494,7 @@ def test_piped_input_is_utf8_under_legacy_code_page(tmp_path: Path) -> None:
 
     for encoding in ("utf-8", "utf-8-sig"):
         process = subprocess.run(
-            [sys.executable, "-m", "deep_research", "config", "show", "--raw", "--config", "-"],
+            [sys.executable, "-m", "delve_anything", "config", "show", "--raw", "--config", "-"],
             cwd=tmp_path,
             env={
                 **os.environ,
@@ -511,3 +508,54 @@ def test_piped_input_is_utf8_under_legacy_code_page(tmp_path: Path) -> None:
 
         assert process.returncode == 0, process.stderr
         assert json.loads(process.stdout)["default_model"] == "openai:\u015fehir"
+
+
+@pytest.mark.parametrize("output", ["folder", "note.txt/report.md"], ids=["folder", "file-parent"])
+@pytest.mark.usefixtures("chat_models")
+def test_unusable_output_path_fails_before_research_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
+) -> None:
+    """A bad `-o` path exits 2 before any model is requested, which the unscripted fixture enforces."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "note.txt").write_text("keep me", encoding="utf-8")
+    config_path = _write_scripted_config(tmp_path / "config.json")
+
+    code, out, err = _invoke_cli(
+        ["run", "Question", "--config", str(config_path), "-o", str(tmp_path / output)],
+        cwd=tmp_path,
+    )
+
+    assert code == 2
+    assert out == ""
+    assert "Cannot write the report to" in err
+    assert (tmp_path / "note.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def test_failed_save_prints_report_and_exits_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chat_models: ScriptedChatModels,
+    tavily_client: ScriptedTavilyClient,
+) -> None:
+    """A save error after research still delivers the paid-for report on stdout."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    config_path = _write_scripted_config(tmp_path / "config.json")
+    output_path = tmp_path / "report.md"
+    _script_full_run(chat_models, tavily_client)
+
+    def reject_write(*_args: object, **_kwargs: object) -> int:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr("pathlib.Path.write_text", reject_write)
+
+    code, out, err = _invoke_cli(
+        ["run", "Question", "--quiet", "--config", str(config_path), "-o", str(output_path)],
+        cwd=tmp_path,
+    )
+
+    assert code == 1
+    assert out.startswith("# Rail Schedule")
+    assert "No space left on device" in err
+    assert "Saved report" not in err

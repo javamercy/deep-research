@@ -1,7 +1,4 @@
-"""Unit tests for `UsageTracker` and stream event normalization in `cli/runner.py`.
-
-Spec: docs/cli/SPEC.md §8.1-§8.3; Scenario C8.
-"""
+"""Unit tests for `UsageTracker` and stream event normalization in `cli/runner.py`."""
 
 from __future__ import annotations
 
@@ -10,9 +7,9 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
-from deep_research.cli.runner import UsageTracker, normalize_stream_chunk
-from deep_research.schemas.recovery import RecoveryEvent
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.cli.runner import UsageTracker, normalize_stream_chunk
+from delve_anything.schemas.recovery import RecoveryEvent
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
 
 
 async def test_usage_tracker_accumulates_tokens_cache_reasoning_and_cost() -> None:

@@ -1,4 +1,4 @@
-"""Writer entry guards and grounded recovery. Spec: docs/exception-handling/spec.md §5, §6.5."""
+"""Writer entry guards and grounded recovery."""
 
 import httpx
 import pytest
@@ -9,9 +9,9 @@ from tests.builders.configuration import build_configuration
 from tests.builders.recovery import build_recovery_event
 from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
 
-from deep_research.schemas.writer import ReportReview
-from deep_research.state.writer import WriterInputState
-from deep_research.workflows.writer import build_writer_graph
+from delve_anything.schemas.writer import ReportReview
+from delve_anything.state.writer import WriterInputState
+from delve_anything.workflows.writer import build_writer_graph
 
 
 def _build_input() -> WriterInputState:

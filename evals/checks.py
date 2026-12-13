@@ -6,7 +6,7 @@ import re
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Final
 
-from deep_research.configuration import format_prompt_date
+from delve_anything.configuration import format_prompt_date
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

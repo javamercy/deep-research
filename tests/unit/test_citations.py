@@ -1,18 +1,17 @@
 """Citation extraction, auditing, and bibliography rendering.
 
-Spec: docs/architecture/decisions.html, patterns 12 and 13.
 Baseline: public citation helpers' documented syntax and ordering.
 """
 
-from deep_research.citations import (
+from delve_anything.citations import (
     extract_findings_source_ids,
     extract_source_ids,
     find_citation_issues,
     format_report_citations,
     remove_sources_sections,
 )
-from deep_research.schemas.sources import StoredSource
-from deep_research.schemas.writer import Report, ReportSection
+from delve_anything.schemas.sources import StoredSource
+from delve_anything.schemas.writer import Report, ReportSection
 
 
 def test_extraction_normalizes_and_deduplicates_only_citation_markers() -> None:

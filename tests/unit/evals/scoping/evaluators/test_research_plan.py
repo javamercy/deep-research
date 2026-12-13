@@ -6,7 +6,7 @@ Baseline: evaluate_research_plan_dependency_shape.
 import pytest
 from evals.scoping.evaluators.research_plan import evaluate_research_plan_dependency_shape
 
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
 
 
 def _build_task(task_id: str, *dependencies: str) -> ResearchTask:

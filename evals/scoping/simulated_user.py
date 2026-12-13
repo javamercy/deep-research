@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from deep_research.models import init_structured_model
+from delve_anything.models import init_structured_model
 from evals.scoping.prompts import SIMULATED_USER_SYSTEM_PROMPT, SIMULATED_USER_USER_PROMPT
 from evals.scoping.schemas import SimulatedUserReply
 
 if TYPE_CHECKING:
-    from deep_research.configuration import LLMModelConfig
+    from delve_anything.configuration import LLMModelConfig
 
 
 async def answer_clarification(

@@ -23,7 +23,7 @@ from evals.scoping.prompts import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from deep_research.configuration import LLMModelConfig
+    from delve_anything.configuration import LLMModelConfig
     from evals.types import EvalPayload, EvaluatorFunc
 
 _DECISION_ACCURACY_KEY: Final[str] = "clarification_decision_accuracy"

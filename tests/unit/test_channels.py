@@ -6,8 +6,8 @@ Baseline: ValidatedLastValue.update and from_checkpoint.
 import pytest
 from pydantic import ValidationError
 
-from deep_research.channels import ValidatedLastValue
-from deep_research.schemas.scoping import ClarificationAnswer
+from delve_anything.channels import ValidatedLastValue
+from delve_anything.schemas.scoping import ClarificationAnswer
 
 
 def test_raw_update_becomes_a_domain_object() -> None:

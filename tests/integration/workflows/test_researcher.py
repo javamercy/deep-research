@@ -1,7 +1,4 @@
-"""Researcher recovery and evidence handoff.
-
-Spec: docs/exception-handling/spec.md §3, §5.2, §6.4, §7.
-"""
+"""Researcher recovery and evidence handoff."""
 
 import httpx
 import pytest
@@ -13,15 +10,15 @@ from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from deep_research.recovery import ContractViolationError
-from deep_research.schemas.researcher import (
+from delve_anything.recovery import ContractViolationError
+from delve_anything.schemas.researcher import (
     ResearchFinding,
     ResearchSection,
     ResearchSynthesisOutput,
 )
-from deep_research.schemas.sources import ContentSummary
-from deep_research.state.researcher import ResearcherInputState
-from deep_research.workflows.researcher import build_researcher_graph
+from delve_anything.schemas.sources import ContentSummary
+from delve_anything.state.researcher import ResearcherInputState
+from delve_anything.workflows.researcher import build_researcher_graph
 
 
 def _build_input() -> ResearcherInputState:

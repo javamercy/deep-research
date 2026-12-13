@@ -12,9 +12,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, Interrupt
 from pydantic import BaseModel
 
-from deep_research.configuration import Configuration, LLMModelConfig
-from deep_research.schemas.scoping import ClarificationAnswer
-from deep_research.workflows.scoping import build_scoping_graph
+from delve_anything.configuration import Configuration, LLMModelConfig
+from delve_anything.schemas.scoping import ClarificationAnswer
+from delve_anything.workflows.scoping import build_scoping_graph
 from evals.configuration import EvalConfiguration, create_eval_config
 from evals.scoping.simulated_user import answer_clarification
 from evals.targets import add_usage_metadata, invoke_graph_node

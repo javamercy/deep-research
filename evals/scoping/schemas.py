@@ -2,7 +2,7 @@
 
 from pydantic import Field
 
-from deep_research.schemas.base import BaseAppModel
+from delve_anything.schemas.base import BaseAppModel
 
 
 class SimulatedUserReply(BaseAppModel):

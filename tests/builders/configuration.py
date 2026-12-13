@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Any, Final
 
-from deep_research.configuration import Configuration, LLMModelConfig
+from delve_anything.configuration import Configuration, LLMModelConfig
 
 _LLM_CONFIG_SUFFIX: Final = "_llm_config"
 _FIXED_DATE: Final = date(2026, 1, 15)

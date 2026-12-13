@@ -1,7 +1,4 @@
-"""Selective retries, circuit breaking, and partial/total failure handling for Tavily search.
-
-Spec: docs/exception-handling/spec.md §4.1, §4.3, §6.2.
-"""
+"""Selective retries, circuit breaking, and partial/total failure handling for Tavily search."""
 
 import asyncio
 
@@ -23,8 +20,8 @@ from tavily.errors import (
 )
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from deep_research.recovery import CircuitOpenError, collect_recovery_events
-from deep_research.search.tavily import search_tavily, search_tavily_multiple
+from delve_anything.recovery import CircuitOpenError, collect_recovery_events
+from delve_anything.search.tavily import search_tavily, search_tavily_multiple
 
 
 def _raw_hit(url: str, title: str = "Example") -> dict[str, object]:

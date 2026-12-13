@@ -12,8 +12,8 @@ from langgraph.runtime import Runtime
 from langsmith import get_current_run_tree
 from pydantic import Field
 
-from deep_research.configuration import Configuration, LLMModelConfig
-from deep_research.schemas.base import BaseAppModel
+from delve_anything.configuration import Configuration, LLMModelConfig
+from delve_anything.schemas.base import BaseAppModel
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

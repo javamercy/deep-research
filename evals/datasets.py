@@ -9,7 +9,7 @@ from uuid import uuid5
 
 from langsmith.schemas import ExampleCreate
 
-from deep_research.schemas.base import BaseAppModel
+from delve_anything.schemas.base import BaseAppModel
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

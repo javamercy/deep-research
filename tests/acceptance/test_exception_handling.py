@@ -1,4 +1,4 @@
-"""Full graph recovery scenarios. Spec: docs/exception-handling/spec.md §8, S1-S12."""
+"""Full graph recovery scenarios."""
 
 import asyncio
 
@@ -13,19 +13,19 @@ from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from deep_research.configuration import Configuration, LLMModelConfig
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
-from deep_research.schemas.researcher import (
+from delve_anything.configuration import Configuration, LLMModelConfig
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.researcher import (
     ResearchFinding,
     ResearchSection,
     ResearchSynthesisOutput,
 )
-from deep_research.schemas.scoping import ReconQueries, ResearchQuestion
-from deep_research.schemas.sources import ContentSummary
-from deep_research.schemas.writer import ReportReview
-from deep_research.state.deep_research import AgentInputState, AgentState
-from deep_research.tools.supervisor import ConductResearch, ResearchComplete
-from deep_research.workflows.deep_research import build_deep_research_graph
+from delve_anything.schemas.scoping import ReconQueries, ResearchQuestion
+from delve_anything.schemas.sources import ContentSummary
+from delve_anything.schemas.writer import ReportReview
+from delve_anything.state.deep_research import AgentInputState, AgentState
+from delve_anything.tools.supervisor import ConductResearch, ResearchComplete
+from delve_anything.workflows.deep_research import build_deep_research_graph
 
 
 def _request() -> AgentInputState:
@@ -159,7 +159,7 @@ def _assert_partial(output: AgentState, action: str) -> None:
 async def test_planning_outage_never_launches_supervision(
     chat_models: ScriptedChatModels, run_config: RunnableConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """S1. All three planning attempts fail with 503."""
+    """All three planning attempts fail with 503."""
 
     async def skip_delay(_delay: float) -> None:
         return None
@@ -184,7 +184,7 @@ async def test_planning_outage_never_launches_supervision(
 async def test_fallback_brief_keeps_full_report(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """S2. Anthropic recovers a failed OpenRouter brief."""
+    """Anthropic recovers a failed OpenRouter brief."""
     chat_models.script("research_brief", _error(503))
     chat_models.script("backup", _brief())
     configuration = build_configuration(
@@ -226,7 +226,7 @@ async def test_fallback_brief_keeps_full_report(
 async def test_auth_failure_stream_and_checkpoint_are_safe(
     chat_models: ScriptedChatModels, run_config: RunnableConfig, error: Exception
 ) -> None:
-    """S3. Invalid credentials trip the circuit once and leave an actionable chat turn."""
+    """Invalid credentials trip the circuit once and leave an actionable chat turn."""
     model = chat_models.script("research_brief", error)
     graph = build_deep_research_graph(InMemorySaver(), InMemoryStore())
     configuration = build_configuration(
@@ -266,7 +266,7 @@ async def test_auth_failure_stream_and_checkpoint_are_safe(
 async def test_parallel_internal_crash_preserves_three_siblings(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """S4. One of four researchers crashes and remains uncovered."""
+    """One of four researchers crashes and remains uncovered."""
     routes = ("north", "south", "east", "west")
     _scope(chat_models, *routes)
     chat_models.script("supervisor", _assign(*routes), build_tool_response(ResearchComplete()))
@@ -285,7 +285,7 @@ async def test_parallel_internal_crash_preserves_three_siblings(
 async def test_three_searches_survive_fourth_turn_failure(
     chat_models: ScriptedChatModels, run_config: RunnableConfig, tavily_client: ScriptedTavilyClient
 ) -> None:
-    """S5. A fourth-turn 503 salvages prior searches."""
+    """A fourth-turn 503 salvages prior searches."""
     chat_models.script("researcher", _search(), _search("times"), _search("fares"), _error(503))
     tavily_client.script(
         "times",
@@ -338,7 +338,7 @@ def _script_large_search(
 async def test_large_source_set_compacts_once(
     chat_models: ScriptedChatModels, run_config: RunnableConfig, tavily_client: ScriptedTavilyClient
 ) -> None:
-    """S6. Twenty-five sources overflow compression and survive excerpt removal."""
+    """Twenty-five sources overflow compression and survive excerpt removal."""
     _script_large_search(chat_models, tavily_client)
     compression = chat_models.script(
         "compression", _error(400, "context_length_exceeded"), _compression()
@@ -361,7 +361,7 @@ async def test_large_source_set_compacts_once(
 async def test_research_review_timeout_is_disclosed(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """S7. Research review times out after compression."""
+    """Research review times out after compression."""
     chat_models.script("research_reviewer", TimeoutError())
 
     output = await _run(run_config)
@@ -374,7 +374,7 @@ async def test_research_review_timeout_is_disclosed(
 async def test_third_wave_outage_retains_six_findings(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """S8. Wave three fails after two waves gather six findings."""
+    """Wave three fails after two waves gather six findings."""
     _scope(chat_models, "east", "west")
     chat_models.script("supervisor", _assign("east"), _assign("west"), _error(503))
     chat_models.script("researcher", _search(), _search())
@@ -390,7 +390,7 @@ async def test_third_wave_outage_retains_six_findings(
 async def test_search_quota_stops_empty_run(
     chat_models: ScriptedChatModels, run_config: RunnableConfig, tavily_client: ScriptedTavilyClient
 ) -> None:
-    """S9. Tavily 402 short-circuits sibling searches and prevents ungrounded writing."""
+    """Tavily 402 short-circuits sibling searches and prevents ungrounded writing."""
     _scope(chat_models, "east", "west")
     chat_models.script(
         "supervisor", _assign("east", "west"), build_tool_response(ResearchComplete())
@@ -413,7 +413,7 @@ async def test_search_quota_stops_empty_run(
 async def test_all_eight_findings_survive_writer_outage(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """S10. Compile all eight findings when the writing service fails."""
+    """Compile all eight findings when the writing service fails."""
     chat_models.script("compression", _compression(8))
     chat_models.script("writer", _error(503))
     reviewer = chat_models.script("report_reviewer")
@@ -429,7 +429,7 @@ async def test_all_eight_findings_survive_writer_outage(
 async def test_report_review_outage_keeps_numbered_draft(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """S11. A review 503 preserves the draft with deterministic citations."""
+    """A review 503 preserves the draft with deterministic citations."""
     chat_models.script("report_reviewer", _error(503))
 
     output = await _run(run_config)
@@ -442,7 +442,7 @@ async def test_report_review_outage_keeps_numbered_draft(
 async def test_cancellation_propagates_from_active_branch(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """S12. Caller cancellation reaches the active researcher without recovery."""
+    """Caller cancellation reaches the active researcher without recovery."""
     started = asyncio.Event()
 
     async def block() -> AIMessage:
@@ -463,7 +463,7 @@ async def test_cancellation_propagates_from_active_branch(
 async def test_supervisor_failure_finalizes_without_writer(
     chat_models: ScriptedChatModels, run_config: RunnableConfig
 ) -> None:
-    """§6.3. Failed first-wave supervision stops before writing."""
+    """Failed first-wave supervision stops before writing."""
     _scope(chat_models, "east")
     chat_models.script("supervisor", _error(503))
 

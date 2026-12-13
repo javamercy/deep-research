@@ -9,8 +9,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langsmith import EvaluationResult
 from pydantic import Field
 
-from deep_research.models import init_structured_model
-from deep_research.schemas.base import BaseAppModel
+from delve_anything.models import init_structured_model
+from delve_anything.schemas.base import BaseAppModel
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from langchain_core.language_models import LanguageModelInput
     from langchain_core.runnables import Runnable
 
-    from deep_research.configuration import LLMModelConfig
+    from delve_anything.configuration import LLMModelConfig
 
 
 class JudgeVerdict(BaseAppModel):

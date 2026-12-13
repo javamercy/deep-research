@@ -1,7 +1,4 @@
-"""Selective retries, fallback models, and session circuit breakers for LLM runnables.
-
-Spec: docs/exception-handling/spec.md §3.1, §4.1, §4.2, §4.3.
-"""
+"""Selective retries, fallback models, and session circuit breakers for LLM runnables."""
 
 import asyncio
 
@@ -11,11 +8,12 @@ import openrouter.errors as openrouter_errors
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphInterrupt
-from tests.doubles.chat_model import ScriptedChatModels
+from tests.doubles.chat_model import ScriptedChatModel, ScriptedChatModels
 
-from deep_research.configuration import LLMModelConfig
-from deep_research.models import init_model
-from deep_research.recovery import (
+from delve_anything import models
+from delve_anything.configuration import LLMModelConfig
+from delve_anything.models import init_model
+from delve_anything.recovery import (
     CircuitOpenError,
     ContractViolationError,
     collect_recovery_events,
@@ -322,3 +320,33 @@ async def test_backoff_sleep_releases_llm_concurrency_bulkhead(
 
     assert sibling_reply.text == "sibling ok"
     assert retried_reply.text == "retried ok"
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google_genai", "openrouter"])
+@pytest.mark.parametrize(
+    ("provider_kwargs", "expected"),
+    [
+        pytest.param({}, True, id="default"),
+        pytest.param({"streaming": False}, False, id="explicit-override"),
+    ],
+)
+async def test_streaming_is_on_unless_provider_kwargs_disable_it(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    provider_kwargs: dict[str, object],
+    expected: bool,
+) -> None:
+    """Streaming makes `timeout_seconds` limit silence rather than total generation time."""
+    received: list[dict[str, object]] = []
+
+    def record_model(model_id: str, **kwargs: object) -> ScriptedChatModel:
+        received.append(kwargs)
+        return ScriptedChatModel(model_id=model_id, responses=[AIMessage(content="ok")])
+
+    monkeypatch.setattr(models, "init_chat_model", record_model)
+
+    await init_model(
+        LLMModelConfig(model=f"{provider}:model", provider_kwargs=provider_kwargs)
+    ).ainvoke("Hi")
+
+    assert [kwargs["streaming"] for kwargs in received] == [expected]

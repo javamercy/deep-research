@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from re import Pattern
 
-    from deep_research.configuration import LLMModelConfig
+    from delve_anything.configuration import LLMModelConfig
     from evals.types import EvalPayload, EvaluatorFunc
 
 _SKIP_DECISION_KEY: Final[str] = "recon_queries_skip_decision"

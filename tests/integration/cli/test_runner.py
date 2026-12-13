@@ -1,7 +1,4 @@
-"""End-to-end runner integration tests with scripted models and Tavily.
-
-Spec: docs/cli/SPEC.md §4.2, §7, §8.1, §8.3; Scenarios C7, C8, C10.
-"""
+"""End-to-end runner integration tests with scripted models and Tavily."""
 
 from __future__ import annotations
 
@@ -12,20 +9,20 @@ from langchain_core.messages import AIMessage
 from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import build_tool_response
 
-from deep_research.cli.runner import RunEvent, run_research_session
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
-from deep_research.schemas.researcher import (
+from delve_anything.cli.runner import RunEvent, run_research_session
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.researcher import (
     ResearchFinding,
     ResearchSection,
     ResearchSynthesisOutput,
 )
-from deep_research.schemas.scoping import (
+from delve_anything.schemas.scoping import (
     ClarificationDecision,
     ReconQueries,
     ResearchQuestion,
 )
-from deep_research.schemas.writer import ReportReview
-from deep_research.tools.supervisor import ConductResearch, ResearchComplete
+from delve_anything.schemas.writer import ReportReview
+from delve_anything.tools.supervisor import ConductResearch, ResearchComplete
 
 if TYPE_CHECKING:
     from tests.doubles.chat_model import ScriptedChatModels

@@ -3,7 +3,7 @@
 Baseline: ResearchFinding, ResearchFindingUpdate, ResearchSection and CompressedResearch.
 """
 
-from deep_research.schemas.researcher import (
+from delve_anything.schemas.researcher import (
     CompressedResearch,
     ResearchFinding,
     ResearchFindingUpdate,

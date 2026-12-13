@@ -1,17 +1,15 @@
-"""Unit tests for Rich progress rendering, logging hygiene, and report delivery.
-
-Spec: docs/cli/SPEC.md §3.3, §3.4, §8.2-§8.4, §9; Scenarios C8, C9, C10.
-"""
+"""Unit tests for Rich progress rendering, logging hygiene, and report delivery."""
 
 from __future__ import annotations
 
 import io
 import logging
+import warnings
 from typing import TYPE_CHECKING
 
 from rich.console import Console
 
-from deep_research.cli.rendering import (
+from delve_anything.cli.rendering import (
     ProgressDisplay,
     configure_cli_logging,
     deliver_report,
@@ -22,9 +20,9 @@ from deep_research.cli.rendering import (
     render_error,
     render_telemetry_summary,
 )
-from deep_research.cli.runner import RunEvent, RunOutcome, UsageSummary
-from deep_research.cli.settings import DiagnosticCheck, DiagnosticReport, DiscoveredPath
-from deep_research.schemas.recovery import RecoveryEvent, RunStatus
+from delve_anything.cli.runner import RunEvent, RunOutcome, UsageSummary
+from delve_anything.cli.settings import DiagnosticCheck, DiagnosticReport, DiscoveredPath
+from delve_anything.schemas.recovery import RecoveryEvent, RunStatus
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -68,7 +66,7 @@ def test_configure_cli_logging_silences_non_critical_by_default_and_routes_verbo
 ):
     stderr_buffer = io.StringIO()
     stderr_console = _build_console(stderr_buffer, is_terminal=False)
-    app_logger = logging.getLogger("deep_research.cli.test_probe")
+    app_logger = logging.getLogger("delve_anything.cli.test_probe")
 
     configure_cli_logging(verbose=False, stderr_console=stderr_console)
     app_logger.warning("should stay silent")
@@ -80,6 +78,27 @@ def test_configure_cli_logging_silences_non_critical_by_default_and_routes_verbo
 
     # Restore silent root logging after test.
     configure_cli_logging(verbose=False, stderr_console=stderr_console)
+
+
+def test_library_warnings_are_shown_only_in_verbose_mode() -> None:
+    stderr_buffer = io.StringIO()
+    stderr_console = _build_console(stderr_buffer, is_terminal=False)
+
+    try:
+        with warnings.catch_warnings(record=True) as shown_directly:
+            # Earlier CLI tests may have left capturing on with a stale hook.
+            logging.captureWarnings(False)
+            configure_cli_logging(verbose=False, stderr_console=stderr_console)
+            warnings.warn("library noise", stacklevel=1)
+            assert shown_directly == []
+            assert "library noise" not in stderr_buffer.getvalue()
+
+            configure_cli_logging(verbose=True, stderr_console=stderr_console)
+            warnings.warn("useful detail", stacklevel=1)
+            assert "useful detail" in stderr_buffer.getvalue()
+    finally:
+        logging.captureWarnings(False)
+        configure_cli_logging(verbose=False, stderr_console=stderr_console)
 
 
 def test_progress_display_filters_verbose_and_quiet_modes() -> None:
@@ -294,14 +313,14 @@ def test_render_config_and_diagnostic_views_write_clean_output(tmp_path: Path) -
     paths = (
         DiscoveredPath(
             label="Project config",
-            path=tmp_path / "deep-research.json",
+            path=tmp_path / "delve-anything.json",
             exists=True,
             kind="config",
         ),
         DiscoveredPath(label="Project .env", path=tmp_path / ".env", exists=False, kind="env"),
     )
     render_config_paths(paths, stdout_console=_build_console(paths_buf, is_terminal=False))
-    assert "deep-research.json" in paths_buf.getvalue()
+    assert "delve-anything.json" in paths_buf.getvalue()
     assert ".env" in paths_buf.getvalue()
 
     doctor_buf = io.StringIO()

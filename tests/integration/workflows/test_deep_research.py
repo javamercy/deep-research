@@ -1,6 +1,5 @@
 """Conversation and evidence handoff across the compiled deep research workflow.
 
-Spec: docs/cli/SPEC.md §4.2 and §7.
 Baseline: the conversation and stage handoffs documented by `AgentState`.
 """
 
@@ -15,26 +14,26 @@ from langgraph.types import Command
 from tests.builders.configuration import build_configuration
 from tests.doubles.chat_model import build_tool_response
 
-from deep_research.schemas.research_plan import ResearchPlan, ResearchTask
-from deep_research.schemas.researcher import (
+from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask
+from delve_anything.schemas.researcher import (
     ResearchFinding,
     ResearchSection,
     ResearchSynthesisOutput,
 )
-from deep_research.schemas.scoping import (
+from delve_anything.schemas.scoping import (
     ClarificationAnswer,
     ClarificationDecision,
     ReconQueries,
     ResearchQuestion,
 )
-from deep_research.schemas.writer import ReportReview
-from deep_research.tools.supervisor import (
+from delve_anything.schemas.writer import ReportReview
+from delve_anything.tools.supervisor import (
     ConductResearch,
     ResearchComplete,
     UpdateResearchPlan,
     UpdateResearchTask,
 )
-from deep_research.workflows.deep_research import build_deep_research_graph
+from delve_anything.workflows.deep_research import build_deep_research_graph
 
 if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig

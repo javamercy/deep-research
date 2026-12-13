@@ -15,10 +15,10 @@ Authority runs one way: **specification → test → code.**
 
 Use the first of these that answers the question:
 
-1. **Specs:** written specs in `docs/` (e.g. `docs/cli/SPEC.md`, `docs/exception-handling/spec.md`) and what the user asks for in this conversation.
+1. **Specs:** the behavior documented in `docs/` (e.g. `docs/cli.md`, `docs/configuration.md`) and what the user asks for in this conversation.
 2. **Existing code behavior**, where no spec covers it: what the code did *before* your change, together with its public docstrings, `Field` descriptions, and schema constraints.
 
-An implementation plan (`plan.md`) says how to build something. It does not override a spec.
+An implementation plan says how to build something. It does not override a spec.
 
 Existing behavior is a baseline that protects working features from regressions. It has limits:
 
@@ -90,9 +90,9 @@ tests/
 
 | Level | Use for | Location |
 | --- | --- | --- |
-| **Unit** | Pure logic: `plan_updates`, `citations`, `formatting`, `markdown`, schema validators, deterministic `evals/` checks | Mirrors the source: `src/deep_research/plan_updates.py` → `tests/unit/test_plan_updates.py`; `schemas/writer.py` → `tests/unit/schemas/test_writer.py`; `evals/checks.py` → `tests/unit/evals/test_checks.py` |
+| **Unit** | Pure logic: `plan_updates`, `citations`, `formatting`, `markdown`, schema validators, deterministic `evals/` checks | Mirrors the source: `src/delve_anything/plan_updates.py` → `tests/unit/test_plan_updates.py`; `schemas/writer.py` → `tests/unit/schemas/test_writer.py`; `evals/checks.py` → `tests/unit/evals/test_checks.py` |
 | **Integration** | Node behavior, routing, interrupts, state handoff, tool and store interaction | `tests/integration/workflows/test_<workflow>.py`, `tests/integration/tools/test_<tool>.py` |
-| **Acceptance** | Scenarios written in a spec, end to end | `tests/acceptance/test_<feature>.py`, with the scenario ID in the test docstring (e.g. `S7`) |
+| **Acceptance** | Scenarios written in a spec, end to end | `tests/acceptance/test_<feature>.py`, with the scenario described in the test docstring |
 
 Choose the **lowest level that can observe the behavior**. Most tests are unit tests. Do not repeat at a higher level what a lower one already proves. Create a directory when its first test needs it, and do not add `__init__.py` files.
 
@@ -129,7 +129,7 @@ Everything this project owns runs for real: nodes, retries, parsing, validation,
 - **Arrange, act, assert**, separated by blank lines, with one act. No `if`, `try`, or loops over cases in a test body.
 - **`pytest.mark.parametrize` with `pytest.param(..., id="...")`** for several cases of one rule, so each case reports separately.
 - **`pytest.raises(SpecificError, match=...)`**, with only the raising call inside the block. Match text only when callers depend on it.
-- **Cite the source** in the module docstring (`Spec: docs/cli/SPEC.md §4.2.`, or `Baseline: existing behavior of apply_plan_update.` when no spec covers it), so a failing test leads straight to the rule.
+- **Cite the source** in the module docstring (`Spec: docs/cli.md, Exit codes.`, or `Baseline: existing behavior of apply_plan_update.` when no spec covers it), so a failing test leads straight to the rule.
 - **Show what matters.** Values that drive the result appear in the test body; builders hide the rest. Share a fixture through `conftest.py` only when a second file needs it.
 - **Independent tests**: any order, no shared mutable state, no real `sleep`.
 

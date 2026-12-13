@@ -73,7 +73,7 @@ schemas/
 
 ### Imports
 
-- Always **absolute, full module path**: `from deep_research.schemas.scoping import ResearchQuestion`.
+- Always **absolute, full module path**: `from delve_anything.schemas.scoping import ResearchQuestion`.
 - Package `__init__.py` files stay empty (a module docstring is fine). No re-export layers, no `__all__` facades.
 - Never import private (`_name`) symbols across modules.
 - Type-only imports go under `TYPE_CHECKING` as ruff's `TC` rules require. Keep annotations evaluated at runtime (`@tool` parameters such as `ToolRuntime`, and LangGraph node signatures inspected by `get_type_hints()` such as `RunnableConfig`, `Runtime`, and `Command`) as runtime imports rather than hiding them behind `from __future__ import annotations` + `TYPE_CHECKING`.

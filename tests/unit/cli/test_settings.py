@@ -1,7 +1,4 @@
-"""Layered `.env`, JSON configuration resolution, `config init`, and credential diagnostics.
-
-Spec: docs/cli/SPEC.md §3.3, §3.4, §5, §6.2-§6.4; Scenarios C2, C3, C4, C5.
-"""
+"""Layered `.env`, JSON configuration resolution, `config init`, and credential diagnostics."""
 
 from __future__ import annotations
 
@@ -11,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from deep_research.cli.settings import (
+from delve_anything.cli.settings import (
     CliUsageError,
     build_init_config_json,
     diagnose_configuration,
@@ -23,7 +20,7 @@ from deep_research.cli.settings import (
     resolve_user_config_dir,
     write_init_config_file,
 )
-from deep_research.configuration import Configuration, LLMModelConfig
+from delve_anything.configuration import Configuration, LLMModelConfig
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,7 +48,7 @@ def test_resolve_user_config_dir_prefers_xdg_config_home(tmp_path: Path) -> None
         home=tmp_path / "home",
     )
 
-    assert resolved == xdg_dir / "deep-research"
+    assert resolved == xdg_dir / "delve-anything"
 
 
 @pytest.mark.parametrize(
@@ -69,12 +66,12 @@ def test_resolve_user_config_dir_falls_back_to_dot_config(
 
     resolved = resolve_user_config_dir(env=env_map, home=fake_home)
 
-    assert resolved == fake_home / ".config" / "deep-research"
+    assert resolved == fake_home / ".config" / "delve-anything"
 
 
 def test_discover_config_paths_orders_by_precedence_and_tracks_existence(tmp_path: Path) -> None:
     cwd = tmp_path / "project"
-    user_dir = tmp_path / "xdg" / "deep-research"
+    user_dir = tmp_path / "xdg" / "delve-anything"
     cwd.mkdir()
     user_dir.mkdir(parents=True)
     explicit_config = tmp_path / "override.json"
@@ -93,7 +90,7 @@ def test_discover_config_paths_orders_by_precedence_and_tracks_existence(tmp_pat
     env_paths = [entry for entry in paths if entry.kind == "env"]
     assert [(entry.path, entry.exists) for entry in config_paths] == [
         (explicit_config, True),
-        (cwd / "deep-research.json", False),
+        (cwd / "delve-anything.json", False),
         (user_dir / "config.json", False),
     ]
     assert [(entry.path, entry.exists) for entry in env_paths] == [
@@ -108,7 +105,7 @@ def test_load_layered_env_applies_shell_then_explicit_then_cwd_then_user(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cwd = tmp_path / "project"
-    user_dir = tmp_path / "xdg" / "deep-research"
+    user_dir = tmp_path / "xdg" / "delve-anything"
     cwd.mkdir()
     user_dir.mkdir(parents=True)
     explicit_env = tmp_path / "explicit.env"
@@ -154,12 +151,12 @@ def test_load_configuration_merges_layers_with_whole_role_replacement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cwd = tmp_path / "project"
-    user_dir = tmp_path / "xdg" / "deep-research"
+    user_dir = tmp_path / "xdg" / "delve-anything"
     cwd.mkdir()
     user_dir.mkdir(parents=True)
     explicit_config = tmp_path / "override.json"
 
-    monkeypatch.setenv("DEEP_RESEARCH_MAX_ADDED_PLAN_TASKS", "4")
+    monkeypatch.setenv("DELVE_ANYTHING_MAX_ADDED_PLAN_TASKS", "4")
     (user_dir / "config.json").write_text(
         json.dumps(
             {
@@ -174,7 +171,7 @@ def test_load_configuration_merges_layers_with_whole_role_replacement(
         ),
         encoding="utf-8",
     )
-    (cwd / "deep-research.json").write_text(
+    (cwd / "delve-anything.json").write_text(
         json.dumps(
             {
                 "max_supervisor_iterations": 4,
@@ -206,10 +203,10 @@ def test_load_configuration_merges_layers_with_whole_role_replacement(
 
 def test_load_configuration_model_override_replaces_all_eleven_roles(tmp_path: Path) -> None:
     cwd = tmp_path / "project"
-    user_dir = tmp_path / "xdg" / "deep-research"
+    user_dir = tmp_path / "xdg" / "delve-anything"
     cwd.mkdir()
     user_dir.mkdir(parents=True)
-    (cwd / "deep-research.json").write_text(
+    (cwd / "delve-anything.json").write_text(
         json.dumps(
             {
                 "writer_llm_config": {
@@ -418,7 +415,7 @@ def test_diagnose_configuration_warns_when_langsmith_tracing_enabled_without_key
 
 
 def test_load_configuration_accepts_json_file_with_byte_order_mark(tmp_path: Path) -> None:
-    (tmp_path / "deep-research.json").write_text(
+    (tmp_path / "delve-anything.json").write_text(
         '{"max_supervisor_iterations": 2}', encoding="utf-8-sig"
     )
 

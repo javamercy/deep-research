@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           wheel=$(echo dist/*.whl)
-          uvx --from "$wheel" deep-research --version
-          uvx --from "$wheel" deep-research config init -o smoke.json
+          uvx --from "$wheel" delve-anything --version
+          uvx --from "$wheel" delve-anything config init -o smoke.json
           TAVILY_API_KEY=dummy OPENROUTER_API_KEY=dummy \
-            uvx --from "$wheel" deep-research doctor --config smoke.json
+            uvx --from "$wheel" delve-anything doctor --config smoke.json
