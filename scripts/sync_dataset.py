@@ -29,7 +29,7 @@ def main() -> None:
 
     load_dotenv()
     dataset_name = str(args.dataset)
-    synced_dataset = sync_dataset_spec(Client(), _DATASETS[dataset_name])
+    synced_dataset, _ = sync_dataset_spec(Client(), _DATASETS[dataset_name])
     print(f"Synced dataset '{synced_dataset.name}'.")
 
 
