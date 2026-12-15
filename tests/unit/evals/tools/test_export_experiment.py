@@ -379,3 +379,34 @@ def test_evaluator_errors_are_kept_counted_and_reported() -> None:
     assert records[-1]["feedback_means"]["coverage"] == {"n": 1, "mean": 1.0}
     assert any("1 evaluator error(s)" in w and "run-b" in w for w in check.warnings)
     assert check.exit_code(allow_partial=False) == EXIT_INCOMPLETE
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        pytest.param({"total_cost_usd": 0.5}, 0.5, id="made-without-policy"),
+        pytest.param({"total_cost_usd": 0.5, "retry_cost_usd": 0.0}, 0.5, id="no-retry"),
+        pytest.param({"total_cost_usd": 0.5, "retry_cost_usd": 0.2}, 0.7, id="retried"),
+        pytest.param({"total_cost_usd": 0.5, "retry_cost_usd": None}, None, id="retry-unknown"),
+        pytest.param({"total_cost_usd": None, "retry_cost_usd": 0.2}, None, id="final-unknown"),
+    ],
+)
+def test_run_cost_includes_retried_attempts(record: dict[str, Any], expected: float | None) -> None:
+    assert ex.run_cost_usd(record) == expected
+
+
+def test_export_keeps_retry_cost_per_run() -> None:
+    run = _run("r1", "e1")
+    run["outputs"]["retry_cost_usd"] = 0.25
+    _, records, _ = _build(
+        _fetched(
+            dataset_examples=[{"id": "e1", "inputs": {}}],
+            examples_with_runs=[{"id": "e1", "runs": [run]}],
+            run_feedback=[],
+        )
+    )
+
+    run_record = next(r for r in records if r["record"] == "run")
+    summary = next(r for r in records if r["record"] == "summary")
+    assert run_record["retry_cost_usd"] == 0.25
+    assert summary["agent_cost_usd"] == 0.75

@@ -5,6 +5,7 @@ Spec: docs/evals/APPROACH.md §7 (Failed runs).
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from datetime import UTC, datetime
 from typing import Any
@@ -211,6 +212,9 @@ async def test_target_wrapper_retries_at_most_once_and_returns_error_output() ->
     assert outputs["error"]["category"] == "provider_5xx"
     assert outputs["error"]["is_environment"] is True
     assert len(outputs["retries"]) == 1
+    # The attempt raised, so its cost is unknown, and the ledger must say so.
+    assert outputs["retries"][0]["cost_usd"] is None
+    assert outputs["retry_cost_usd"] is None
 
 
 async def test_target_wrapper_retries_caught_transient_error_in_outputs() -> None:
@@ -237,6 +241,9 @@ async def test_target_wrapper_retries_caught_transient_error_in_outputs() -> Non
     assert outputs["error"] is None
     assert outputs["final_report"] == "recovered"
     assert len(outputs["retries"]) == 1
+    assert outputs["retries"][0]["cost_usd"] == 0.05
+    assert outputs["total_cost_usd"] == 0.10
+    assert outputs["retry_cost_usd"] == 0.05
     assert guard.spent_usd == pytest.approx(0.15)
 
 
@@ -256,6 +263,7 @@ async def test_target_wrapper_does_not_retry_non_transient_errors() -> None:
     assert outputs["error"]["type"] == "ValueError"
     assert outputs["error"]["is_environment"] is False
     assert outputs["retries"] == []
+    assert outputs["retry_cost_usd"] == 0.0
 
 
 async def test_target_wrapper_stops_when_budget_guard_is_exceeded() -> None:
@@ -277,6 +285,57 @@ async def test_target_wrapper_stops_when_budget_guard_is_exceeded() -> None:
     assert second["error"]["category"] == "budget_exceeded"
     assert second["error"]["is_environment"] is True
     assert second["error"]["is_transient"] is False
+
+
+async def test_target_wrapper_reservation_stops_concurrent_runs_from_overshooting() -> None:
+    started = 0
+    release = asyncio.Event()
+
+    async def slow_target(_inputs: dict[str, Any]) -> dict[str, Any]:
+        nonlocal started
+        started += 1
+        await release.wait()
+        return {"error": None, "total_cost_usd": 0.50}
+
+    guard = BudgetGuard(max_budget_usd=1.0, reserve_per_run_usd=0.50)
+    wrapped = wrap_target_with_failure_policy(slow_target, budget_guard=guard)
+
+    tasks = [asyncio.create_task(wrapped({"task_id": f"t{i}"})) for i in range(3)]
+    await asyncio.sleep(0)
+    release.set()
+    results = await asyncio.gather(*tasks)
+
+    # Without reservations all 3 would start while spend is still $0 and end at $1.50.
+    assert started == 2
+    assert guard.spent_usd == pytest.approx(1.0)
+    assert [r["error"] is None for r in results].count(True) == 2
+    skipped = [r for r in results if r["error"] is not None]
+    assert len(skipped) == 1
+    assert skipped[0]["error"]["category"] == "budget_exceeded"
+
+
+async def test_target_wrapper_skips_retry_that_does_not_fit_budget_and_keeps_original_error() -> (
+    None
+):
+    attempts = 0
+
+    async def transient_failure(_inputs: dict[str, Any]) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        return {
+            "error": describe_run_error(_http_status_error(503, "down")),
+            "total_cost_usd": 0.60,
+        }
+
+    guard = BudgetGuard(max_budget_usd=1.0, reserve_per_run_usd=0.50)
+    wrapped = wrap_target_with_failure_policy(transient_failure, budget_guard=guard)
+
+    outputs = await wrapped({"task_id": "t1"})
+
+    assert attempts == 1
+    assert outputs["error"]["category"] == "provider_5xx"
+    assert outputs["retries"] == []
+    assert guard.reserved_usd == 0.0
 
 
 async def test_evaluator_wrapper_scores_zero_on_failed_run_without_calling_inner() -> None:
@@ -388,6 +447,48 @@ def test_wrapped_evaluator_keeps_name_and_run_example_signature() -> None:
 
     assert wrapped.__name__ == "_has_report"
     assert list(inspect.signature(wrapped).parameters) == ["run", "example"]
+
+
+def _assertion_scores(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """One score per assertion; the keys differ per example."""
+    return [
+        {"key": item["key"], "score": int(item["key"] in outputs.get("final_report", ""))}
+        for item in reference_outputs["assertions"]
+    ]
+
+
+def _assertion_keys(example: schemas.Example | None) -> list[str]:
+    assertions = ((example.outputs if example else None) or {}).get("assertions", [])
+    return [item["key"] for item in assertions]
+
+
+async def test_failed_run_gets_zero_under_each_example_assertion_key() -> None:
+    wrapped = run_evaluator(
+        wrap_evaluator_for_failed_runs(_assertion_scores, feedback_keys=_assertion_keys)
+    )
+    example = _make_example(
+        outputs={"assertions": [{"key": "must_cite_source"}, {"key": "must_name_deadline"}]}
+    )
+
+    result = await wrapped.aevaluate_run(_make_run(outputs=None, error="RuntimeError"), example)
+
+    assert isinstance(result, dict)
+    assert [(r.key, r.score) for r in result["results"]] == [
+        ("must_cite_source", 0),
+        ("must_name_deadline", 0),
+    ]
+
+
+async def test_per_example_keys_fall_back_to_default_when_example_has_none() -> None:
+    wrapped = wrap_evaluator_for_failed_runs(_has_report, feedback_keys=_assertion_keys)
+
+    result = await wrapped(_make_run(outputs=None, error="RuntimeError"), _make_example())
+
+    assert isinstance(result, EvaluationResult)
+    assert result.key == "has_report"
+    assert result.score == 0
 
 
 def test_error_rate_summary_evaluator_counts_all_and_environment_failures() -> None:

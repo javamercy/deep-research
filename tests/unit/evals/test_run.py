@@ -326,3 +326,67 @@ async def test_runner_attaches_error_rate_summary_and_wraps_evaluators_for_faile
     assert score.score == 0
     assert score.extra["failed_run"] is True
     assert score.extra["is_environment_error"] is True
+
+
+async def test_runner_estimates_from_matching_exports_and_reserves_mean_cost(
+    tmp_path: Path,
+    repo: Path,
+    evaluate_calls: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from evals.budget import BudgetGuard
+    from evals.metadata import configuration_hash
+    from evals.tools._common import write_jsonl_if_changed
+    from evals.tools.export_experiment import FetchedExperiment, build_export
+
+    from delve_anything.configuration import Configuration
+
+    configuration = Configuration(as_of=date(2026, 12, 15))
+    exports_dir = tmp_path / "exports"
+
+    def write_export(name: str, cost: float, config_hash: str | None) -> None:
+        run = {
+            "id": f"run-{name}",
+            "reference_example_id": f"ex-{name}",
+            "status": "SUCCESS",
+            "start_time": "2026-12-15T10:00:00",
+            "outputs": {"error": None, "total_cost_usd": cost},
+        }
+        fetched = FetchedExperiment(
+            experiment={
+                "id": name,
+                "name": name,
+                "dataset_id": "ds",
+                "start_time": "2026-12-15T09:00:00+00:00",
+                "end_time": None,
+                "metadata": {"suite": "e2e", "configuration_hash": config_hash},
+            },
+            dataset_examples=[{"id": run["reference_example_id"], "inputs": {}}],
+            examples_with_runs=[{"id": run["reference_example_id"], "runs": [run]}],
+        )
+        header, records, _ = build_export(fetched, exported_at="t", ls_version="0.16.12")
+        write_jsonl_if_changed(exports_dir / f"{name}.jsonl", header=header, records=records)
+
+    write_export("e2e-baseline-v1", 0.30, configuration_hash(configuration))
+    write_export("e2e-smoke-v1", 0.05, "other-config")
+
+    guards: list[dict[str, Any]] = []
+
+    def capture_guard(**kwargs: Any) -> BudgetGuard:
+        guards.append(kwargs)
+        return BudgetGuard(**kwargs)
+
+    monkeypatch.setattr(runner, "BudgetGuard", capture_guard)
+    spec = _spec(tmp_path, LOCAL, []).model_copy(
+        update={"configuration": configuration, "max_budget_usd": 6.0}
+    )
+
+    code = await runner.run_suite(  # type: ignore[arg-type]
+        _Client(remote=LOCAL), spec, kind="baseline", repo=repo, exports_dir=exports_dir
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "from 1 exported run(s) with this configuration" in out
+    assert guards == [{"max_budget_usd": 6.0, "reserve_per_run_usd": 0.3}]

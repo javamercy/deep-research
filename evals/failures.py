@@ -15,7 +15,7 @@ must not be set for failed-run 0 scores.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 from langsmith.evaluation import EvaluationResult, EvaluationResults, run_evaluator
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from evals.types import EvalPayload, EvaluatorFunc, TargetFunc
 
 logger: logging.Logger = logging.getLogger(__name__)
+
+# Feedback keys a failed run gets, worked out from its example (e.g. one per assertion).
+type FeedbackKeysForExample = Callable[[schemas.Example | None], Sequence[str]]
 
 MAX_TRANSIENT_RETRIES: Final[int] = 1
 _TRANSIENT_CATEGORIES: Final[frozenset[str]] = frozenset(
@@ -253,6 +256,14 @@ def _numeric_cost(outputs: Mapping[str, Any]) -> float | None:
     return None
 
 
+def _retry_cost(retry_log: Sequence[Mapping[str, Any]]) -> float | None:
+    """Agent cost of the attempts that were retried; `None` when any is unknown."""
+    costs = [entry.get("cost_usd") for entry in retry_log]
+    if any(cost is None for cost in costs):
+        return None
+    return round(sum(float(cost) for cost in costs if cost is not None), 6)
+
+
 def wrap_target_with_failure_policy(
     target: TargetFunc,
     *,
@@ -264,6 +275,12 @@ def wrap_target_with_failure_policy(
     Retries at most `max_transient_retries` time(s), only for transient provider
     errors, and logs every retry. Uncaught target exceptions after retries are
     returned as structured error outputs so the run is scored 0 instead of dropped.
+
+    Every attempt first reserves budget on `budget_guard`; when the reservation
+    would pass the cap, the attempt does not start. The outputs carry `retries`
+    (one entry per retried attempt, with its `cost_usd`) and `retry_cost_usd`,
+    their summed cost (`None` when any is unknown), so the spend ledger counts
+    every attempt and not only the last one in `total_cost_usd`.
     """
     if max_transient_retries < 0:
         msg = f"max_transient_retries must be >= 0, got {max_transient_retries!r}."
@@ -273,83 +290,67 @@ def wrap_target_with_failure_policy(
         retry_log: list[dict[str, Any]] = []
         task_label = str(inputs.get("task_id") or inputs.get("id") or "example")
 
+        def finish(outputs: EvalPayload) -> EvalPayload:
+            outputs["retries"] = retry_log
+            outputs["retry_cost_usd"] = _retry_cost(retry_log)
+            return outputs
+
         for attempt in range(1, max_transient_retries + 2):
-            if budget_guard is not None and budget_guard.is_exceeded:
+            if budget_guard is not None and not budget_guard.try_reserve():
                 exc = BudgetExceededError(
-                    f"Budget cap ${budget_guard.max_budget_usd:.4f} reached "
-                    f"(spent ${budget_guard.spent_usd:.4f}); skipping {task_label}."
+                    f"Budget cap ${budget_guard.max_budget_usd:.4f} would be passed "
+                    f"(spent ${budget_guard.spent_usd:.4f}, "
+                    f"${budget_guard.reserved_usd:.4f} reserved for runs in flight); "
+                    f"skipping {task_label}."
                 )
                 logger.warning("%s", exc)
-                return {"error": describe_run_error(exc), "retries": retry_log}
+                return finish({"error": describe_run_error(exc)})
 
+            cost: float | None = None
             try:
                 raw_outputs = await target(inputs)
             except Exception as exc:
-                error = describe_run_error(exc)
-                can_retry = (
-                    error["is_transient"]
-                    and attempt <= max_transient_retries
-                    and (budget_guard is None or not budget_guard.is_exceeded)
-                )
-                if can_retry:
-                    retry_entry = {
-                        "attempt": attempt,
-                        "error_type": error["type"],
-                        "category": error["category"],
-                        "message": error["message"],
-                    }
-                    retry_log.append(retry_entry)
-                    logger.warning(
-                        "Retrying %s after transient provider error (attempt %d/%d): %s [%s] %s",
-                        task_label,
-                        attempt,
-                        max_transient_retries + 1,
-                        error["type"],
-                        error["category"],
-                        error["message"],
-                    )
-                    continue
-                return {"error": error, "retries": retry_log}
-
-            outputs: EvalPayload = dict(raw_outputs)
-            if budget_guard is not None:
-                budget_guard.record_spend(_numeric_cost(outputs))
+                outputs: EvalPayload = {"error": describe_run_error(exc)}
+            else:
+                outputs = dict(raw_outputs)
+                cost = _numeric_cost(outputs)
+            finally:
+                if budget_guard is not None:
+                    budget_guard.settle(cost)
 
             error = extract_run_error(outputs=outputs)
             if error is None:
-                outputs["retries"] = retry_log
-                return outputs
-
+                return finish(outputs)
             outputs["error"] = error
+
             can_retry = (
                 error["is_transient"]
                 and attempt <= max_transient_retries
-                and (budget_guard is None or not budget_guard.is_exceeded)
+                and (budget_guard is None or budget_guard.can_start())
             )
-            if can_retry:
-                retry_entry = {
+            if not can_retry:
+                return finish(outputs)
+            retry_log.append(
+                {
                     "attempt": attempt,
                     "error_type": error["type"],
                     "category": error["category"],
                     "message": error["message"],
+                    "cost_usd": cost,
                 }
-                retry_log.append(retry_entry)
-                logger.warning(
-                    "Retrying %s after transient provider error (attempt %d/%d): %s [%s] %s",
-                    task_label,
-                    attempt,
-                    max_transient_retries + 1,
-                    error["type"],
-                    error["category"],
-                    error["message"],
-                )
-                continue
-
-            outputs["retries"] = retry_log
-            return outputs
+            )
+            logger.warning(
+                "Retrying %s after transient provider error (attempt %d/%d): %s [%s] %s",
+                task_label,
+                attempt,
+                max_transient_retries + 1,
+                error["type"],
+                error["category"],
+                error["message"],
+            )
 
         # Unreachable because the loop returns on the final attempt; keeps static typing total.
-        return {"error": describe_failed_run_status(()), "retries": retry_log}
+        return finish({"error": describe_failed_run_status(())})
 
     return guarded_target
 
@@ -376,20 +377,31 @@ def _zero_score_for_failed_run(key: str, error: Mapping[str, Any]) -> Evaluation
 def wrap_evaluator_for_failed_runs(
     evaluator: EvaluatorFunc,
     *,
-    feedback_keys: Sequence[str] | None = None,
+    feedback_keys: Sequence[str] | FeedbackKeysForExample | None = None,
 ) -> EvaluatorFunc:
     """Wrap an evaluator so crashed or errored runs always score 0 and are tagged.
 
     Healthy runs are forwarded to `evaluator` unchanged. Failed runs never invoke
     `evaluator` (avoiding wasted judge calls or KeyErrors) and emit `score=0`
     tagged with `error_type`, `error_category`, and `is_environment_error`.
+
+    Args:
+        evaluator: The evaluator to guard.
+        feedback_keys: The keys a failed run gets a 0 under, so it lands in the
+            same columns a healthy run fills. A sequence for fixed keys, or a
+            function of the example for keys that differ per example (one per
+            assertion in its reference outputs). Default: the keys LangSmith reads
+            from the evaluator's code, else its name.
     """
     inner = run_evaluator(evaluator)
-    resolved_keys = (
-        tuple(feedback_keys)
-        if feedback_keys
-        else tuple(inner.feedback_keys) or (getattr(evaluator, "__name__", "evaluation"),)
-    )
+    default_keys = tuple(inner.feedback_keys) or (getattr(evaluator, "__name__", "evaluation"),)
+
+    def keys_for(example: schemas.Example | None) -> tuple[str, ...]:
+        if feedback_keys is None:
+            return default_keys
+        if callable(feedback_keys):
+            return tuple(feedback_keys(example)) or default_keys
+        return tuple(feedback_keys) or default_keys
 
     async def guarded_evaluator(
         run: schemas.Run,
@@ -400,7 +412,7 @@ def wrap_evaluator_for_failed_runs(
             outputs=getattr(run, "outputs", None),
         )
         if error is not None:
-            results = [_zero_score_for_failed_run(key, error) for key in resolved_keys]
+            results = [_zero_score_for_failed_run(key, error) for key in keys_for(example)]
             if len(results) == 1:
                 return results[0]
             return EvaluationResults(results=results)

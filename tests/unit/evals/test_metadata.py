@@ -6,6 +6,7 @@ Baseline: APPROACH §7 metadata list; keys read by evals.tools.export_experiment
 from __future__ import annotations
 
 import subprocess
+from datetime import date
 from typing import TYPE_CHECKING
 
 from evals import metadata as md
@@ -112,6 +113,7 @@ def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
     assert meta["dataset_version"] == "v0"
     assert meta["dataset_splits"] is None
     assert meta["provider_pinned"] is True
+    assert meta["configuration_hash"] == md.configuration_hash(Configuration())
     assert meta["judge"] is None
     assert meta["models"] == sorted({node["model"] for node in meta["agent_llm"].values()})
     assert all(":" in entry for entry in meta["prompts"])
@@ -133,5 +135,28 @@ def test_suite_without_agent_has_no_models(tmp_path: Path) -> None:
     )
 
     assert meta["models"] == []
+    assert meta["configuration_hash"] is None
     assert meta["provider_pinned"] is False
     assert meta["dataset_splits"] == ["dev"]
+
+
+def test_configuration_hash_ignores_as_of_but_tracks_limits_and_models() -> None:
+    base = Configuration(as_of=date(2026, 12, 15))
+    same_but_other_date = Configuration(as_of=date(2025, 1, 1))
+    other_limits = base.model_copy(update={"max_supervisor_iterations": 1})
+    other_model = base.model_copy(
+        update={
+            "writer_llm_config": base.writer_llm_config.model_copy(
+                update={"model": "openrouter:deepseek/deepseek-v4.1-flash-1017"}
+            )
+        }
+    )
+
+    digest = md.configuration_hash(base)
+
+    assert digest is not None
+    assert len(digest) == md.HASH_LENGTH
+    assert md.configuration_hash(same_but_other_date) == digest
+    assert md.configuration_hash(other_limits) != digest
+    assert md.configuration_hash(other_model) != digest
+    assert md.configuration_hash(None) is None

@@ -8,7 +8,8 @@ Reads `evals/exports/<experiment>.jsonl` (run `evals.tools.export_experiment`
 first), so every number traces back to the same exported LangSmith runs.
 
 - Agent $: sum of each run's `total_cost_usd` (OpenRouter-reported, per node in
-  the E2E target's outputs). Unknown when any run has no cost; never guessed.
+  the E2E target's outputs) plus `retry_cost_usd` (attempts the failed-run
+  policy retried). Unknown when any run has no cost; never guessed.
 - Judge $ and Sim user $: "not tracked" until the judge plumbing and the
   simulated user record their own cost. Never mixed into agent cost.
 - Tavily calls: search-cache misses (live fetches); cache hits cost nothing.
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from evals.tools._common import EXIT_INCOMPLETE, REPO_ROOT, Completeness, base_parser
-from evals.tools.export_experiment import export_path
+from evals.tools.export_experiment import export_path, run_cost_usd
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -82,7 +83,7 @@ def spend_row(export: ExportData, check: Completeness) -> dict[str, Any]:
     """One ledger row for an experiment; gaps go to `check`, never filled in."""
     experiment = export.header["experiment"]
     name = experiment["name"]
-    costs = [run.get("total_cost_usd") for run in export.runs]
+    costs = [run_cost_usd(run) for run in export.runs]
     unknown = sum(cost is None for cost in costs)
     if unknown:
         check.warn(f"{name}: {unknown} of {len(costs)} run(s) have no agent cost.")

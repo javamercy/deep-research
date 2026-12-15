@@ -8,6 +8,9 @@ Every experiment the runner starts carries:
 - `models`: the distinct agent model IDs (fills the Models column), and
   `agent_llm` per node: model, OpenRouter provider settings, temperature,
   reasoning effort, max output tokens, fallbacks;
+- `configuration_hash`: hash of the whole agent `Configuration` except `as_of`
+  (models, providers, limits); the pre-run cost estimate only uses past
+  experiments with the same hash;
 - `provider_pinned`: whether every node is pinned to one OpenRouter provider
   with fallbacks off (APPROACH §9). False until the model and provider are chosen;
 - `judge`: judge model and prompt version (`None` until judge plumbing exists);
@@ -22,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import json
 import pkgutil
 import subprocess
 from importlib.metadata import version
@@ -98,6 +102,18 @@ def agent_llm(configuration: Configuration) -> dict[str, dict[str, Any]]:
     return nodes
 
 
+def configuration_hash(configuration: Configuration | None) -> str | None:
+    """Hash of everything in `configuration` that shapes a run's cost, or `None`.
+
+    Covers every field except `as_of`, which changes per example but not cost:
+    models, providers, reasoning, output caps and run limits.
+    """
+    if configuration is None:
+        return None
+    dumped = configuration.model_dump(mode="json", exclude={"as_of"})
+    return _short_hash(json.dumps(dumped, sort_keys=True))
+
+
 # Any: experiment metadata is arbitrary JSON.
 def build_metadata(
     *,
@@ -125,6 +141,7 @@ def build_metadata(
         "prompts_hash": _short_hash("\n".join(f"{k}={v}" for k, v in prompts.items())),
         "models": sorted({node["model"] for node in llm.values()}),
         "agent_llm": llm,
+        "configuration_hash": configuration_hash(configuration),
         "provider_pinned": bool(llm) and all(node["pinned"] for node in llm.values()),
         "judge": judge,
         "dataset_name": dataset_name,

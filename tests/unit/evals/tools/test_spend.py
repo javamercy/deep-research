@@ -74,6 +74,32 @@ def test_row_sums_agent_cost_and_live_searches_and_keeps_judge_apart(tmp_path: P
     )
 
 
+def test_row_counts_cost_of_retried_attempts(tmp_path: Path) -> None:
+    retried = _run("a", cost=0.4)
+    retried["outputs"]["retry_cost_usd"] = 0.15
+    export = _export(tmp_path, "e2e-baseline-v1", [retried, _run("b", cost=0.2)])
+    check = Completeness()
+
+    row = spend.spend_row(export, check)
+
+    assert row["agent_usd"] == 0.75
+    assert export.summary["agent_cost_usd"] == 0.75
+    assert check.warnings == []
+
+
+def test_unknown_retry_cost_makes_agent_cost_unknown(tmp_path: Path) -> None:
+    retried = _run("a", cost=0.4)
+    retried["outputs"]["retry_cost_usd"] = None
+    export = _export(tmp_path, "exp", [retried])
+    check = Completeness()
+
+    row = spend.spend_row(export, check)
+
+    assert row["agent_usd"] is None
+    assert export.summary["agent_cost_usd"] is None
+    assert any("no agent cost" in w for w in check.warnings)
+
+
 def test_unknown_cost_or_cache_counts_stay_unknown_and_are_reported(tmp_path: Path) -> None:
     export = _export(tmp_path, "exp", [_run("a", cost=0.4), _run("b", cost=None, misses=None)])
     check = Completeness()

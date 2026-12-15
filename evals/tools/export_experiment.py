@@ -178,6 +178,16 @@ def _mean(values: Sequence[float]) -> float | None:
     return round(statistics.fmean(values), 6) if values else None
 
 
+# Any: export records are JSON dicts.
+def run_cost_usd(record: Mapping[str, Any]) -> float | None:
+    """Agent cost of one run record, retried attempts included; `None` when unknown."""
+    final = record.get("total_cost_usd")
+    retried = record.get("retry_cost_usd", 0.0)
+    if final is None or retried is None:
+        return None
+    return round(float(final) + float(retried), 6)
+
+
 def build_export(
     fetched: FetchedExperiment, *, exported_at: str, ls_version: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]], Completeness]:
@@ -247,6 +257,9 @@ def build_export(
                     if usage is not None
                     else "no per-node usage in outputs (not an E2E target run)",
                     "total_cost_usd": outputs_dict.get("total_cost_usd"),
+                    # Cost of attempts the failed-run policy retried; `None` = unknown.
+                    # Runs made without the policy have no key and no retries.
+                    "retry_cost_usd": outputs_dict.get("retry_cost_usd", 0.0),
                 }
             )
         for rep in range(len(runs), expected_reps if example is not None else 0):
@@ -288,7 +301,7 @@ def build_export(
     env_errored_count = sum(1 for err in run_errors if err["is_environment"])
     agent_errored_count = len(run_errors) - env_errored_count
     error_rate = round(len(run_errors) / len(run_records), 6) if run_records else 0.0
-    costs = [r["total_cost_usd"] for r in run_records]
+    costs = [run_cost_usd(r) for r in run_records]
     known_costs = [float(c) for c in costs if c is not None]
     latencies = [float(r["latency_s"]) for r in run_records if r["latency_s"] is not None]
     scores: dict[str, list[float]] = defaultdict(list)

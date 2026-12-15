@@ -11,13 +11,15 @@ Before anything runs, four gates must pass:
    local file exactly, so what was linted is what runs
    (fix with `evals.tools.dataset_sync`);
 3. the selected examples exist;
-4. pre-run cost estimate is within the budget hard stop (when a budget cap is
+4. pre-run cost estimate (from past exports with the same agent configuration)
+   is within the budget hard stop (when a budget cap is
    configured on the suite or via `--max-budget`).
 
 During the run, the failed-run policy (APPROACH §7) applies automatically:
 - at most 1 retry per run, only for transient provider errors, logged;
-- an in-flight budget guard stops launching new runs once cumulative spend hits
-  the cap;
+- an in-flight budget guard reserves the estimated cost of each run before it
+  starts and skips runs that would not fit (spend can still pass the cap when
+  runs cost more than the estimate);
 - row evaluators score failed runs 0 and tag them with error type and whether
   the failure was environmental;
 - `error_rate_summary_evaluator` reports error rate and environment error rate.
@@ -54,7 +56,7 @@ from evals.failures import (
     wrap_target_with_failure_policy,
 )
 from evals.lint import lint_file
-from evals.metadata import build_metadata
+from evals.metadata import build_metadata, configuration_hash
 from evals.suites import SUITES
 from evals.tools._common import EXPORTS_DIR, REPO_ROOT, load_env
 from evals.tools.dataset_sync import describe_plan
@@ -164,6 +166,7 @@ async def run_suite(
     cost_estimate = estimate_suite_cost(
         suite=spec.name,
         num_runs=num_runs,
+        configuration_hash=configuration_hash(spec.configuration),
         exports_dir=exports_dir,
         override_per_run_usd=estimated_cost_per_run_usd,
         fallback_per_run_usd=spec.fallback_cost_per_run_usd,
@@ -209,7 +212,12 @@ async def run_suite(
         num_repetitions=reps,
     )
     budget_guard = (
-        BudgetGuard(max_budget_usd=effective_budget) if effective_budget is not None else None
+        BudgetGuard(
+            max_budget_usd=effective_budget,
+            reserve_per_run_usd=cost_estimate.mean_per_run_usd or 0.0,
+        )
+        if effective_budget is not None
+        else None
     )
     target = wrap_target_with_failure_policy(spec.build_target(name), budget_guard=budget_guard)
     evaluators = [wrap_evaluator_for_failed_runs(ev) for ev in spec.evaluators]
