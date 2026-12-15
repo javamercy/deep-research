@@ -26,3 +26,4 @@ wheels/
 
 # LangSmith experiment exports (kept local for now)
 /evals/exports/
+/tests/evals/.judge_cache/
