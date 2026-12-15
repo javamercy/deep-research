@@ -177,6 +177,7 @@ async def test_run_keeps_every_stage_artefact_and_maps_citations_to_source_ids(
     run = await run_e2e_task(
         "Compare the train routes.",
         configuration=build_configuration(max_researcher_tool_calls=1),
+        search_cache=None,
         answer_clarification=answer,
     )
 
@@ -252,7 +253,9 @@ async def test_clarification_without_responder_is_stored_as_error(
         ),
     )
 
-    run = await run_e2e_task("Compare the train routes.", configuration=build_configuration())
+    run = await run_e2e_task(
+        "Compare the train routes.", configuration=build_configuration(), search_cache=None
+    )
 
     assert run.error is not None
     assert run.error["type"] == "ClarificationLimitError"
@@ -272,6 +275,7 @@ async def test_disabled_clarification_is_recorded_as_skipped(
     run = await run_e2e_task(
         "Compare the train routes.",
         configuration=build_configuration(max_researcher_tool_calls=1, allow_clarification=False),
+        search_cache=None,
     )
 
     assert run.error is None

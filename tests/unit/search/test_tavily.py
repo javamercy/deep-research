@@ -1,6 +1,7 @@
-"""Selective retries, circuit breaking, and partial/total failure handling for Tavily search."""
+"""Tavily search: retries, circuit breaking, partial/total failures, and the client wrapper hook."""
 
 import asyncio
+from typing import Any
 
 import pytest
 from tavily.errors import (
@@ -20,8 +21,17 @@ from tavily.errors import (
 )
 from tests.doubles.tavily import ScriptedTavilyClient
 
-from delve_anything.recovery import CircuitOpenError, collect_recovery_events
-from delve_anything.search.tavily import search_tavily, search_tavily_multiple
+from delve_anything.recovery import (
+    CircuitOpenError,
+    ContractViolationError,
+    collect_recovery_events,
+)
+from delve_anything.search.tavily import (
+    TavilySearchClient,
+    search_tavily,
+    search_tavily_multiple,
+    wrap_tavily_client,
+)
 
 
 def _raw_hit(url: str, title: str = "Example") -> dict[str, object]:
@@ -145,3 +155,119 @@ async def test_search_tavily_multiple_returns_empty_without_calling_client_for_e
 
     assert results == []
     assert tavily_client.received_queries == []
+
+
+class _RecordingWrapper:
+    """Client wrapper that records each search, then answers or delegates."""
+
+    def __init__(self, *, answer: dict[str, Any] | None = None) -> None:
+        self.wrapped_clients: list[TavilySearchClient] = []
+        self.searches: list[tuple[str, dict[str, Any]]] = []
+        self._answer = answer
+
+    def __call__(self, client: TavilySearchClient) -> TavilySearchClient:
+        self.wrapped_clients.append(client)
+        return _WrappedClient(self, client)
+
+
+class _WrappedClient:
+    def __init__(self, wrapper: _RecordingWrapper, live: TavilySearchClient) -> None:
+        self._wrapper = wrapper
+        self._live = live
+
+    async def search(self, query: str, **kwargs: Any) -> dict[str, Any]:
+        self._wrapper.searches.append((query, kwargs))
+        if self._wrapper._answer is not None:
+            return self._wrapper._answer
+        return await self._live.search(query, **kwargs)
+
+
+async def test_wrapped_client_answers_searches_inside_the_context(
+    tavily_client: ScriptedTavilyClient,
+) -> None:
+    wrapper = _RecordingWrapper(answer={"results": [_raw_hit("https://example.com/stored")]})
+
+    with wrap_tavily_client(wrapper):
+        results = await search_tavily("query", max_results=3, session_id="session-wrap-answer")
+
+    assert [item.url for item in results] == ["https://example.com/stored"]
+    assert tavily_client.received_queries == []
+    assert wrapper.wrapped_clients == [tavily_client]
+    assert wrapper.searches == [
+        (
+            "query",
+            {
+                "max_results": 3,
+                "topic": "general",
+                "include_raw_content": True,
+                "search_depth": "basic",
+                "include_images": False,
+            },
+        )
+    ]
+
+
+async def test_wrapped_client_reaches_concurrent_recon_searches(
+    tavily_client: ScriptedTavilyClient,
+) -> None:
+    tavily_client.script("first", [_raw_hit("https://example.com/first", "First")])
+    tavily_client.script("second", [_raw_hit("https://example.com/second", "Second")])
+    wrapper = _RecordingWrapper()
+
+    with wrap_tavily_client(wrapper):
+        results = await search_tavily_multiple(
+            ["first", "second"], session_id="session-wrap-multiple"
+        )
+
+    assert sorted(query for query, _ in wrapper.searches) == ["first", "second"]
+    assert sorted(tavily_client.received_queries) == ["first", "second"]
+    assert {item.url for item in results} == {
+        "https://example.com/first",
+        "https://example.com/second",
+    }
+
+
+async def test_contract_error_from_wrapped_client_is_not_retried(
+    tavily_client: ScriptedTavilyClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep_delays: list[float] = []
+
+    async def record_sleep(delay: float) -> None:
+        sleep_delays.append(delay)
+
+    class _Refusing:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def search(self, query: str, **kwargs: Any) -> dict[str, Any]:
+            self.calls += 1
+            raise ContractViolationError(f"no stored result for {query!r}")
+
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
+    refusing = _Refusing()
+
+    with (
+        wrap_tavily_client(lambda _client: refusing),
+        pytest.raises(ContractViolationError, match="no stored result"),
+    ):
+        await search_tavily("query", session_id="session-wrap-contract")
+
+    assert refusing.calls == 1
+    assert sleep_delays == []
+    assert tavily_client.received_queries == []
+
+
+async def test_searches_are_unwrapped_outside_and_after_the_context(
+    tavily_client: ScriptedTavilyClient,
+) -> None:
+    tavily_client.script("query", [_raw_hit("https://example.com/live")])
+    wrapper = _RecordingWrapper(answer={"results": []})
+
+    with pytest.raises(RuntimeError), wrap_tavily_client(wrapper):
+        raise RuntimeError("leave the context early")
+    results = await search_tavily("query", session_id="session-wrap-after")
+
+    assert [item.url for item in results] == ["https://example.com/live"]
+    assert tavily_client.received_queries == ["query"]
+    assert wrapper.searches == []

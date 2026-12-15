@@ -18,3 +18,8 @@ wheels/
 
 # E2E eval run files (stored agent outputs; kept local, see docs/evals)
 /evals/e2e/runs/
+
+.vscode/
+
+# E2E search cache (stored Tavily responses; kept local)
+/evals/e2e/search_cache/

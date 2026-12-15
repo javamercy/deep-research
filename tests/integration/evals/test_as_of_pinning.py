@@ -67,6 +67,7 @@ async def test_pinned_as_of_reaches_every_date_aware_prompt_and_today_reaches_no
     run = await run_e2e_task(
         "Compare the train routes.",
         configuration=build_configuration(max_researcher_tool_calls=1, as_of=_PINNED),
+        search_cache=None,
         answer_clarification=answer,
     )
     assert run.error is None
@@ -100,4 +101,4 @@ async def test_e2e_target_refuses_a_configuration_without_explicit_as_of(
     unpinned.__pydantic_fields_set__.discard("as_of")
 
     with pytest.raises(ValueError, match="as_of"):
-        await run_e2e_task("Compare the train routes.", configuration=unpinned)
+        await run_e2e_task("Compare the train routes.", configuration=unpinned, search_cache=None)

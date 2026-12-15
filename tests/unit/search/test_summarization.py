@@ -1,14 +1,22 @@
-"""Webpage summarization fallback behavior and control/contract propagation."""
+"""Webpage summarization: prompt date, trace naming, fallback, and error propagation."""
+
+from typing import Any
+from uuid import UUID
 
 import httpx
 import openai
 import pytest
+from langchain_core.callbacks import AsyncCallbackHandler
+from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from langgraph.errors import GraphInterrupt
 
 from delve_anything.recovery import ContractViolationError, collect_recovery_events
 from delve_anything.schemas.sources import ContentSummary, TavilySearchResult
-from delve_anything.search.summarization import summarize_search_result
+from delve_anything.search.summarization import (
+    SUMMARIZE_WEBPAGE_RUN_NAME,
+    summarize_search_result,
+)
 
 
 def _search_result() -> TavilySearchResult:
@@ -73,3 +81,58 @@ async def test_summarization_propagates_control_and_contract_errors(exc: Excepti
             prompt_date="Thu Jan 15, 2026",
             summarization_model=_failing_model(exc),
         )
+
+
+async def test_summarization_uses_the_given_prompt_date_and_returns_model_summary() -> None:
+    received: list[list[BaseMessage]] = []
+
+    async def _summarize(messages: list[BaseMessage]) -> ContentSummary:
+        received.append(messages)
+        return ContentSummary(summary="Model summary.", key_excerpts='"Exact quote."')
+
+    processed = await summarize_search_result(
+        _search_result(),
+        query="example query",
+        prompt_date="Sat Mar 1, 2031",
+        summarization_model=RunnableLambda(_summarize),
+    )
+
+    assert processed.summary == "Model summary."
+    assert processed.key_excerpts == '"Exact quote."'
+    assert len(received) == 1
+    system_prompt = received[0][0]
+    assert isinstance(system_prompt, SystemMessage)
+    assert "Sat Mar 1, 2031" in system_prompt.text
+
+
+async def test_summarization_call_is_named_and_tagged_for_traces() -> None:
+    class _RunRecorder(AsyncCallbackHandler):
+        def __init__(self) -> None:
+            self.runs: list[tuple[str | None, list[str]]] = []
+
+        async def on_chain_start(
+            self,
+            serialized: dict[str, Any] | None,
+            inputs: dict[str, Any],
+            *,
+            run_id: UUID,
+            parent_run_id: UUID | None = None,
+            tags: list[str] | None = None,
+            metadata: dict[str, Any] | None = None,
+            **kwargs: Any,
+        ) -> None:
+            self.runs.append((kwargs.get("name"), list(tags or [])))
+
+    async def _summarize(_messages: object) -> ContentSummary:
+        return ContentSummary(summary="Model summary.", key_excerpts="")
+
+    recorder = _RunRecorder()
+    await summarize_search_result(
+        _search_result(),
+        query="example query",
+        prompt_date="Thu Jan 15, 2026",
+        summarization_model=RunnableLambda(_summarize),
+        config={"callbacks": [recorder]},
+    )
+
+    assert (SUMMARIZE_WEBPAGE_RUN_NAME, [SUMMARIZE_WEBPAGE_RUN_NAME]) in recorder.runs

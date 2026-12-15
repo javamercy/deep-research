@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ from delve_anything.citations import extract_source_ids, format_report_citations
 from delve_anything.schemas.scoping import ClarificationAnswer
 from delve_anything.schemas.sources import StoredSource
 from delve_anything.schemas.writer import Report
+from delve_anything.search.tavily import wrap_tavily_client
 from delve_anything.workflows.deep_research import build_deep_research_graph
 from delve_anything.workflows.writer import _render_report
 from evals.e2e.capture import NodeRecorder, summarize_usage_by_node, to_jsonable
@@ -51,6 +53,7 @@ if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig
 
     from delve_anything.configuration import Configuration
+    from evals.e2e.search_cache import SearchCache
 
 SCHEMA_VERSION: Final[str] = "e2e-run/v1"
 RUNS_DIR: Final[Path] = Path(__file__).parent / "runs"
@@ -119,6 +122,7 @@ class E2ERun:
     llm_calls: list[dict[str, Any]] = field(default_factory=list)
     node_spans: list[dict[str, Any]] = field(default_factory=list)
     usage_by_node: dict[str, dict[str, Any]] = field(default_factory=dict)
+    search_cache: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return the run as JSON-compatible data."""
@@ -327,6 +331,7 @@ async def run_e2e_task(
     question: str,
     *,
     configuration: Configuration,
+    search_cache: SearchCache | None,
     answer_clarification: ClarificationResponder | None = None,
     max_clarification_turns: int = 2,
     metadata: Mapping[str, Any] | None = None,
@@ -339,6 +344,9 @@ async def run_e2e_task(
         configuration: Agent configuration. `as_of` must be set explicitly: every
             date-aware prompt reads it, and a run that silently used today's date
             could not be compared with later re-runs.
+        search_cache: Serves every Tavily search from stored results and fetches
+            live only on a miss. Required so a run never skips the cache by
+            accident; pass `None` only for a deliberately live, uncached run.
         answer_clarification: Plays the user when the graph asks a question. When
             `None`, a clarification question ends the run with an `error`.
         max_clarification_turns: Most questions answered before the run is stopped
@@ -377,59 +385,70 @@ async def run_e2e_task(
     outputs: list[_TaskResult] = []
     research_task_by_langgraph_id: dict[str, str] = {}
 
+    cache_recorder = search_cache.recorder() if search_cache is not None else None
+    search_scope = (
+        wrap_tavily_client(cache_recorder.wrap) if cache_recorder is not None else nullcontext()
+    )
     try:
-        while True:
-            pending_question: str | None = None
-            async for part in graph.astream(
-                stream_input,
-                config=run_config,
-                context=configuration,
-                subgraphs=True,
-                stream_mode=["tasks", "values"],
-                version="v2",
-            ):
-                if part["type"] == "values":
-                    if not part["ns"] and part["interrupts"]:
-                        pending_question = _interrupt_question(part["interrupts"])
-                    continue
-                if part["type"] != "tasks":
-                    continue
-                data = part["data"]
-                if "input" in data:  # task start
-                    task_input = data["input"]
-                    if data["name"] == _RESEARCHER_WRAPPER_NODE and isinstance(task_input, Mapping):
-                        research_task_by_langgraph_id[data["id"]] = str(task_input.get("task_id"))
-                    continue
-                outputs.append(
-                    _TaskResult(
-                        seq=len(outputs),
-                        t_s=round(time.monotonic() - origin, 3),
-                        namespace=tuple(part["ns"]),
-                        node=data["name"],
-                        research_task_id=_research_task_id(
-                            part["ns"], research_task_by_langgraph_id
-                        ),
-                        result=_fold_writes(data.get("result")),
-                        error=data.get("error"),
-                        interrupted=bool(data.get("interrupts")),
+        with search_scope:
+            while True:
+                pending_question: str | None = None
+                async for part in graph.astream(
+                    stream_input,
+                    config=run_config,
+                    context=configuration,
+                    subgraphs=True,
+                    stream_mode=["tasks", "values"],
+                    version="v2",
+                ):
+                    if part["type"] == "values":
+                        if not part["ns"] and part["interrupts"]:
+                            pending_question = _interrupt_question(part["interrupts"])
+                        continue
+                    if part["type"] != "tasks":
+                        continue
+                    data = part["data"]
+                    if "input" in data:  # task start
+                        task_input = data["input"]
+                        if data["name"] == _RESEARCHER_WRAPPER_NODE and isinstance(
+                            task_input, Mapping
+                        ):
+                            research_task_by_langgraph_id[data["id"]] = str(
+                                task_input.get("task_id")
+                            )
+                        continue
+                    outputs.append(
+                        _TaskResult(
+                            seq=len(outputs),
+                            t_s=round(time.monotonic() - origin, 3),
+                            namespace=tuple(part["ns"]),
+                            node=data["name"],
+                            research_task_id=_research_task_id(
+                                part["ns"], research_task_by_langgraph_id
+                            ),
+                            result=_fold_writes(data.get("result")),
+                            error=data.get("error"),
+                            interrupted=bool(data.get("interrupts")),
+                        )
                     )
-                )
 
-            if pending_question is None:
-                break
-            if answer_clarification is None:
-                raise ClarificationLimitError(
-                    "Graph asked for clarification but no responder was given."
-                )
-            if len(run.clarification_turns) >= max_clarification_turns:
-                raise ClarificationLimitError(
-                    f"More than {max_clarification_turns} clarification questions."
-                )
-            answer = await answer_clarification(pending_question, list(run.clarification_turns))
-            run.clarification_turns.append({"question": pending_question, "answer": answer})
-            stream_input = Command(resume=ClarificationAnswer(answer=answer))
+                if pending_question is None:
+                    break
+                if answer_clarification is None:
+                    raise ClarificationLimitError(
+                        "Graph asked for clarification but no responder was given."
+                    )
+                if len(run.clarification_turns) >= max_clarification_turns:
+                    raise ClarificationLimitError(
+                        f"More than {max_clarification_turns} clarification questions."
+                    )
+                answer = await answer_clarification(pending_question, list(run.clarification_turns))
+                run.clarification_turns.append({"question": pending_question, "answer": answer})
+                stream_input = Command(resume=ClarificationAnswer(answer=answer))
     except Exception as exc:
         run.error = {"type": type(exc).__name__, "message": str(exc)}
+    if cache_recorder is not None:
+        run.search_cache = cache_recorder.summary()
 
     snapshot = await graph.aget_state(run_config)
     final_values: Mapping[str, Any] = (
