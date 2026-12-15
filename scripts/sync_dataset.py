@@ -11,13 +11,6 @@ from typing import TYPE_CHECKING, Final
 
 from dotenv import load_dotenv
 from evals.datasets import sync_dataset_spec
-from evals.scoping.datasets import (
-    CLARIFICATION_DATASET,
-    RECON_QUERIES_DATASET,
-    RESEARCH_BRIEF_DATASET,
-    RESEARCH_PLAN_DATASET,
-    SEED_DATASET,
-)
 from langsmith import Client
 
 if TYPE_CHECKING:
@@ -25,14 +18,7 @@ if TYPE_CHECKING:
 
     from evals.datasets import DatasetSpec
 
-_DATASETS: Final[Mapping[str, DatasetSpec]] = {
-    # Scoping
-    "seed": SEED_DATASET,
-    "clarification": CLARIFICATION_DATASET,
-    "research_brief": RESEARCH_BRIEF_DATASET,
-    "research_plan": RESEARCH_PLAN_DATASET,
-    "recon_queries": RECON_QUERIES_DATASET,
-}
+_DATASETS: Final[Mapping[str, DatasetSpec]] = {}
 
 
 def main() -> None:

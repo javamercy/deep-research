@@ -12,25 +12,13 @@ from langsmith import Client
 
 from evals.configuration import EvalConfiguration
 from evals.datasets import derive_example_uuid
-from evals.scoping.suites import (
-    build_clarification_spec,
-    build_recon_queries_spec,
-    build_research_brief_spec,
-    build_research_plan_spec,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from evals.spec import EvalSpec
 
-_SUITES: Final[Mapping[str, Callable[[EvalConfiguration], EvalSpec]]] = {
-    # Scoping
-    "clarification": build_clarification_spec,
-    "research_brief": build_research_brief_spec,
-    "research_plan": build_research_plan_spec,
-    "recon_queries": build_recon_queries_spec,
-}
+_SUITES: Final[Mapping[str, Callable[[EvalConfiguration], EvalSpec]]] = {}
 
 
 @dataclass(frozen=True, slots=True)
