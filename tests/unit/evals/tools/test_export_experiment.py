@@ -166,6 +166,41 @@ def test_errors_missing_runs_and_missing_feedback_are_exported_and_reported() ->
     assert any("'coverage' missing on 1 run(s): ['run-b']" in w for w in check_2.warnings)
 
 
+def test_summary_reports_error_rate_and_separates_environment_errors() -> None:
+    env_fail = _run("run-env", "ex-a", error="TimeoutError: provider timed out", status="ERROR")
+    env_fail["outputs"] = None
+    agent_fail = _run("run-agent", "ex-b")
+    agent_fail["outputs"]["error"] = {
+        "type": "KeyError",
+        "message": "missing",
+        "category": "internal",
+        "is_environment": False,
+        "is_transient": False,
+    }
+    ok_run = _run("run-ok", "ex-c")
+    fetched = _fetched(
+        dataset_examples=[
+            {"id": "ex-a", "inputs": {}, "outputs": None},
+            {"id": "ex-b", "inputs": {}, "outputs": None},
+            {"id": "ex-c", "inputs": {}, "outputs": None},
+        ],
+        examples_with_runs=[
+            {"id": "ex-a", "runs": [env_fail]},
+            {"id": "ex-b", "runs": [agent_fail]},
+            {"id": "ex-c", "runs": [ok_run]},
+        ],
+        run_feedback=[],
+    )
+
+    _, records, _ = _build(fetched)
+
+    summary = records[-1]
+    assert summary["errored_runs"] == 2
+    assert summary["environment_errored_runs"] == 1
+    assert summary["agent_errored_runs"] == 1
+    assert summary["error_rate"] == 0.666667
+
+
 def test_repetitions_are_numbered_by_start_time() -> None:
     fetched = _fetched(
         experiment={**_EXP, "metadata": {"num_repetitions": 2}},

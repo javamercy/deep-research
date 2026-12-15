@@ -2,24 +2,31 @@
 
 Usage:
     uv run python -m evals.run <suite> --kind baseline [--split dev] [--ids a b]
-        [--reps N] [--concurrency N] [--dry-run]
+        [--reps N] [--concurrency N] [--max-budget USD] [--est-per-run USD]
+        [--no-budget-limit] [--dry-run]
 
-Before anything runs, three gates must pass:
+Before anything runs, four gates must pass:
 1. `dataset lint` on the suite's local file (Gate 1);
 2. the LangSmith dataset version used (the suite's tag, or latest) matches the
    local file exactly, so what was linted is what runs
    (fix with `evals.tools.dataset_sync`);
-3. the selected examples exist.
+3. the selected examples exist;
+4. pre-run cost estimate is within the budget hard stop (when a budget cap is
+   configured on the suite or via `--max-budget`).
+
+During the run, the failed-run policy (APPROACH §7) applies automatically:
+- at most 1 retry per run, only for transient provider errors, logged;
+- an in-flight budget guard stops launching new runs once cumulative spend hits
+  the cap;
+- row evaluators score failed runs 0 and tag them with error type and whether
+  the failure was environmental;
+- `error_rate_summary_evaluator` reports error rate and environment error rate.
 
 The experiment is named exactly `<suite>-<kind>-v<N>`, N = 1 + the highest
 existing version of that name in the workspace. It is created by the runner, so
 LangSmith adds no random suffix, and an existing name fails instead of being
 reused. Metadata from `evals.metadata` goes on the experiment. `--dry-run`
-prints the name, example count and metadata and calls no model.
-
-Not here yet (ROADMAP "Run bookkeeping"): cost estimate with a hard stop, the
-EXPERIMENTS.md row, the failed-run policy. Provider pinning waits for the
-owner's model choice; metadata records `provider_pinned: false` until then.
+prints the name, example count, cost estimate and metadata and calls no model.
 
 Docs relied on (`langsmith` 0.16.12): `aevaluate(experiment=<TracerSession>)`
 extends a given experiment (SDK docstring; a string prefix always gets a random
@@ -39,11 +46,17 @@ from typing import TYPE_CHECKING, Final
 
 from langsmith.evaluation import aevaluate
 
+from evals.budget import BudgetGuard, check_budget, estimate_suite_cost, format_cost_estimate
 from evals.datasets import derive_example_uuid, load_examples_from_jsonl, plan_dataset_sync
+from evals.failures import (
+    error_rate_summary_evaluator,
+    wrap_evaluator_for_failed_runs,
+    wrap_target_with_failure_policy,
+)
 from evals.lint import lint_file
 from evals.metadata import build_metadata
 from evals.suites import SUITES
-from evals.tools._common import REPO_ROOT, load_env
+from evals.tools._common import EXPORTS_DIR, REPO_ROOT, load_env
 from evals.tools.dataset_sync import describe_plan
 
 if TYPE_CHECKING:
@@ -53,6 +66,7 @@ if TYPE_CHECKING:
     from langsmith import Client
 
     from evals.spec import EvalSpec
+    from evals.types import SummaryEvaluatorFunc
 
 KINDS: Final[tuple[str, ...]] = ("baseline", "ruler", "fix", "confirm", "test")
 EXIT_BLOCKED: Final[int] = 1
@@ -80,8 +94,12 @@ async def run_suite(
     example_ids: Sequence[str] | None = None,
     repetitions: int | None = None,
     concurrency: int | None = None,
+    max_budget_usd: float | None = None,
+    estimated_cost_per_run_usd: float | None = None,
+    disable_budget_limit: bool = False,
     dry_run: bool = False,
     repo: Path = REPO_ROOT,
+    exports_dir: Path = EXPORTS_DIR,
 ) -> int:
     """Check the gates, then start (or with `dry_run`, describe) one experiment."""
     if kind not in KINDS:
@@ -133,6 +151,28 @@ async def run_suite(
         return EXIT_BLOCKED
 
     reps = repetitions or spec.repetitions
+    num_runs = len(examples) * reps
+    effective_budget = (
+        None
+        if disable_budget_limit
+        else (max_budget_usd if max_budget_usd is not None else spec.max_budget_usd)
+    )
+    if effective_budget is not None and effective_budget <= 0:
+        print(f"BLOCKED: max budget must be positive, got {effective_budget!r}")
+        return EXIT_BLOCKED
+
+    cost_estimate = estimate_suite_cost(
+        suite=spec.name,
+        num_runs=num_runs,
+        exports_dir=exports_dir,
+        override_per_run_usd=estimated_cost_per_run_usd,
+        fallback_per_run_usd=spec.fallback_cost_per_run_usd,
+    )
+    print(format_cost_estimate(cost_estimate, max_budget_usd=effective_budget))
+    if budget_block := check_budget(cost_estimate, max_budget_usd=effective_budget):
+        print(f"BLOCKED: {budget_block}")
+        return EXIT_BLOCKED
+
     name, number = next_experiment_name(client, spec.name, kind)
     metadata = build_metadata(
         repo=repo,
@@ -149,7 +189,7 @@ async def run_suite(
     )
     print(
         f"experiment: {name} | examples: {len(examples)} | reps: {reps} | "
-        f"runs: {len(examples) * reps} | evaluators: {len(spec.evaluators)}"
+        f"runs: {num_runs} | evaluators: {len(spec.evaluators)}"
     )
     if metadata["git"]["dirty"]:
         print("WARNING: the checkout has uncommitted changes; the git SHA does not cover them.")
@@ -168,17 +208,35 @@ async def run_suite(
         num_examples=len(examples),
         num_repetitions=reps,
     )
+    budget_guard = (
+        BudgetGuard(max_budget_usd=effective_budget) if effective_budget is not None else None
+    )
+    target = wrap_target_with_failure_policy(spec.build_target(name), budget_guard=budget_guard)
+    evaluators = [wrap_evaluator_for_failed_runs(ev) for ev in spec.evaluators]
+    summary_evaluators: list[SummaryEvaluatorFunc] = list(spec.summary_evaluators)
+    if error_rate_summary_evaluator not in summary_evaluators:
+        summary_evaluators.append(error_rate_summary_evaluator)
+
     await aevaluate(
-        spec.build_target(name),
+        target,
         data=examples,
-        evaluators=list(spec.evaluators),
-        summary_evaluators=list(spec.summary_evaluators) or None,
+        evaluators=evaluators,
+        summary_evaluators=summary_evaluators,
         experiment=project,
         num_repetitions=reps,
         max_concurrency=concurrency or spec.concurrency,
         client=client,
     )
-    print(f"Done: {name}. Next: uv run python -m evals.tools.export_experiment {name}")
+    if budget_guard is not None:
+        stopped = " (hard stop reached)" if budget_guard.is_exceeded else ""
+        print(
+            f"Recorded agent spend: ${budget_guard.spent_usd:.4f} / "
+            f"${budget_guard.max_budget_usd:.4f}{stopped}"
+        )
+    print(f"Done: {name}. Next:")
+    print(f"  uv run python -m evals.tools.export_experiment {name}")
+    print(f"  uv run python -m evals.tools.spend {name} --write")
+    print(f"  uv run python -m evals.tools.registry {name} --write")
     return 0
 
 
@@ -199,6 +257,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ids", nargs="+", help="Only these local example IDs.")
     parser.add_argument("--reps", type=int, help="Repetitions (default: the suite's).")
     parser.add_argument("--concurrency", type=int, help="Concurrency (default: the suite's).")
+    parser.add_argument(
+        "--max-budget",
+        type=float,
+        help="Hard budget cap in USD (overrides the suite default).",
+    )
+    parser.add_argument(
+        "--est-per-run",
+        type=float,
+        help="Explicit estimated agent cost per run in USD (overrides exports/fallback).",
+    )
+    parser.add_argument(
+        "--no-budget-limit",
+        action="store_true",
+        help="Disable the budget hard stop for this run.",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Check and describe; run nothing.")
     args = parser.parse_args(argv)
     load_env()
@@ -214,6 +287,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             example_ids=args.ids,
             repetitions=args.reps,
             concurrency=args.concurrency,
+            max_budget_usd=args.max_budget,
+            estimated_cost_per_run_usd=args.est_per_run,
+            disable_budget_limit=args.no_budget_limit,
             dry_run=args.dry_run,
         )
     )

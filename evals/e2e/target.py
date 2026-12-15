@@ -48,6 +48,7 @@ from delve_anything.search.tavily import wrap_tavily_client
 from delve_anything.workflows.deep_research import build_deep_research_graph
 from delve_anything.workflows.writer import _render_report
 from evals.e2e.capture import NodeRecorder, summarize_usage_by_node, to_jsonable
+from evals.failures import describe_failed_run_status, describe_run_error
 
 if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig
@@ -110,7 +111,7 @@ class E2ERun:
     as_of: str
     started_at: str
     elapsed_s: float = 0.0
-    error: dict[str, str] | None = None
+    error: dict[str, Any] | None = None
     configuration: dict[str, Any] = field(default_factory=dict)
     clarification_turns: list[dict[str, str]] = field(default_factory=list)
     final_state: dict[str, Any] = field(default_factory=dict)
@@ -446,7 +447,7 @@ async def run_e2e_task(
                 run.clarification_turns.append({"question": pending_question, "answer": answer})
                 stream_input = Command(resume=ClarificationAnswer(answer=answer))
     except Exception as exc:
-        run.error = {"type": type(exc).__name__, "message": str(exc)}
+        run.error = describe_run_error(exc)
     if cache_recorder is not None:
         run.search_cache = cache_recorder.summary()
 
@@ -454,6 +455,8 @@ async def run_e2e_task(
     final_values: Mapping[str, Any] = (
         snapshot.values if isinstance(snapshot.values, Mapping) else {}
     )
+    if run.error is None and final_values.get("run_status") == "failed":
+        run.error = describe_failed_run_status(final_values.get("recovery_events") or ())
     run.final_state = to_jsonable(final_values)
     run.sources = await _dump_sources(store, thread_id)
     run.steps = [

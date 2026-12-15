@@ -35,6 +35,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
+from evals.failures import extract_run_error
 from evals.tools._common import (
     EXPORTS_DIR,
     Completeness,
@@ -279,7 +280,14 @@ def build_export(
             f"{evaluator_errors}"
         )
 
-    errored = [r for r in run_records if r["error"] or r["agent_error"]]
+    run_errors = [
+        err
+        for r in run_records
+        if (err := extract_run_error(run_error=r["error"], outputs=r["outputs"])) is not None
+    ]
+    env_errored_count = sum(1 for err in run_errors if err["is_environment"])
+    agent_errored_count = len(run_errors) - env_errored_count
+    error_rate = round(len(run_errors) / len(run_records), 6) if run_records else 0.0
     costs = [r["total_cost_usd"] for r in run_records]
     known_costs = [float(c) for c in costs if c is not None]
     latencies = [float(r["latency_s"]) for r in run_records if r["latency_s"] is not None]
@@ -295,7 +303,8 @@ def build_export(
         "examples": len(reference_by_example),
         "expected_runs": len(reference_by_example) * expected_reps,
         "exported_runs": len(run_records),
-        "errored_runs": len(errored),
+        "errored_runs": len(run_errors),
+        "environment_errored_runs": env_errored_count,
         "feedback": sum(len(r["feedback"]) for r in run_records),
         "evaluator_errors": len(evaluator_errors),
         "summary_feedback": len(fetched.summary_feedback),
@@ -304,7 +313,10 @@ def build_export(
         {
             "record": "summary",
             "runs": len(run_records),
-            "errored_runs": len(errored),
+            "errored_runs": len(run_errors),
+            "environment_errored_runs": env_errored_count,
+            "agent_errored_runs": agent_errored_count,
+            "error_rate": error_rate,
             "evaluator_errors": len(evaluator_errors),
             "feedback_means": {
                 key: {"n": len(values), "mean": _mean(values)}

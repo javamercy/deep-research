@@ -238,6 +238,91 @@ def test_e2e_suite_is_registered_and_wired() -> None:
         spec.configuration.writer_llm_config.model == "openrouter:deepseek/deepseek-v4.1-flash-1214"
     )
     assert spec.search_cache_version == "v1"
+    assert spec.max_budget_usd is not None and spec.max_budget_usd > 0
+    assert spec.fallback_cost_per_run_usd is not None and spec.fallback_cost_per_run_usd > 0
     assert E2ETaskInputs.model_validate(
         {"task_id": "t", "question": "q", "as_of": "2026-12-15"}
     ).as_of == date(2026, 12, 15)
+
+
+async def test_budget_hard_stop_blocks_before_experiment_creation(
+    tmp_path: Path,
+    repo: Path,
+    evaluate_calls: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client = _Client(remote=LOCAL)
+    spec = _spec(tmp_path, LOCAL, []).model_copy(
+        update={"fallback_cost_per_run_usd": 0.50, "max_budget_usd": 1.00}
+    )
+
+    code = await runner.run_suite(  # type: ignore[arg-type]
+        client, spec, kind="baseline", repo=repo, exports_dir=tmp_path / "exports"
+    )
+
+    out = capsys.readouterr().out
+    assert code == runner.EXIT_BLOCKED
+    assert "exceeds budget" in out
+    assert client.created == []
+    assert evaluate_calls == []
+
+
+async def test_budget_blocks_when_cost_is_unknown_and_limit_is_set(
+    tmp_path: Path,
+    repo: Path,
+    evaluate_calls: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client = _Client(remote=LOCAL)
+
+    code = await runner.run_suite(  # type: ignore[arg-type]
+        client,
+        _spec(tmp_path, LOCAL, []),
+        kind="baseline",
+        max_budget_usd=2.0,
+        repo=repo,
+        exports_dir=tmp_path / "exports",
+    )
+
+    out = capsys.readouterr().out
+    assert code == runner.EXIT_BLOCKED
+    assert "without a cost estimate" in out
+    assert client.created == []
+    assert evaluate_calls == []
+
+
+async def test_runner_attaches_error_rate_summary_and_wraps_evaluators_for_failed_runs(
+    tmp_path: Path,
+    repo: Path,
+    evaluate_calls: list[dict[str, Any]],
+) -> None:
+    from datetime import UTC, datetime
+
+    from evals.failures import error_rate_summary_evaluator
+    from langsmith.evaluation import EvaluationResult
+
+    def check_ok(outputs: dict[str, Any]) -> EvaluationResult:
+        return EvaluationResult(key="check_ok", score=1)
+
+    spec = _spec(tmp_path, LOCAL, []).model_copy(update={"evaluators": (check_ok,)})
+    client = _Client(remote=LOCAL)
+
+    code = await runner.run_suite(  # type: ignore[arg-type]
+        client, spec, kind="baseline", repo=repo, exports_dir=tmp_path / "exports"
+    )
+
+    assert code == 0
+    call = evaluate_calls[0]
+    assert error_rate_summary_evaluator in call["summary_evaluators"]
+    failed_run = schemas.Run(
+        id=DATASET_ID,
+        name="target",
+        run_type="chain",
+        start_time=datetime.now(UTC),
+        inputs={},
+        outputs={"error": {"type": "TimeoutError", "message": "slow"}},
+    )
+    score = await call["evaluators"][0](failed_run, None)
+    assert score.score == 0
+    assert score.extra["failed_run"] is True
+    assert score.extra["is_environment_error"] is True

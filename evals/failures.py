@@ -1,0 +1,461 @@
+"""Failed-run policy (APPROACH §7): classification, bounded transient retry, 0-score guard, error rate.
+
+Enforces four rules across every experiment run by `evals.run`:
+1. Crashes and timeouts score 0 on every metric and are tagged with their error type.
+2. At most 1 automatic retry, and only for transient provider errors, logged.
+3. Error rate is reported with every experiment via `error_rate_summary_evaluator`.
+4. Environment failures are tagged separately (`is_environment: True`) but still count.
+
+Verified against `langsmith` 0.16.12 (`run_evaluator`, `EvaluationResult.extra`,
+and `Client._log_evaluation_feedback`): `extra` persists custom metadata on feedback,
+while `extra={"error": True}` is reserved by LangSmith for evaluator crashes and
+must not be set for failed-run 0 scores.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Final
+
+from langsmith.evaluation import EvaluationResult, EvaluationResults, run_evaluator
+
+from delve_anything.recovery import classify_error
+from delve_anything.schemas.recovery import sanitize_error_message
+
+if TYPE_CHECKING:
+    from langsmith import schemas
+
+    from evals.budget import BudgetGuard
+    from evals.types import EvalPayload, EvaluatorFunc, TargetFunc
+
+logger: logging.Logger = logging.getLogger(__name__)
+
+MAX_TRANSIENT_RETRIES: Final[int] = 1
+_TRANSIENT_CATEGORIES: Final[frozenset[str]] = frozenset(
+    {"rate_limit", "timeout", "network", "provider_5xx"}
+)
+_ENVIRONMENT_CATEGORIES: Final[frozenset[str]] = frozenset(
+    {
+        "auth",
+        "quota",
+        "config",
+        "rate_limit",
+        "timeout",
+        "network",
+        "provider_5xx",
+        "circuit_open",
+        "budget_exceeded",
+        "os_error",
+        "run_file_missing",
+    }
+)
+_TIMEOUT_INDICATORS: Final[tuple[str, ...]] = ("timeout", "timed out")
+_RATE_LIMIT_INDICATORS: Final[tuple[str, ...]] = ("ratelimit", "rate limit", "429")
+_NETWORK_INDICATORS: Final[tuple[str, ...]] = (
+    "connectionerror",
+    "connecterror",
+    "network",
+    "dns",
+)
+_SERVER_5XX_INDICATORS: Final[tuple[str, ...]] = ("500", "502", "503", "504", "529", "overloaded")
+_AUTH_INDICATORS: Final[tuple[str, ...]] = ("401", "403", "unauthorized", "invalid api key")
+_QUOTA_INDICATORS: Final[tuple[str, ...]] = ("402", "quota", "insufficient credits")
+
+
+class BudgetExceededError(RuntimeError):
+    """Raised or recorded when cumulative experiment spend reaches the budget cap."""
+
+
+def _infer_category_from_text(error_type: str, message: str) -> str:
+    combined = f"{error_type} {message}".casefold()
+    if "budgetexceeded" in combined or "budget_exceeded" in combined:
+        return "budget_exceeded"
+    if "clarificationlimit" in combined:
+        return "clarification_limit"
+    if "runfilemissing" in combined:
+        return "run_file_missing"
+    if any(token in combined for token in _TIMEOUT_INDICATORS):
+        return "timeout"
+    if any(token in combined for token in _RATE_LIMIT_INDICATORS):
+        return "rate_limit"
+    if any(token in combined for token in _NETWORK_INDICATORS):
+        return "network"
+    if any(token in combined for token in _SERVER_5XX_INDICATORS):
+        return "provider_5xx"
+    if any(token in combined for token in _AUTH_INDICATORS):
+        return "auth"
+    if any(token in combined for token in _QUOTA_INDICATORS):
+        return "quota"
+    return "internal"
+
+
+def describe_run_error(exc: BaseException) -> dict[str, Any]:
+    """Classify an exception into the structured error record stored on failed runs."""
+    error_type = type(exc).__name__
+    if isinstance(exc, BudgetExceededError):
+        return {
+            "type": error_type,
+            "message": sanitize_error_message(str(exc)),
+            "category": "budget_exceeded",
+            "error_class": "environment",
+            "is_environment": True,
+            "is_transient": False,
+        }
+    if error_type == "ClarificationLimitError":
+        return {
+            "type": error_type,
+            "message": sanitize_error_message(str(exc)),
+            "category": "clarification_limit",
+            "error_class": "agent",
+            "is_environment": False,
+            "is_transient": False,
+        }
+    if error_type == "RunFileMissingError":
+        return {
+            "type": error_type,
+            "message": sanitize_error_message(str(exc)),
+            "category": "run_file_missing",
+            "error_class": "environment",
+            "is_environment": True,
+            "is_transient": False,
+        }
+
+    classified = classify_error(exc)
+    error_class: str = classified.error_class
+    category: str = "contract" if error_class == "contract" else classified.category
+    # Classify generic OS/disk failures only after `classify_error` checks network/timeout subclasses.
+    if category == "internal" and isinstance(exc, OSError):
+        category = "os_error"
+        error_class = "environment"
+
+    is_transient = error_class == "transient" and category in _TRANSIENT_CATEGORIES
+    is_environment = category in _ENVIRONMENT_CATEGORIES
+    return {
+        "type": error_type,
+        "message": classified.sanitized_message,
+        "category": category,
+        "error_class": error_class,
+        "is_environment": is_environment,
+        "is_transient": is_transient,
+    }
+
+
+def _event_field(event: object, key: str) -> Any:
+    if isinstance(event, Mapping):
+        return event.get(key)
+    return getattr(event, key, None)
+
+
+def describe_failed_run_status(recovery_events: Sequence[object]) -> dict[str, Any]:
+    """Build a structured error record when the graph ends cleanly with `run_status='failed'`."""
+    fatal_events = [e for e in recovery_events if _event_field(e, "impact") == "fatal"]
+    chosen = (
+        fatal_events[-1] if fatal_events else (recovery_events[-1] if recovery_events else None)
+    )
+    if chosen is None:
+        return {
+            "type": "RunFailed",
+            "message": "Graph ended with run_status='failed'.",
+            "category": "internal",
+            "error_class": "internal",
+            "is_environment": False,
+            "is_transient": False,
+        }
+    category = str(_event_field(chosen, "error_category") or "internal")
+    raw_message = str(_event_field(chosen, "message") or "Graph ended with run_status='failed'.")
+    is_transient = category in _TRANSIENT_CATEGORIES
+    is_environment = category in _ENVIRONMENT_CATEGORIES
+    return {
+        "type": f"RunFailed({category})",
+        "message": sanitize_error_message(raw_message),
+        "category": category,
+        "error_class": "transient"
+        if is_transient
+        else ("environment" if is_environment else "agent"),
+        "is_environment": is_environment,
+        "is_transient": is_transient,
+    }
+
+
+def _normalize_error_mapping(raw: Mapping[str, Any]) -> dict[str, Any]:
+    if (
+        isinstance(raw.get("category"), str)
+        and isinstance(raw.get("is_environment"), bool)
+        and isinstance(raw.get("is_transient"), bool)
+    ):
+        return dict(raw)
+    error_type = str(raw.get("type") or "RunError")
+    message = sanitize_error_message(str(raw.get("message") or ""))
+    category = str(raw.get("category") or _infer_category_from_text(error_type, message))
+    is_transient = category in _TRANSIENT_CATEGORIES
+    is_environment = category in _ENVIRONMENT_CATEGORIES
+    return {
+        "type": error_type,
+        "message": message,
+        "category": category,
+        "error_class": str(
+            raw.get("error_class")
+            or ("transient" if is_transient else ("environment" if is_environment else "agent"))
+        ),
+        "is_environment": is_environment,
+        "is_transient": is_transient,
+    }
+
+
+def _normalize_error_string(raw: str) -> dict[str, Any]:
+    text = raw.strip()
+    error_type, sep, detail = text.partition(":")
+    if sep and error_type and " " not in error_type.strip():
+        type_name = error_type.strip()
+        message = sanitize_error_message(detail.strip() or text)
+    else:
+        type_name = "RunError"
+        message = sanitize_error_message(text)
+    category = _infer_category_from_text(type_name, message)
+    is_transient = category in _TRANSIENT_CATEGORIES
+    is_environment = category in _ENVIRONMENT_CATEGORIES
+    return {
+        "type": type_name,
+        "message": message,
+        "category": category,
+        "error_class": "transient"
+        if is_transient
+        else ("environment" if is_environment else "agent"),
+        "is_environment": is_environment,
+        "is_transient": is_transient,
+    }
+
+
+def extract_run_error(
+    *,
+    run_error: object = None,
+    outputs: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Return a normalized error dict if the run failed, or `None` if it succeeded."""
+    if isinstance(outputs, Mapping):
+        output_error = outputs.get("error")
+        if isinstance(output_error, Mapping) and output_error:
+            return _normalize_error_mapping(output_error)
+        if isinstance(output_error, str) and output_error.strip():
+            return _normalize_error_string(output_error)
+    if isinstance(run_error, Mapping) and run_error:
+        return _normalize_error_mapping(run_error)
+    if isinstance(run_error, str) and run_error.strip():
+        return _normalize_error_string(run_error)
+    return None
+
+
+def _numeric_cost(outputs: Mapping[str, Any]) -> float | None:
+    raw = outputs.get("total_cost_usd")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+    return None
+
+
+def wrap_target_with_failure_policy(
+    target: TargetFunc,
+    *,
+    max_transient_retries: int = MAX_TRANSIENT_RETRIES,
+    budget_guard: BudgetGuard | None = None,
+) -> TargetFunc:
+    """Wrap an async eval target with budget enforcement and bounded transient retry.
+
+    Retries at most `max_transient_retries` time(s), only for transient provider
+    errors, and logs every retry. Uncaught target exceptions after retries are
+    returned as structured error outputs so the run is scored 0 instead of dropped.
+    """
+    if max_transient_retries < 0:
+        msg = f"max_transient_retries must be >= 0, got {max_transient_retries!r}."
+        raise ValueError(msg)
+
+    async def guarded_target(inputs: EvalPayload) -> EvalPayload:
+        retry_log: list[dict[str, Any]] = []
+        task_label = str(inputs.get("task_id") or inputs.get("id") or "example")
+
+        for attempt in range(1, max_transient_retries + 2):
+            if budget_guard is not None and budget_guard.is_exceeded:
+                exc = BudgetExceededError(
+                    f"Budget cap ${budget_guard.max_budget_usd:.4f} reached "
+                    f"(spent ${budget_guard.spent_usd:.4f}); skipping {task_label}."
+                )
+                logger.warning("%s", exc)
+                return {"error": describe_run_error(exc), "retries": retry_log}
+
+            try:
+                raw_outputs = await target(inputs)
+            except Exception as exc:
+                error = describe_run_error(exc)
+                can_retry = (
+                    error["is_transient"]
+                    and attempt <= max_transient_retries
+                    and (budget_guard is None or not budget_guard.is_exceeded)
+                )
+                if can_retry:
+                    retry_entry = {
+                        "attempt": attempt,
+                        "error_type": error["type"],
+                        "category": error["category"],
+                        "message": error["message"],
+                    }
+                    retry_log.append(retry_entry)
+                    logger.warning(
+                        "Retrying %s after transient provider error (attempt %d/%d): %s [%s] %s",
+                        task_label,
+                        attempt,
+                        max_transient_retries + 1,
+                        error["type"],
+                        error["category"],
+                        error["message"],
+                    )
+                    continue
+                return {"error": error, "retries": retry_log}
+
+            outputs: EvalPayload = dict(raw_outputs)
+            if budget_guard is not None:
+                budget_guard.record_spend(_numeric_cost(outputs))
+
+            error = extract_run_error(outputs=outputs)
+            if error is None:
+                outputs["retries"] = retry_log
+                return outputs
+
+            outputs["error"] = error
+            can_retry = (
+                error["is_transient"]
+                and attempt <= max_transient_retries
+                and (budget_guard is None or not budget_guard.is_exceeded)
+            )
+            if can_retry:
+                retry_entry = {
+                    "attempt": attempt,
+                    "error_type": error["type"],
+                    "category": error["category"],
+                    "message": error["message"],
+                }
+                retry_log.append(retry_entry)
+                logger.warning(
+                    "Retrying %s after transient provider error (attempt %d/%d): %s [%s] %s",
+                    task_label,
+                    attempt,
+                    max_transient_retries + 1,
+                    error["type"],
+                    error["category"],
+                    error["message"],
+                )
+                continue
+
+            outputs["retries"] = retry_log
+            return outputs
+
+        # Unreachable because the loop returns on the final attempt; keeps static typing total.
+        return {"error": describe_failed_run_status(()), "retries": retry_log}
+
+    return guarded_target
+
+
+def _zero_score_for_failed_run(key: str, error: Mapping[str, Any]) -> EvaluationResult:
+    env_tag = "environment" if error["is_environment"] else "agent"
+    comment = (
+        f"Failed run ({env_tag} error: {error['type']} [{error['category']}]) — {error['message']}"
+    )
+    return EvaluationResult(
+        key=key,
+        score=0,
+        value="fail",
+        comment=comment,
+        extra={
+            "failed_run": True,
+            "error_type": error["type"],
+            "error_category": error["category"],
+            "is_environment_error": bool(error["is_environment"]),
+        },
+    )
+
+
+def wrap_evaluator_for_failed_runs(
+    evaluator: EvaluatorFunc,
+    *,
+    feedback_keys: Sequence[str] | None = None,
+) -> EvaluatorFunc:
+    """Wrap an evaluator so crashed or errored runs always score 0 and are tagged.
+
+    Healthy runs are forwarded to `evaluator` unchanged. Failed runs never invoke
+    `evaluator` (avoiding wasted judge calls or KeyErrors) and emit `score=0`
+    tagged with `error_type`, `error_category`, and `is_environment_error`.
+    """
+    inner = run_evaluator(evaluator)
+    resolved_keys = (
+        tuple(feedback_keys)
+        if feedback_keys
+        else tuple(inner.feedback_keys) or (getattr(evaluator, "__name__", "evaluation"),)
+    )
+
+    async def guarded_evaluator(
+        run: schemas.Run,
+        example: schemas.Example | None = None,
+    ) -> EvaluationResult | EvaluationResults:
+        error = extract_run_error(
+            run_error=getattr(run, "error", None),
+            outputs=getattr(run, "outputs", None),
+        )
+        if error is not None:
+            results = [_zero_score_for_failed_run(key, error) for key in resolved_keys]
+            if len(results) == 1:
+                return results[0]
+            return EvaluationResults(results=results)
+        return await inner.aevaluate_run(run, example)
+
+    # Copy only the name, not `functools.wraps`: LangSmith reads the evaluator's
+    # signature (`inspect.signature` follows `__wrapped__`) to decide how to call
+    # it, and this wrapper must be called with `(run, example)`.
+    name = getattr(evaluator, "__name__", "evaluation")
+    guarded_evaluator.__name__ = name
+    guarded_evaluator.__qualname__ = name
+    guarded_evaluator.__doc__ = evaluator.__doc__
+    return guarded_evaluator
+
+
+def error_rate_summary_evaluator(
+    runs: Sequence[schemas.Run],
+    examples: Sequence[schemas.Example],
+) -> EvaluationResults:
+    """Report overall and environment error rates across every run in an experiment."""
+    del examples
+    total = len(runs)
+    errors = [
+        err
+        for run in runs
+        if (err := extract_run_error(run_error=run.error, outputs=run.outputs)) is not None
+    ]
+    errored_count = len(errors)
+    env_count = sum(1 for err in errors if err["is_environment"])
+    agent_count = errored_count - env_count
+
+    error_rate = round(errored_count / total, 6) if total else 0.0
+    env_rate = round(env_count / total, 6) if total else 0.0
+    counts_extra = {
+        "total_runs": total,
+        "errored_runs": errored_count,
+        "environment_errored_runs": env_count,
+        "agent_errored_runs": agent_count,
+    }
+    return EvaluationResults(
+        results=[
+            EvaluationResult(
+                key="error_rate",
+                score=error_rate,
+                comment=(
+                    f"{errored_count}/{total} run(s) failed "
+                    f"({env_count} environment, {agent_count} agent)."
+                ),
+                extra=counts_extra,
+            ),
+            EvaluationResult(
+                key="environment_error_rate",
+                score=env_rate,
+                comment=f"{env_count}/{total} run(s) failed with environment errors.",
+                extra=counts_extra,
+            ),
+        ]
+    )

@@ -21,6 +21,12 @@ from evals.spec import EvalSpec
 
 E2E_DATASET_NAME: Final[str] = "e2e-tasks"
 E2E_DATASET_PATH: Final[Path] = Path(__file__).parent / "tasks.jsonl"
+# Agent cost per task, used by the pre-run estimate only until an `e2e-*` export
+# exists. Not measured at full limits yet (the reduced-limit 1214 smoke run cost
+# $0.072); replace with the real figure after the collection run.
+E2E_FALLBACK_COST_PER_RUN_USD: Final[float] = 0.50
+# Default hard stop for one experiment; `--max-budget` overrides it per run.
+E2E_DEFAULT_MAX_BUDGET_USD: Final[float] = 6.00
 
 
 class E2ETaskInputs(BaseAppModel):
@@ -55,4 +61,6 @@ def build_e2e_spec() -> EvalSpec:
         concurrency=2,
         configuration=configuration,
         search_cache_version=search_cache.version,
+        max_budget_usd=E2E_DEFAULT_MAX_BUDGET_USD,
+        fallback_cost_per_run_usd=E2E_FALLBACK_COST_PER_RUN_USD,
     )
