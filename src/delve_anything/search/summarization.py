@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_CONTENT_CHARS: Final[int] = 20_000
 _TRUNCATION_SUFFIX: Final[str] = "..."
+# Names the summarizer's runs in traces and callbacks: it runs inside the search tool,
+# not as a graph node, so the tag is the only way to tell its LLM calls apart.
+SUMMARIZE_WEBPAGE_RUN_NAME: Final[str] = "summarize_webpage"
 
 
 async def _summarize_webpage_content(
@@ -55,7 +58,10 @@ async def _summarize_webpage_content(
             )
         ),
     ]
-    return await summarization_model.ainvoke(messages, config=config)
+    named_model = summarization_model.with_config(
+        run_name=SUMMARIZE_WEBPAGE_RUN_NAME, tags=[SUMMARIZE_WEBPAGE_RUN_NAME]
+    )
+    return await named_model.ainvoke(messages, config=config)
 
 
 async def summarize_search_result(
