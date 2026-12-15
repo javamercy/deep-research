@@ -55,11 +55,11 @@ It reads keys and `DELVE_ANYTHING_*` variables from `.env`, exposes `delve_anyth
 
 ## Evals
 
-Evals measure model quality and cover the scoping stage only. They need a LangSmith key and model provider keys, and they cost money to run.
+Evals measure model quality. Running the agent needs a LangSmith key and model provider keys, and costs money. The LangSmith tools in `evals/tools/` cost nothing to run; each has `--help` and `--dry-run`:
 
 ```bash
-uv run python -m scripts.sync_dataset clarification
-uv run python -m evals.run clarification
+uv run python -m evals.tools.dataset_sync <file.jsonl> --dataset <name> --diff
+uv run python -m evals.tools.export_experiment <experiment>
+uv run python -m evals.tools.spend <experiment>
+uv run python -m evals.tools.trace_digest <experiment>
 ```
-
-The suites are `clarification`, `research_brief`, `recon_queries`, and `research_plan`.
