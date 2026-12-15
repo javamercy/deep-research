@@ -23,3 +23,6 @@ wheels/
 
 # E2E search cache (stored Tavily responses; kept local)
 /evals/e2e/search_cache/
+
+# LangSmith experiment exports (kept local for now)
+/evals/exports/
