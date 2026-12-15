@@ -74,7 +74,7 @@ async def _get_or_summarize_source(
     session_id: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
     max_content_chars: int,
-    prompt_date: str | None = None,
+    prompt_date: str,
     config: RunnableConfig | None = None,
 ) -> ProcessedSearchResult:
     """Return a cached query summary or summarize the result and save it in `store`.

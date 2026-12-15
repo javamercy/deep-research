@@ -44,6 +44,7 @@ async def test_summarization_failure_falls_back_to_snippet_and_emits_absorbed_ev
         processed = await summarize_search_result(
             _search_result(),
             query="example query",
+            prompt_date="Thu Jan 15, 2026",
             summarization_model=_failing_model(upstream_error),
         )
 
@@ -69,5 +70,6 @@ async def test_summarization_propagates_control_and_contract_errors(exc: Excepti
         await summarize_search_result(
             _search_result(),
             query="example query",
+            prompt_date="Thu Jan 15, 2026",
             summarization_model=_failing_model(exc),
         )

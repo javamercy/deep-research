@@ -104,7 +104,7 @@ class E2ERun:
     schema_version: str
     thread_id: str
     question: str
-    as_of: str | None
+    as_of: str
     started_at: str
     elapsed_s: float = 0.0
     error: dict[str, str] | None = None
@@ -336,8 +336,9 @@ async def run_e2e_task(
 
     Args:
         question: The user's first message.
-        configuration: Agent configuration. Pin `as_of` here; every date-aware prompt
-            reads it.
+        configuration: Agent configuration. `as_of` must be set explicitly: every
+            date-aware prompt reads it, and a run that silently used today's date
+            could not be compared with later re-runs.
         answer_clarification: Plays the user when the graph asks a question. When
             `None`, a clarification question ends the run with an `error`.
         max_clarification_turns: Most questions answered before the run is stopped
@@ -345,7 +346,13 @@ async def run_e2e_task(
         metadata: Trace metadata (for example task ID, experiment name), passed to
             LangSmith with the run.
         tags: Trace tags passed to LangSmith with the run.
+
+    Raises:
+        ValueError: `configuration.as_of` was left to default to today.
     """
+    if "as_of" not in configuration.model_fields_set or configuration.as_of is None:
+        msg = "E2E runs need an explicit `as_of` date in the configuration."
+        raise ValueError(msg)
     origin = time.monotonic()
     thread_id = f"{_THREAD_ID_PREFIX}{uuid4().hex}"
     recorder = NodeRecorder(origin=origin)
@@ -362,7 +369,7 @@ async def run_e2e_task(
         schema_version=SCHEMA_VERSION,
         thread_id=thread_id,
         question=question,
-        as_of=configuration.as_of.isoformat() if configuration.as_of else None,
+        as_of=configuration.as_of.isoformat(),
         started_at=datetime.now(UTC).isoformat(timespec="seconds"),
         configuration=configuration.model_dump(mode="json"),
     )

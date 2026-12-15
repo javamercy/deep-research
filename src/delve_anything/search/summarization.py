@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Final
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.errors import GraphBubbleUp
 
-from delve_anything.configuration import format_prompt_date
 from delve_anything.prompts.researcher import (
     SUMMARIZE_WEBPAGE_SYSTEM_PROMPT,
     SUMMARIZE_WEBPAGE_USER_PROMPT,
@@ -39,15 +38,14 @@ async def _summarize_webpage_content(
     title: str,
     url: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
+    prompt_date: str,
     snippet: str | None = None,
     config: RunnableConfig | None = None,
-    prompt_date: str | None = None,
 ) -> ContentSummary:
     """Call `summarization_model` with the query-focused webpage prompts."""
     snippet_section = f"\n<tavily_snippet>\n{snippet}\n</tavily_snippet>" if snippet else ""
-    formatted_date = prompt_date if prompt_date is not None else format_prompt_date()
     messages = [
-        SystemMessage(content=SUMMARIZE_WEBPAGE_SYSTEM_PROMPT.format(date=formatted_date)),
+        SystemMessage(content=SUMMARIZE_WEBPAGE_SYSTEM_PROMPT.format(date=prompt_date)),
         HumanMessage(
             content=SUMMARIZE_WEBPAGE_USER_PROMPT.format(
                 title=title,
@@ -69,9 +67,9 @@ async def summarize_search_result(
     *,
     query: str,
     summarization_model: Runnable[LanguageModelInput, ContentSummary],
+    prompt_date: str,
     config: RunnableConfig | None = None,
     max_content_chars: int = _DEFAULT_MAX_CONTENT_CHARS,
-    prompt_date: str | None = None,
 ) -> ProcessedSearchResult:
     """Summarize a search result for a query, or fall back to its Tavily snippet.
 
@@ -86,10 +84,11 @@ async def summarize_search_result(
         search_result: Raw Tavily result to summarize.
         query: Search query used to focus the summary.
         summarization_model: Structured model runnable returning `ContentSummary`.
+        prompt_date: Preformatted prompt date from `Configuration.today_str`. Required,
+            so the summarizer never falls back to the real clock and stays pinned to
+            the run's `as_of`.
         config: Optional LangChain runnable configuration forwarded to the model.
         max_content_chars: Maximum raw character count sent to the summarizer.
-        prompt_date: Optional preformatted prompt date string; defaults to today's
-            local date formatted via `format_prompt_date`.
 
     Returns:
         `ProcessedSearchResult` preserving `id`, `title`, and `url`.
