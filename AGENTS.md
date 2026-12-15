@@ -1,3 +1,12 @@
 # AGENTS.md
 
-Multi-agent **deep research** system built on LangGraph. A user question is scoped into a brief and a plan, a supervisor delegates tasks to parallel researchers that search the web, and a writer produces the final report. Python 3.13, managed with `uv`. LLMs are initialized through LangChain's `init_chat_model` in `src/delve_anything/models.py` (supporting OpenRouter, OpenAI, Anthropic/Claude, Google GenAI, Ollama, and other LangChain providers; OpenRouter is configured by default), web search through Tavily, and evals and tracing through LangSmith.
+read README.md.
+
+## LangSmith / LangChain Development
+
+- Always consult the official langchain-docs MCP server before implementing LangSmith, LangChain, LangGraph, or Deep Agents functionality.
+- Use langchain-reference MCP to verify API signatures, parameters, and supported methods.
+- Activate relevant official skills before implementation.
+- Never rely solely on training knowledge for these libraries.
+- Check compatibility with installed package versions.
+- Avoid deprecated APIs and outdated implementation patterns.
