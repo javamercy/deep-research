@@ -37,7 +37,9 @@ def _run(run_id: str, *, cost: float | None, misses: int | None = 2, **extra: An
     }
 
 
-def _export(tmp_path: Path, name: str, runs: list[dict]) -> spend.ExportData:
+def _export(
+    tmp_path: Path, name: str, runs: list[dict], *, run_feedback: list[dict] | None = None
+) -> spend.ExportData:
     fetched = FetchedExperiment(
         experiment={
             "id": "exp",
@@ -49,6 +51,7 @@ def _export(tmp_path: Path, name: str, runs: list[dict]) -> spend.ExportData:
         },
         dataset_examples=[{"id": run["reference_example_id"], "inputs": {}} for run in runs],
         examples_with_runs=[{"id": run["reference_example_id"], "runs": [run]} for run in runs],
+        run_feedback=run_feedback or [],
     )
     header, records, _ = build_export(fetched, exported_at="t", ls_version="0.16.12")
     path = tmp_path / f"{name}.jsonl"
@@ -64,12 +67,13 @@ def test_row_sums_agent_cost_and_live_searches_and_keeps_judge_apart(tmp_path: P
 
     assert row["agent_usd"] == 0.6
     assert row["tavily_calls"] == 4
-    assert row["judge_usd"] == row["sim_user_usd"] == spend.NOT_TRACKED
+    assert row["judge_usd"] == 0.0  # no judge verdicts in this experiment
+    assert row["sim_user_usd"] == spend.NOT_TRACKED
     assert row["kind"] == "baseline"
     assert row["date"] == "2026-12-15"
     assert check.warnings == []
     assert spend.markdown_row(row) == (
-        "| 2026-12-15 | e2e-baseline-v1 | baseline | 0.6000 | not tracked | not tracked | 4 "
+        "| 2026-12-15 | e2e-baseline-v1 | baseline | 0.6000 | 0.0000 | not tracked | 4 "
         "| 2 run(s), 0 errored. From evals/exports. |"
     )
 
@@ -179,3 +183,57 @@ def test_cli_prints_row_and_estimate(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert code == EXIT_OK
     assert "| exp | baseline | 0.2000 |" in out
     assert '"estimate_usd": 2.0' in out
+
+
+def _judge_feedback(run_id: str, cost: float | None) -> dict[str, Any]:
+    return {
+        "id": f"fb-{run_id}",
+        "run_id": run_id,
+        "key": "groundedness",
+        "score": 1,
+        "extra": {"judge_prompt": "groundedness@v1:abc", "judge_cost_usd": cost},
+        "created_at": "2026-12-15T11:00:00",
+    }
+
+
+def test_row_sums_judge_cost_apart_from_agent_cost(tmp_path: Path) -> None:
+    export = _export(
+        tmp_path,
+        "e2e-baseline-v1",
+        [_run("a", cost=0.4), _run("b", cost=0.2)],
+        run_feedback=[_judge_feedback("a", 0.0012), _judge_feedback("b", 0.0008)],
+    )
+    check = Completeness()
+
+    row = spend.spend_row(export, check)
+
+    assert row["agent_usd"] == 0.6
+    assert row["judge_usd"] == 0.002
+    assert export.summary["judge_verdicts"] == 2
+    assert "| 0.6000 | 0.0020 |" in spend.markdown_row(row)
+    assert check.warnings == []
+
+
+def test_unknown_judge_cost_is_unknown_and_reported(tmp_path: Path) -> None:
+    export = _export(
+        tmp_path,
+        "exp",
+        [_run("a", cost=0.4)],
+        run_feedback=[_judge_feedback("a", None)],
+    )
+    check = Completeness()
+
+    row = spend.spend_row(export, check)
+
+    assert row["judge_usd"] is None
+    assert "| 0.4000 | unknown |" in spend.markdown_row(row)
+    assert any("judge $ unknown" in w for w in check.warnings)
+
+
+def test_old_export_without_judge_cost_says_not_tracked(tmp_path: Path) -> None:
+    export = _export(tmp_path, "exp", [_run("a", cost=0.4)])
+    del export.summary["judge_cost_usd"]
+
+    row = spend.spend_row(export, Completeness())
+
+    assert row["judge_usd"] == spend.NOT_TRACKED

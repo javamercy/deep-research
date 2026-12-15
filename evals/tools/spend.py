@@ -10,8 +10,10 @@ first), so every number traces back to the same exported LangSmith runs.
 - Agent $: sum of each run's `total_cost_usd` (OpenRouter-reported, per node in
   the E2E target's outputs) plus `retry_cost_usd` (attempts the failed-run
   policy retried). Unknown when any run has no cost; never guessed.
-- Judge $ and Sim user $: "not tracked" until the judge plumbing and the
-  simulated user record their own cost. Never mixed into agent cost.
+- Judge $: sum of `judge_cost_usd` over the experiment's judge verdicts
+  (`evals.judges`, retries included; re-scoring adds to it). "not tracked" for
+  exports made before judge cost was recorded. Never mixed into agent cost.
+- Sim user $: "not tracked" until the simulated user records its own cost.
 - Tavily calls: search-cache misses (live fetches); cache hits cost nothing.
 
 Prints one `e2e/SPEND.md` row per experiment and the cost per node.
@@ -79,6 +81,18 @@ def _tavily_calls(runs: Sequence[Mapping[str, Any]]) -> int | None:
     return sum(misses)
 
 
+def _judge_usd(export: ExportData, check: Completeness) -> float | str | None:
+    """Judge cost from the export summary; `NOT_TRACKED` for exports made before it existed."""
+    if "judge_cost_usd" not in export.summary:
+        return NOT_TRACKED
+    cost = export.summary["judge_cost_usd"]
+    if cost is None:
+        name = export.header["experiment"]["name"]
+        check.warn(f"{name}: some judge verdicts have no cost; judge $ unknown.")
+        return None
+    return float(cost)
+
+
 def spend_row(export: ExportData, check: Completeness) -> dict[str, Any]:
     """One ledger row for an experiment; gaps go to `check`, never filled in."""
     experiment = export.header["experiment"]
@@ -97,7 +111,7 @@ def spend_row(export: ExportData, check: Completeness) -> dict[str, Any]:
         "run": name,
         "kind": (experiment.get("metadata") or {}).get("kind", "experiment"),
         "agent_usd": agent,
-        "judge_usd": NOT_TRACKED,
+        "judge_usd": _judge_usd(export, check),
         "sim_user_usd": NOT_TRACKED,
         "tavily_calls": tavily,
         "runs": len(export.runs),
@@ -108,6 +122,8 @@ def spend_row(export: ExportData, check: Completeness) -> dict[str, Any]:
 def markdown_row(row: Mapping[str, Any]) -> str:
     """The row as it appears in `SPEND.md`."""
     agent = "unknown" if row["agent_usd"] is None else f"{row['agent_usd']:.4f}"
+    judge = row["judge_usd"]
+    judge = "unknown" if judge is None else judge if isinstance(judge, str) else f"{judge:.4f}"
     tavily = "unknown" if row["tavily_calls"] is None else str(row["tavily_calls"])
     note = f"{row['runs']} run(s), {row['errored_runs']} errored. From evals/exports."
     cells = [
@@ -115,7 +131,7 @@ def markdown_row(row: Mapping[str, Any]) -> str:
         row["run"],
         row["kind"],
         agent,
-        row["judge_usd"],
+        judge,
         row["sim_user_usd"],
         tavily,
         note,

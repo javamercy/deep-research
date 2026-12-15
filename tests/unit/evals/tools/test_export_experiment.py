@@ -410,3 +410,31 @@ def test_export_keeps_retry_cost_per_run() -> None:
     summary = next(r for r in records if r["record"] == "summary")
     assert run_record["retry_cost_usd"] == 0.25
     assert summary["agent_cost_usd"] == 0.75
+
+
+def test_judge_verdicts_keep_their_cost_and_are_totalled_apart_from_agent_cost() -> None:
+    judged = _feedback("run-a", "groundedness", 1)
+    judged["extra"] = {"judge_prompt": "groundedness@v1:abc", "judge_cost_usd": 0.0015}
+    judged_b = _feedback("run-b", "groundedness", 0)
+    judged_b["extra"] = {"judge_prompt": "groundedness@v1:abc", "judge_cost_usd": 0.0005}
+    fetched = _fetched(
+        run_feedback=[*_fetched().run_feedback, judged, judged_b],
+    )
+
+    _, records, _ = _build(fetched)
+
+    summary = next(r for r in records if r["record"] == "summary")
+    run_a = next(r for r in records if r["record"] == "run" and r["run_id"] == "run-a")
+    groundedness = next(fb for fb in run_a["feedback"] if fb["key"] == "groundedness")
+    code_check = next(fb for fb in run_a["feedback"] if fb["key"] == "coverage")
+    assert groundedness["judge_prompt"] == "groundedness@v1:abc"
+    assert groundedness["judge_cost_usd"] == 0.0015
+    assert code_check["judge_prompt"] is None
+    assert summary["judge_verdicts"] == 2
+    assert summary["judge_cost_usd"] == 0.002
+    assert summary["agent_cost_usd"] == 1.0  # 2 runs x $0.5, judge cost not mixed in
+
+
+def test_judge_cost_total_is_unknown_when_any_verdict_has_none() -> None:
+    assert ex.judge_cost_usd([]) == 0.0
+    assert ex.judge_cost_usd([{"judge_cost_usd": 0.001}, {"judge_cost_usd": None}]) is None

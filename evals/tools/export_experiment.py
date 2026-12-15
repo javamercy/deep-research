@@ -165,6 +165,9 @@ def _feedback_record(item: Mapping[str, Any]) -> dict[str, Any]:
         "evaluator_run_id": evaluator_run.get("run_id")
         if isinstance(evaluator_run, dict)
         else None,
+        # Set by `evals.judges.JudgeResult.to_evaluation_result`; `None` for code evaluators.
+        "judge_prompt": extra.get("judge_prompt") if isinstance(extra, dict) else None,
+        "judge_cost_usd": extra.get("judge_cost_usd") if isinstance(extra, dict) else None,
         "created_at": str(item.get("created_at")),
     }
 
@@ -176,6 +179,15 @@ def _sorted_feedback(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
 
 def _mean(values: Sequence[float]) -> float | None:
     return round(statistics.fmean(values), 6) if values else None
+
+
+# Any: export records are JSON dicts.
+def judge_cost_usd(judge_feedback: Sequence[Mapping[str, Any]]) -> float | None:
+    """Summed judge cost of these verdicts: `0.0` for none, `None` when any is unknown."""
+    costs = [fb.get("judge_cost_usd") for fb in judge_feedback]
+    if any(cost is None for cost in costs):
+        return None
+    return round(sum(float(cost) for cost in costs if cost is not None), 8)
 
 
 # Any: export records are JSON dicts.
@@ -301,6 +313,12 @@ def build_export(
     env_errored_count = sum(1 for err in run_errors if err["is_environment"])
     agent_errored_count = len(run_errors) - env_errored_count
     error_rate = round(len(run_errors) / len(run_records), 6) if run_records else 0.0
+    summary_records = _sorted_feedback(fetched.summary_feedback)
+    judge_feedback = [
+        fb
+        for fb in [*(fb for r in run_records for fb in r["feedback"]), *summary_records]
+        if fb["judge_prompt"] is not None
+    ]
     costs = [run_cost_usd(r) for r in run_records]
     known_costs = [float(c) for c in costs if c is not None]
     latencies = [float(r["latency_s"]) for r in run_records if r["latency_s"] is not None]
@@ -339,11 +357,13 @@ def build_export(
             if run_records and len(known_costs) == len(costs)
             else None,
             "runs_without_cost": len(costs) - len(known_costs),
+            "judge_verdicts": len(judge_feedback),
+            "judge_cost_usd": judge_cost_usd(judge_feedback),
             "latency_s": {
                 "mean": _mean(latencies),
                 "max": max(latencies) if latencies else None,
             },
-            "summary_feedback": _sorted_feedback(fetched.summary_feedback),
+            "summary_feedback": summary_records,
         }
     )
     header = {

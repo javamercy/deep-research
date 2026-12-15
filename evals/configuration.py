@@ -14,13 +14,13 @@ from pydantic import Field
 
 from delve_anything.configuration import Configuration, LLMModelConfig
 from delve_anything.schemas.base import BaseAppModel
+from evals.judges import judge_llm_config
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from langgraph.store.base import BaseStore
 
-_DEFAULT_SCOPING_JUDGE_MODEL: Final[str] = "openrouter:z-ai/glm-5.3-flash"
 _DEFAULT_SIMULATED_USER_MODEL: Final[str] = "openrouter:tencent/hy4-flash"
 # Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
@@ -76,14 +76,8 @@ class EvalConfiguration(BaseAppModel):
             evaluation run for judges and simulated users.
     """
 
-    scoping_judge_llm_config: LLMModelConfig = Field(
-        default_factory=partial(
-            _build_default_llm_config,
-            model=_DEFAULT_SCOPING_JUDGE_MODEL,
-            reasoning_effort="high",
-            max_output_tokens=32_000,
-        )
-    )
+    # The one eval judge (`evals.judges`): Claude Haiku 5.5, pinned to Anthropic.
+    scoping_judge_llm_config: LLMModelConfig = Field(default_factory=judge_llm_config)
     simulated_user_llm_config: LLMModelConfig = Field(
         default_factory=partial(
             _build_default_llm_config,
