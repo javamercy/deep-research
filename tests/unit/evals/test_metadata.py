@@ -74,20 +74,24 @@ def test_prompt_hashes_cover_every_prompt_and_change_with_the_text(
 
 def test_agent_llm_lists_every_node_and_detects_pinning() -> None:
     default = md.agent_llm(Configuration())
-    pinned_config = Configuration().researcher_llm_config.model_copy(
-        update={
-            "provider_kwargs": {
-                "openrouter_provider": {"order": ["deepinfra/fp8"], "allow_fallbacks": False}
-            }
-        }
-    )
-    pinned = md.agent_llm(Configuration(researcher_llm_config=pinned_config))
+    unpinned = {
+        "price-sorted": {"openrouter_provider": {"sort": "price", "allow_fallbacks": False}},
+        "two-endpoints": {
+            "openrouter_provider": {"order": ["a/fp8", "b/fp8"], "allow_fallbacks": False}
+        },
+        "fallbacks-on": {"openrouter_provider": {"only": ["a/fp8"], "allow_fallbacks": True}},
+        "no-routing": {},
+    }
 
     assert len(default) == len(LLM_CONFIG_FIELD_NAMES)
-    assert "researcher" in default
-    assert default["researcher"]["pinned"] is False
-    assert pinned["researcher"]["pinned"] is True
-    assert pinned["writer"]["pinned"] is False
+    assert all(node["pinned"] for node in default.values())
+    for label, provider_kwargs in unpinned.items():
+        researcher = Configuration().researcher_llm_config.model_copy(
+            update={"provider_kwargs": provider_kwargs}
+        )
+        nodes = md.agent_llm(Configuration(researcher_llm_config=researcher))
+        assert nodes["researcher"]["pinned"] is False, label
+        assert nodes["writer"]["pinned"] is True, label
 
 
 def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
@@ -107,7 +111,7 @@ def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
     assert meta["num_repetitions"] == 3
     assert meta["dataset_version"] == "v0"
     assert meta["dataset_splits"] is None
-    assert meta["provider_pinned"] is False
+    assert meta["provider_pinned"] is True
     assert meta["judge"] is None
     assert meta["models"] == sorted({node["model"] for node in meta["agent_llm"].values()})
     assert all(":" in entry for entry in meta["prompts"])

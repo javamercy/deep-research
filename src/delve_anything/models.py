@@ -552,7 +552,7 @@ def parse_model_spec(model: str) -> tuple[str, str]:
 
     Normalizes the provider prefix to lowercase with underscores (for example,
     `'google-genai'` becomes `'google_genai'`) and preserves any colons inside
-    `model_id` (such as OpenRouter `:floor` or Ollama `:8b` suffixes).
+    `model_id` (such as the Ollama `:8b` tag in `ollama:qwen4:8b`).
 
     Raises:
         ValueError: If `model` is missing a non-empty `'provider'` prefix or
@@ -565,7 +565,7 @@ def parse_model_spec(model: str) -> tuple[str, str]:
     if not separator or not model_id or not provider:
         raise ValueError(
             f"Model {model!r} must use 'provider:model' format "
-            "(for example, 'openrouter:deepseek/deepseek-v4.1-flash-1017:floor', "
+            "(for example, 'openrouter:deepseek/deepseek-v4.1-flash-1214', "
             "'openai:gpt-6-luna', or 'anthropic:claude-haiku-5-5')."
         )
 

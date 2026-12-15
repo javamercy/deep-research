@@ -25,11 +25,16 @@ if TYPE_CHECKING:
     from langgraph.runtime import Runtime
 
 _ENV_PREFIX: Final[str] = "DELVE_ANYTHING_"
-_DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1017:floor"
+_DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1214"
+# The default model is pinned to one OpenRouter endpoint (Pareto Inference, fp8)
+# so every call runs the same model build; without a pin OpenRouter may route to
+# a cheaper 4-bit endpoint. With fallbacks off, a request fails rather than
+# switching endpoints.
+_DEFAULT_OPENROUTER_ENDPOINT: Final[str] = "pareto-inference/fp8"
 # Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
     "openrouter_provider": {
-        "ignore": ["open-inference", "morph", "wafer"],
+        "order": [_DEFAULT_OPENROUTER_ENDPOINT],
         "require_parameters": True,
         "allow_fallbacks": False,
     },
@@ -59,7 +64,7 @@ class LLMModelConfig(BaseAppModel):
 
     Attributes:
         model: Model identifier in `'provider:model'` format (for example,
-            `'openrouter:deepseek/deepseek-v4.1-flash-1017:floor'`,
+            `'openrouter:deepseek/deepseek-v4.1-flash-1214'`,
             `'openai:gpt-6-luna'`, `'anthropic:claude-haiku-5-5'`,
             `'google_genai:gemini-3.8-flash'`, or `'ollama:qwen4:35b-a3b'`).
         max_output_tokens: Maximum output tokens (`max_tokens` for most

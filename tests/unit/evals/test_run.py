@@ -234,6 +234,9 @@ def test_e2e_suite_is_registered_and_wired() -> None:
     assert runner.SUITES["e2e"]().name == "e2e"
     assert spec.rules.splits == ("base",)
     assert spec.configuration is not None
+    assert (
+        spec.configuration.writer_llm_config.model == "openrouter:deepseek/deepseek-v4.1-flash-1214"
+    )
     assert spec.search_cache_version == "v1"
     assert E2ETaskInputs.model_validate(
         {"task_id": "t", "question": "q", "as_of": "2026-12-15"}

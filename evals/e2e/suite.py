@@ -16,6 +16,7 @@ from delve_anything.schemas.base import BaseAppModel
 from evals.e2e.experiment import make_e2e_target
 from evals.e2e.search_cache import SearchCache
 from evals.lint import DatasetRules
+from evals.providers import pin_provider
 from evals.spec import EvalSpec
 
 E2E_DATASET_NAME: Final[str] = "e2e-tasks"
@@ -31,8 +32,8 @@ class E2ETaskInputs(BaseAppModel):
 
 
 def build_e2e_spec() -> EvalSpec:
-    """The E2E suite with the current agent configuration and search cache v1."""
-    configuration = Configuration()
+    """The E2E suite: agent pinned to the eval model and provider, search cache v1."""
+    configuration = pin_provider(Configuration())
     search_cache = SearchCache()
     return EvalSpec(
         name="e2e",

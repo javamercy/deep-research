@@ -20,8 +20,8 @@ if TYPE_CHECKING:
 
     from langgraph.store.base import BaseStore
 
-_DEFAULT_SCOPING_JUDGE_MODEL: Final[str] = "openrouter:z-ai/glm-5.3-flash:floor"
-_DEFAULT_SIMULATED_USER_MODEL: Final[str] = "openrouter:tencent/hy4-flash:floor"
+_DEFAULT_SCOPING_JUDGE_MODEL: Final[str] = "openrouter:z-ai/glm-5.3-flash"
+_DEFAULT_SIMULATED_USER_MODEL: Final[str] = "openrouter:tencent/hy4-flash"
 # Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
     "openrouter_provider": {

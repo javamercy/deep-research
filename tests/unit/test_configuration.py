@@ -5,7 +5,12 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from delve_anything.configuration import Configuration, LLMModelConfig, format_prompt_date
+from delve_anything.configuration import (
+    LLM_CONFIG_FIELD_NAMES,
+    Configuration,
+    LLMModelConfig,
+    format_prompt_date,
+)
 
 _ROLE_CONFIG_FIELDS: tuple[str, ...] = (
     "clarification_llm_config",
@@ -24,7 +29,7 @@ _ROLE_CONFIG_FIELDS: tuple[str, ...] = (
 
 def test_flat_fallback_models_preserve_isolated_provider_kwargs() -> None:
     primary = LLMModelConfig(
-        model="openrouter:deepseek/deepseek-v4.1-flash-1017:floor",
+        model="openrouter:deepseek/deepseek-v4.1-flash-1214",
         provider_kwargs={"openrouter_provider": {"allow_fallbacks": False}},
         fallback_models=(
             LLMModelConfig(model="anthropic:claude-haiku-5-5", reasoning_effort="medium"),
@@ -47,7 +52,7 @@ def test_nested_fallback_models_are_rejected() -> None:
 
     with pytest.raises(ValidationError, match="Nested fallback_models"):
         LLMModelConfig(
-            model="openrouter:deepseek/deepseek-v4.1-flash-1017:floor",
+            model="openrouter:deepseek/deepseek-v4.1-flash-1214",
             fallback_models=(nested,),
         )
 
@@ -170,6 +175,31 @@ def test_configuration_without_default_model_keeps_openrouter_defaults() -> None
     }
     assert config.writer_llm_config.reasoning_effort == "high"
     assert config.writer_llm_config.max_output_tokens == 64_000
+
+
+def test_builtin_default_pins_every_role_to_1214_on_pareto_fp8_without_fallbacks() -> None:
+    config = Configuration()
+
+    roles = [getattr(config, name) for name in LLM_CONFIG_FIELD_NAMES]
+
+    assert {role.model for role in roles} == {"openrouter:deepseek/deepseek-v4.1-flash-1214"}
+    for role in roles:
+        assert role.provider_kwargs["openrouter_provider"] == {
+            "order": ["pareto-inference/fp8"],
+            "require_parameters": True,
+            "allow_fallbacks": False,
+        }
+        assert role.fallback_models == ()
+
+
+def test_builtin_provider_kwargs_are_isolated_per_role() -> None:
+    config = Configuration()
+
+    config.writer_llm_config.provider_kwargs["openrouter_provider"]["order"].append("other")
+
+    assert config.researcher_llm_config.provider_kwargs["openrouter_provider"]["order"] == [
+        "pareto-inference/fp8"
+    ]
 
 
 @pytest.mark.parametrize(
