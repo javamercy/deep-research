@@ -67,6 +67,8 @@ All numeric limits below must be positive integers (`>= 1`).
 | --- | --- | --- |
 | `default_model` | `null` | One `provider:model` applied with clean provider defaults to any omitted `*_llm_config` role |
 | `allow_clarification` | `true` | Allow scoping to pause and ask a clarifying question before research starts |
+| `enable_research_review` | `true` | Audit each researcher's compressed findings against its sources with the `research_reviewer` model; when off, findings pass through unreviewed |
+| `enable_report_review` | `true` | Audit the draft report against the findings with the `report_reviewer` model; when off, the draft is only cleaned and its citations numbered |
 | `max_supervisor_iterations` | `5` | Maximum rounds of supervisor delegation |
 | `max_concurrent_researchers` | `5` | Maximum parallel researchers dispatched per round |
 | `max_researcher_tool_calls` | `5` | Maximum tool calls allowed per researcher |

@@ -163,7 +163,7 @@ def test_load_configuration_merges_layers_with_whole_role_replacement(
                 "max_supervisor_iterations": 2,
                 "max_concurrent_researchers": 3,
                 "writer_llm_config": {
-                    "model": "openrouter:deepseek/deepseek-v4.1-flash-1017:floor",
+                    "model": "openrouter:deepseek/deepseek-v4.1-flash-1214",
                     "provider_kwargs": {"openrouter_provider": {"allow_fallbacks": False}},
                     "reasoning_effort": "high",
                 },
@@ -353,7 +353,7 @@ def test_diagnose_configuration_checks_tavily_primary_fallback_and_langsmith() -
 
 
 def test_diagnose_configuration_fails_on_missing_tavily_or_primary_keys(tmp_path: Path) -> None:
-    config = Configuration(default_model="openrouter:deepseek/deepseek-v4.1-flash-1017:floor")
+    config = Configuration(default_model="openrouter:deepseek/deepseek-v4.1-flash-1214")
 
     report = diagnose_configuration(config, env={})
 

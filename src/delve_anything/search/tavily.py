@@ -7,9 +7,11 @@ import logging
 import os
 import random
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from hashlib import sha256
 from logging import Logger
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from weakref import WeakKeyDictionary
 
@@ -28,7 +30,7 @@ from delve_anything.schemas.recovery import RecoveryEvent, RecoveryStage
 from delve_anything.schemas.sources import SOURCE_ID_LENGTH, TavilySearchResult
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
 logger: Logger = logging.getLogger(__name__)
 
@@ -60,11 +62,42 @@ TavilyTopic = Literal["general", "news", "finance"]
 TavilySearchDepth = Literal["ultra-fast", "fast", "basic", "advanced"]
 
 
-def _get_tavily_client() -> AsyncTavilyClient:
+class TavilySearchClient(Protocol):
+    """The part of `AsyncTavilyClient` this module uses."""
+
+    # Any: mirrors the untyped `AsyncTavilyClient.search` contract.
+    async def search(self, query: str, **kwargs: Any) -> dict[str, Any]:
+        """Run one Tavily search and return its JSON response."""
+        ...
+
+
+_TAVILY_CLIENT_WRAPPER: ContextVar[Callable[[TavilySearchClient], TavilySearchClient] | None] = (
+    ContextVar("tavily_client_wrapper", default=None)
+)
+
+
+@contextmanager
+def wrap_tavily_client(
+    wrapper: Callable[[TavilySearchClient], TavilySearchClient],
+) -> Generator[None]:
+    """Route every Tavily search started in this context through `wrapper`.
+
+    Used by the eval harness to serve searches from a stored cache. Graph nodes
+    run in tasks that copy the caller's context, so wrapping around a graph run
+    covers every search in it. Outside this context nothing changes.
+    """
+    token = _TAVILY_CLIENT_WRAPPER.set(wrapper)
+    try:
+        yield
+    finally:
+        _TAVILY_CLIENT_WRAPPER.reset(token)
+
+
+def _get_tavily_client() -> TavilySearchClient:
     """Return an event-loop-scoped cached `AsyncTavilyClient` instance.
 
     Reads `TAVILY_API_KEY` from the environment and caches one client per
-    running event loop.
+    running event loop. Inside `wrap_tavily_client`, returns the wrapped client.
 
     Raises:
         ValueError: If the `TAVILY_API_KEY` environment variable is unset or empty.
@@ -74,13 +107,13 @@ def _get_tavily_client() -> AsyncTavilyClient:
         raise ValueError(f"{_TAVILY_API_KEY_ENV} environment variable is not set.")
 
     loop = asyncio.get_running_loop()
-    cached = _LOOP_TAVILY_CLIENTS.get(loop)
-    if cached is not None:
-        return cached
+    client = _LOOP_TAVILY_CLIENTS.get(loop)
+    if client is None:
+        client = AsyncTavilyClient(api_key=api_key)
+        _LOOP_TAVILY_CLIENTS[loop] = client
 
-    client = AsyncTavilyClient(api_key=api_key)
-    _LOOP_TAVILY_CLIENTS[loop] = client
-    return client
+    wrapper = _TAVILY_CLIENT_WRAPPER.get()
+    return client if wrapper is None else wrapper(client)
 
 
 def _is_tracking_param(key: str) -> bool:
@@ -242,7 +275,7 @@ def _emit_tavily_circuit_opened_event(
 
 
 async def _execute_tavily_search(
-    client: AsyncTavilyClient,
+    client: TavilySearchClient,
     query: str,
     *,
     max_results: int,

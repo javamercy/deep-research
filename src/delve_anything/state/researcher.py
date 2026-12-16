@@ -8,7 +8,7 @@ from langgraph.graph import add_messages
 
 from delve_anything.channels import ValidatedLastValue
 from delve_anything.schemas.recovery import ErrorCategory
-from delve_anything.schemas.researcher import CompressedResearch, ResearchSection
+from delve_anything.schemas.researcher import CompressedResearch, ResearchGap, ResearchSection
 from delve_anything.schemas.sources import StoredSource
 from delve_anything.state.base import RecoveryEvents, RunStatusChannel
 
@@ -69,6 +69,12 @@ class ResearcherState(_ResearchRecovery):
             handoff to validate citations and render the writer's bibliography
             (wrapped in `ValidatedLastValue` to coerce JSON payloads on edits
             or checkpoints).
+        executed_queries: `tavily_search` queries that ran, in order,
+            including those that returned no sources. Set by
+            `compress_research`.
+        research_gaps: Parts of the topic the retrieved sources did not
+            answer, reported by `compress_research` and passed through review
+            unchanged.
     """
 
     researcher_messages: Annotated[Sequence[BaseMessage], add_messages]
@@ -77,6 +83,8 @@ class ResearcherState(_ResearchRecovery):
     compressed_research: _ValidatedCompressedResearch
     verified_sections: list[ResearchSection]
     sources_by_id: _ValidatedSourcesById
+    executed_queries: list[str]
+    research_gaps: list[ResearchGap]
 
 
 class ResearcherOutputState(_ResearchRecovery):
@@ -91,7 +99,14 @@ class ResearcherOutputState(_ResearchRecovery):
             markers for supervision and with citations for the writer.
         sources_by_id: Query-scoped source records keyed by source ID, used
             for citation validation and the writer's bibliography.
+        executed_queries: `tavily_search` queries that ran, in order,
+            including those that returned no sources. Absent when the attempt
+            failed before compression.
+        research_gaps: Parts of the topic the retrieved sources did not
+            answer. Absent when the attempt failed before compression.
     """
 
     verified_sections: list[ResearchSection]
     sources_by_id: _ValidatedSourcesById
+    executed_queries: NotRequired[list[str]]
+    research_gaps: NotRequired[list[ResearchGap]]

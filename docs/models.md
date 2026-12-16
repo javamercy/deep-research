@@ -1,8 +1,19 @@
 # Models
 
-Models use `provider:model` notation, such as `openai:gpt-6-luna`, `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, or `ollama:qwen4:35b-a3b`. Provider prefixes are normalized to lowercase with underscores (so `google-genai:` becomes `google_genai:`), and colons inside the model ID are preserved.
+Models use `provider:model` notation, such as `openai:gpt-6-luna`, `openrouter:deepseek/deepseek-v4.1-flash-1214`, or `ollama:qwen4:35b-a3b`. Provider prefixes are normalized to lowercase with underscores (so `google-genai:` becomes `google_genai:`), and colons inside the model ID are preserved.
 
-By default, all 11 pipeline roles use `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, so a single OpenRouter key is enough to start.
+By default, all 11 pipeline roles use `openrouter:deepseek/deepseek-v4.1-flash-1214`, so a single OpenRouter key is enough to start. No OpenRouter provider is preferred. Each request may go to any endpoint that serves the model in fp8 and charges at most $0.30 per million output tokens, so a run can move between providers when prices change. If no endpoint passes both filters, the request fails instead of going over the cap:
+
+```json
+"openrouter_provider": {
+  "allow_fallbacks": true,
+  "quantizations": ["fp8"],
+  "max_price": { "completion": "0.30" },
+  "require_parameters": true
+}
+```
+
+`max_price` is in US dollars per million tokens, written as a string: the OpenRouter SDK behind `ChatOpenRouter` drops the whole `openrouter_provider` block, without an error, if a price is a number. These are OpenRouter routing settings (`ChatOpenRouter` kwargs): they apply only to `openrouter:` models and do not affect OpenAI, Anthropic, Google, Ollama, or other providers. Roles set through `default_model` or your own role config do not get them unless you add `openrouter_provider` to that role's `provider_kwargs`.
 
 ## Use one model for everything
 
@@ -41,7 +52,7 @@ Every model you choose must support tool calling and structured output.
 
 ### Provider notes
 
-**OpenRouter:** Built-in role defaults include OpenRouter routing filters (`openrouter_provider`) and strict JSON schema structured output. `delve-anything` automatically translates `max_output_tokens` to `max_completion_tokens`, `reasoning_effort` to `reasoning: {"effort": ...}`, and `timeout_seconds` to milliseconds, and sends the thread `session_id` to improve prompt-cache affinity.
+**OpenRouter:** Built-in role defaults include the fp8 and price-cap routing above (`openrouter_provider`) and strict JSON schema structured output. `delve-anything` automatically translates `max_output_tokens` to `max_completion_tokens`, `reasoning_effort` to `reasoning: {"effort": ...}`, and `timeout_seconds` to milliseconds, and sends the thread `session_id` to improve prompt-cache affinity.
 
 **OpenAI and OpenAI-compatible servers:** Uses standard LangChain parameters with streaming enabled by default. If you point `openai:` at a custom OpenAI-compatible endpoint via `"provider_kwargs": { "base_url": "..." }`, the server may omit token counts while streaming; add `"stream_usage": true` to `provider_kwargs` if your server supports it.
 

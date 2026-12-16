@@ -119,6 +119,10 @@ class ScriptedChatModels:
             pytest.fail(f"Model {model_id!r} was requested but never scripted.")
         return self._model_by_id[model_id]
 
+    def all_received_prompts(self) -> list[list[BaseMessage]]:
+        """Return every prompt any scripted model received, across all roles."""
+        return [prompt for model in self._model_by_id.values() for prompt in model.received_prompts]
+
     def find_violations(self) -> list[str]:
         """Describe every unscripted use, including those production code swallowed."""
         overrun_models = [

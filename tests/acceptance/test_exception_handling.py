@@ -73,13 +73,13 @@ def _compression(count: int = 1) -> AIMessage:
     ]
     return build_tool_response(
         ResearchSynthesisOutput(
-            sections=[ResearchSection(heading="Schedule", findings=findings)], updates=None
+            sections=[ResearchSection(heading="Schedule", findings=findings)], gaps=[], updates=None
         )
     )
 
 
 def _review() -> AIMessage:
-    return build_tool_response(ResearchSynthesisOutput(sections=None, updates=[]))
+    return build_tool_response(ResearchSynthesisOutput(sections=None, gaps=None, updates=[]))
 
 
 def _scope(models: ScriptedChatModels, *task_ids: str) -> None:

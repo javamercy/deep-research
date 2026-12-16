@@ -56,6 +56,7 @@ from delve_anything.schemas.researcher import (
     CompressedResearch,
     ResearchFinding,
     ResearchFindingUpdate,
+    ResearchGap,
     ResearchSection,
     ResearchSynthesisOutput,
 )
@@ -196,6 +197,19 @@ async def _load_researcher_sources(
     `query_keys` is empty or no extraction matches).
     """
     executed_queries, source_ids = _extract_executed_search_records(messages)
+    return await _load_sources_for_queries(
+        store, session_id=session_id, executed_queries=executed_queries, source_ids=source_ids
+    )
+
+
+async def _load_sources_for_queries(
+    store: BaseStore,
+    *,
+    session_id: str,
+    executed_queries: Sequence[str],
+    source_ids: Sequence[str],
+) -> dict[str, StoredSource]:
+    """Fetch `source_ids` from `store`, scoping extractions to `executed_queries`."""
     sources = await get_sources_by_ids(
         store,
         session_id=session_id,
@@ -707,7 +721,27 @@ async def _compress_sources(
         )
         sources_by_id = compact
         synthesis = await synthesize(sources_by_id)
-    return _assign_finding_ids(CompressedResearch(sections=synthesis.sections or [])), sources_by_id
+    compressed = CompressedResearch(sections=synthesis.sections or [], gaps=synthesis.gaps or [])
+    return _assign_finding_ids(compressed), sources_by_id
+
+
+def _build_unsourced_gaps(
+    research_topic: str, executed_queries: Sequence[str]
+) -> list[ResearchGap]:
+    """Report the whole topic as not found when searches ran but kept no sources.
+
+    Compression is skipped without sources, so no model can report gaps. A
+    researcher that ran no searches reports no gap: nothing was looked for.
+    """
+    if not executed_queries:
+        return []
+    return [
+        ResearchGap(
+            aspect=research_topic,
+            status="not_found",
+            missing="The searches returned no usable sources for this topic.",
+        )
+    ]
 
 
 async def compress_research(
@@ -718,7 +752,8 @@ async def compress_research(
     """Synthesize query-scoped sources or end the task on operational failure.
 
     Reuse the snapshot from search salvage when present. Successful compression
-    passes its exact source prefix and ID-tagged findings to review.
+    passes its exact source prefix, ID-tagged findings and coverage gaps to
+    review, together with the queries that ran.
     """
     if runtime.store is None:
         raise ContractViolationError("Runtime store is not available.")
@@ -726,14 +761,20 @@ async def compress_research(
     session_id = get_session_id(config)
     node = "compress_research"
     emit_progress_event(stage="research", node=node, message="Synthesizing notes...")
+    executed_queries, source_ids = _extract_executed_search_records(state["researcher_messages"])
     with collect_recovery_events() as events:
         try:
             sources = state.get("sources_by_id")
             if sources is None:
-                sources = await _load_researcher_sources(
-                    runtime.store, session_id=session_id, messages=state["researcher_messages"]
+                sources = await _load_sources_for_queries(
+                    runtime.store,
+                    session_id=session_id,
+                    executed_queries=executed_queries,
+                    source_ids=source_ids,
                 )
-            compressed = CompressedResearch(sections=[])
+            compressed = CompressedResearch(
+                sections=[], gaps=_build_unsourced_gaps(state["research_topic"], executed_queries)
+            )
             if sources:
                 model = _build_synthesis_model(
                     configuration.compression_llm_config,
@@ -770,6 +811,7 @@ async def compress_research(
         update={
             "compressed_research": compressed,
             "sources_by_id": sources,
+            "executed_queries": executed_queries,
             "recovery_events": events,
         },
     )
@@ -782,14 +824,19 @@ async def review_research(
 ) -> ResearcherOutputState:
     """Review compressed findings against the compression source snapshot.
 
-    Skip empty evidence. On operational model failure, preserve the original
-    sections and source map for deterministic supervisor citation validation.
+    Skip empty evidence, and pass compressed sections through unreviewed when
+    `enable_research_review` is off. On operational model failure, preserve the
+    original sections and source map for deterministic supervisor citation
+    validation. Coverage gaps and executed queries pass through unchanged on
+    every path.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
     node = "review_research"
     emit_progress_event(stage="research", node=node, message="Verifying claims against sources...")
     compressed_research = state["compressed_research"]
+    executed_queries = state.get("executed_queries", [])
+    research_gaps = compressed_research.gaps
     if "sources_by_id" in state:
         sources_by_id = state["sources_by_id"]
     else:
@@ -807,6 +854,19 @@ async def review_research(
             sources_by_id=sources_by_id,
             run_status="completed",
             research_failed=False,
+            executed_queries=executed_queries,
+            research_gaps=research_gaps,
+        )
+
+    if not configuration.enable_research_review:
+        logger.info("node=%s session=%s research review disabled", node, session_id)
+        return ResearcherOutputState(
+            verified_sections=compressed_research.sections,
+            sources_by_id=sources_by_id,
+            run_status="completed",
+            research_failed=False,
+            executed_queries=executed_queries,
+            research_gaps=research_gaps,
         )
 
     messages = [
@@ -853,6 +913,8 @@ async def review_research(
                 run_status="partial",
                 research_failed=False,
                 recovery_events=events,
+                executed_queries=executed_queries,
+                research_gaps=research_gaps,
             )
 
     return ResearcherOutputState(
@@ -861,6 +923,8 @@ async def review_research(
         run_status="completed",
         research_failed=False,
         recovery_events=events,
+        executed_queries=executed_queries,
+        research_gaps=research_gaps,
     )
 
 

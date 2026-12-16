@@ -67,15 +67,53 @@ class ResearchSection(BaseAppModel):
         return [finding for finding in value if finding.statement.strip()]
 
 
+class ResearchGap(BaseAppModel):
+    """Part of the research topic that the retrieved sources did not answer.
+
+    Describes only what the retrieved sources lack. It never claims the
+    information does not exist elsewhere.
+    """
+
+    aspect: str = Field(
+        description=(
+            "The part of the research topic that is unanswered, named in the topic's own terms "
+            "(for example, '2026 income thresholds for France')."
+        )
+    )
+    status: Literal["not_found", "partial"] = Field(
+        description=(
+            "'not_found' when the sources contain no fact for this part; 'partial' when they "
+            "answer only part of it (for example, an older year, only one of the named entities, "
+            "or no exact figure)."
+        )
+    )
+    missing: str = Field(
+        description=(
+            "One plain sentence stating exactly what the sources lack. Do not guess why, and "
+            "do not claim the information does not exist anywhere."
+        )
+    )
+
+
+def _drop_blank_gaps(gaps: Sequence[ResearchGap]) -> list[ResearchGap]:
+    """Drop gaps whose aspect is blank after stripping."""
+    return [gap for gap in gaps if gap.aspect.strip()]
+
+
 class CompressedResearch(BaseAppModel):
     """Comprehensive, source-attributed compressed report organizing all gathered research findings.
 
     Group all relevant facts, metrics, quotes, and source IDs from external
-    search results into thematic sections.
+    search results into thematic sections, and record the parts of the topic
+    the sources did not answer.
     """
 
     sections: list[ResearchSection] = Field(
         description="Thematic sections organizing all relevant research findings and their source IDs."
+    )
+    gaps: list[ResearchGap] = Field(
+        default_factory=list,
+        description="Parts of the research topic the retrieved sources did not answer.",
     )
 
     @field_validator("sections")
@@ -83,6 +121,12 @@ class CompressedResearch(BaseAppModel):
     def filter_sections(cls, value: list[ResearchSection]) -> list[ResearchSection]:
         """Drop sections that contain no remaining findings."""
         return [section for section in value if section.findings]
+
+    @field_validator("gaps")
+    @classmethod
+    def filter_gaps(cls, value: list[ResearchGap]) -> list[ResearchGap]:
+        """Drop gaps whose aspect is blank."""
+        return _drop_blank_gaps(value)
 
 
 class ResearchFindingUpdate(BaseAppModel):
@@ -124,16 +168,24 @@ class ResearchFindingUpdate(BaseAppModel):
 
 
 class ResearchSynthesisOutput(BaseAppModel):
-    """Structured output shared by research compression (`sections`) and review (`updates`).
+    """Structured output shared by research compression (`sections`, `gaps`) and review (`updates`).
 
-    Populate `sections` with `updates: null` during compression, or populate
-    `updates` with `sections: null` during verification/review.
+    Populate `sections` and `gaps` with `updates: null` during compression, or
+    populate `updates` with `sections: null` and `gaps: null` during
+    verification/review.
     """
 
     sections: list[ResearchSection] | None = Field(
         description=(
             "Compression stage only: thematic sections organizing all relevant "
             "research findings and their source IDs. Set to null during verification/review."
+        )
+    )
+    gaps: list[ResearchGap] | None = Field(
+        description=(
+            "Compression stage only: parts of the research topic that the sources did not "
+            "answer (empty list [] when every part is covered). Set to null during "
+            "verification/review."
         )
     )
     updates: list[ResearchFindingUpdate] | None = Field(
@@ -151,3 +203,11 @@ class ResearchSynthesisOutput(BaseAppModel):
         if value is None:
             return None
         return [section for section in value if section.findings]
+
+    @field_validator("gaps")
+    @classmethod
+    def filter_gaps(cls, value: list[ResearchGap] | None) -> list[ResearchGap] | None:
+        """Drop gaps whose aspect is blank while preserving `None`."""
+        if value is None:
+            return None
+        return _drop_blank_gaps(value)

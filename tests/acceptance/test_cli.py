@@ -121,13 +121,14 @@ def _script_full_run(
                         ],
                     )
                 ],
+                gaps=[],
                 updates=None,
             )
         ),
     )
     chat_models.script(
         "research_reviewer",
-        build_tool_response(ResearchSynthesisOutput(sections=None, updates=[])),
+        build_tool_response(ResearchSynthesisOutput(sections=None, gaps=None, updates=[])),
     )
     chat_models.script(
         "writer",

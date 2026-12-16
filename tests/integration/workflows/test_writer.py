@@ -168,6 +168,28 @@ async def test_review_bypass_cleans_draft_and_numbers_sources(
     assert output["recovery_events"][-1].action_taken == "bypass_report_review"
 
 
+async def test_disabled_report_review_cleans_draft_without_recovery_event(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig, store: InMemoryStore
+) -> None:
+    """A switched-off reviewer is a choice, not a failure: no model call, no limitation note."""
+    chat_models.script(
+        "writer",
+        AIMessage(content="# Rail\n\nDaily [abcd1234][deadbeef]\n\n## References\n\nInvented"),
+    )
+    graph = build_writer_graph(None, store)
+
+    output = await graph.ainvoke(
+        _build_input(), run_config, context=build_configuration(enable_report_review=False)
+    )
+
+    report = output["final_report"]
+    assert output["run_status"] == "completed"
+    assert output["recovery_events"] == []
+    assert report.startswith("# Rail\n\nDaily [1]")
+    assert "Invented" not in report and "deadbeef" not in report
+    assert report.count("## Sources") == 1
+
+
 async def test_upstream_partial_survives_successful_review(
     chat_models: ScriptedChatModels, run_config: RunnableConfig, store: InMemoryStore
 ) -> None:

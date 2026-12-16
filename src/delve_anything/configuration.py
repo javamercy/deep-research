@@ -25,13 +25,24 @@ if TYPE_CHECKING:
     from langgraph.runtime import Runtime
 
 _ENV_PREFIX: Final[str] = "DELVE_ANYTHING_"
-_DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1017:floor"
+_DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1214"
+# OpenRouter provider routing for the default model. No provider is preferred:
+# any endpoint that serves fp8 and charges at most $0.30 per million output
+# tokens may take a call, so a run can move between providers as prices change.
+# Without the fp8 filter OpenRouter may route to a cheaper 4-bit endpoint; if no
+# endpoint passes both filters the request fails instead of exceeding the cap.
+# These are `ChatOpenRouter` kwargs: they apply only to `openrouter:` models and
+# never reach other providers (OpenAI, Anthropic, Google, Ollama). The price is a
+# string because the OpenRouter SDK types `max_price` values as strings: with a
+# float it silently drops the whole `provider` block, and no routing is sent.
+_DEFAULT_OPENROUTER_MAX_COMPLETION_PRICE: Final[str] = "0.30"  # $ per 1M output tokens
 # Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
     "openrouter_provider": {
-        "ignore": ["open-inference", "morph", "wafer"],
+        "allow_fallbacks": True,
+        "quantizations": ["fp8"],
+        "max_price": {"completion": _DEFAULT_OPENROUTER_MAX_COMPLETION_PRICE},
         "require_parameters": True,
-        "allow_fallbacks": False,
     },
 }
 # Any: heterogeneous structured-output kwargs forwarded to `with_structured_output`.
@@ -59,7 +70,7 @@ class LLMModelConfig(BaseAppModel):
 
     Attributes:
         model: Model identifier in `'provider:model'` format (for example,
-            `'openrouter:deepseek/deepseek-v4.1-flash-1017:floor'`,
+            `'openrouter:deepseek/deepseek-v4.1-flash-1214'`,
             `'openai:gpt-6-luna'`, `'anthropic:claude-haiku-5-5'`,
             `'google_genai:gemini-3.8-flash'`, or `'ollama:qwen4:35b-a3b'`).
         max_output_tokens: Maximum output tokens (`max_tokens` for most
@@ -163,6 +174,12 @@ class Configuration(BaseAppModel):
             LLM calls.
         allow_clarification: Whether scoping may pause to ask the user a
             clarifying question.
+        enable_research_review: Whether `review_research` audits compressed
+            findings with an LLM. When false, compressed findings pass
+            through unreviewed without a recovery event.
+        enable_report_review: Whether `review_report` audits the draft with
+            an LLM. When false, the draft is only cleaned and its citations
+            formatted, without a recovery event.
         max_concurrent_researchers: Maximum number of parallel researchers
             dispatched per supervisor iteration (advertised in the prompt and
             enforced in `delegate_research`).
@@ -204,6 +221,8 @@ class Configuration(BaseAppModel):
     default_model: str | None = None
     max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
+    enable_research_review: bool = True
+    enable_report_review: bool = True
     max_concurrent_researchers: int = Field(default=5, ge=1)
     max_concurrent_llm_calls: int = Field(default=DEFAULT_LLM_MAX_CONCURRENCY, ge=1)
     max_concurrent_summarizations: int = Field(

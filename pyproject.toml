@@ -120,6 +120,9 @@ testpaths = ["tests"]
 # Makes `tests.*` and `evals.*` importable; importlib mode does not touch sys.path.
 pythonpath = ["."]
 addopts = ["--import-mode=importlib", "-ra"]
+markers = [
+    "judge: ruler tests that call the paid LLM judge; run with RUN_JUDGE_TESTS=1 (results cached in tests/evals/.judge_cache/)",
+]
 strict = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

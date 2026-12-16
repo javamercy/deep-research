@@ -350,3 +350,20 @@ async def test_streaming_is_on_unless_provider_kwargs_disable_it(
     ).ainvoke("Hi")
 
     assert [kwargs["streaming"] for kwargs in received] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [
+        ("ollama:qwen4:8b", ("ollama", "qwen4:8b")),
+        ("Google-GenAI:gemini-3.8-flash", ("google_genai", "gemini-3.8-flash")),
+        (
+            "openrouter:deepseek/deepseek-v4.1-flash-1214",
+            ("openrouter", "deepseek/deepseek-v4.1-flash-1214"),
+        ),
+    ],
+)
+def test_parse_model_spec_normalizes_provider_and_keeps_colons_in_model_id(
+    spec: str, expected: tuple[str, str]
+) -> None:
+    assert models.parse_model_spec(spec) == expected

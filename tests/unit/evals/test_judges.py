@@ -1,0 +1,373 @@
+"""Judge plumbing: pinned model, binary verdict, versioned prompts, own concurrency, cost.
+
+Spec: docs/evals/APPROACH.md §2 (judge), §6 (one criterion per judge), §7 (separation).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import types
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+import pytest
+from evals import judges
+from evals.configuration import EvalConfiguration
+from evals.judges import (
+    DATA_NOT_INSTRUCTIONS,
+    Judge,
+    JudgePrompt,
+    JudgeResult,
+    JudgeUsage,
+    JudgeVerdict,
+    check_prompt_lock,
+    collect_judge_prompts,
+    judge_llm_config,
+    read_lock,
+    update_lock,
+)
+from evals.llm_usage import UsageCallback
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.outputs import ChatGeneration, LLMResult
+from langchain_core.runnables import Runnable
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from langchain_core.runnables import RunnableConfig
+
+GROUNDED = JudgePrompt(
+    name="groundedness",
+    version=1,
+    system="Criterion: every claim in the sentence is supported by the source.",
+    user_template="<sentence>{sentence}</sentence>\n<source>{source}</source>",
+)
+
+
+def _llm_result(
+    *, cost: float | None, input_tokens: int = 100, output_tokens: int = 20
+) -> LLMResult:
+    message = AIMessage(
+        content="{}",
+        usage_metadata={
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+            "output_token_details": {"reasoning": 5},
+        },
+        response_metadata={} if cost is None else {"cost": cost},
+    )
+    return LLMResult(generations=[[ChatGeneration(message=message)]])
+
+
+class _FakeJudgeModel(Runnable[Any, JudgeVerdict]):
+    """Returns a fixed verdict and reports each call's usage to the callbacks it is given."""
+
+    def __init__(
+        self,
+        verdict: JudgeVerdict,
+        *,
+        costs: tuple[float | None, ...] = (0.001,),
+        delay_s: float = 0.0,
+    ) -> None:
+        self.verdict = verdict
+        self.costs = costs
+        self.delay_s = delay_s
+        self.calls: list[tuple[Any, RunnableConfig | None]] = []
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    def invoke(
+        self, input: Any, config: RunnableConfig | None = None, **kwargs: Any
+    ) -> JudgeVerdict:
+        raise NotImplementedError
+
+    async def ainvoke(
+        self, input: Any, config: RunnableConfig | None = None, **kwargs: Any
+    ) -> JudgeVerdict:
+        self.calls.append((input, config))
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(self.delay_s)
+            for callback in (config or {}).get("callbacks") or []:
+                for cost in self.costs:
+                    await callback.on_llm_end(_llm_result(cost=cost), run_id=uuid4())
+            return self.verdict
+        finally:
+            self.in_flight -= 1
+
+
+PASS = JudgeVerdict(evidence="rose 4%", reasoning="The source says 4%.", verdict="pass")
+FAIL = JudgeVerdict(evidence="none", reasoning="The source never says this.", verdict="fail")
+
+
+# --- model settings ---------------------------------------------------------
+
+
+def test_judge_is_haiku_pinned_to_anthropic_without_fallbacks_and_strict_json() -> None:
+    config = judge_llm_config()
+
+    assert config.model == "openrouter:anthropic/claude-haiku-5.5"
+    assert config.provider_kwargs["openrouter_provider"] == {
+        "order": ["anthropic"],
+        "allow_fallbacks": False,
+        "require_parameters": True,
+    }
+    assert config.fallback_models == ()
+    assert config.reasoning_effort == "low"
+    assert config.structured_output_kwargs == {"method": "json_schema", "strict": True}
+
+
+def test_judge_config_can_swap_to_the_runner_up() -> None:
+    config = judge_llm_config(model="openrouter:z-ai/glm-5.3-flash", provider="hyperbolic/bf16")
+
+    assert config.model == "openrouter:z-ai/glm-5.3-flash"
+    assert config.provider_kwargs["openrouter_provider"]["order"] == ["hyperbolic/bf16"]
+
+
+def test_old_eval_configuration_uses_the_same_pinned_judge() -> None:
+    assert EvalConfiguration().scoping_judge_llm_config == judge_llm_config()
+
+
+# --- prompts ----------------------------------------------------------------
+
+
+def test_prompt_renders_system_with_data_rule_and_fills_every_field() -> None:
+    messages = GROUNDED.render(sentence="Sales rose 4%.", source="Sales rose 4% in Q3.")
+
+    assert isinstance(messages[0], SystemMessage)
+    assert isinstance(messages[1], HumanMessage)
+    assert messages[0].content.endswith(DATA_NOT_INSTRUCTIONS)
+    assert messages[1].content == (
+        "<sentence>Sales rose 4%.</sentence>\n<source>Sales rose 4% in Q3.</source>"
+    )
+    assert GROUNDED.fields == ("sentence", "source")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param({"sentence": "s"}, id="missing"),
+        pytest.param({"sentence": "s", "source": "x", "extra": "y"}, id="unexpected"),
+    ],
+)
+def test_prompt_rejects_missing_or_unexpected_fields(values: dict[str, str]) -> None:
+    with pytest.raises(ValueError, match=r"missing fields|unexpected fields"):
+        GROUNDED.render(**values)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        pytest.param({"name": " "}, "name", id="empty-name"),
+        pytest.param({"version": 0}, "version", id="version-zero"),
+        pytest.param({"user_template": "no fields"}, "no fields", id="no-fields"),
+    ],
+)
+def test_prompt_rejects_bad_definitions(kwargs: dict[str, Any], match: str) -> None:
+    base: dict[str, Any] = {
+        "name": "c",
+        "version": 1,
+        "system": "Criterion.",
+        "user_template": "<x>{x}</x>",
+    }
+    with pytest.raises(ValueError, match=match):
+        JudgePrompt(**{**base, **kwargs})
+
+
+def test_fingerprint_tracks_text_but_not_version() -> None:
+    reworded = JudgePrompt(
+        name=GROUNDED.name,
+        version=GROUNDED.version,
+        system=GROUNDED.system + " Numbers must match exactly.",
+        user_template=GROUNDED.user_template,
+    )
+    new_template = JudgePrompt(
+        name=GROUNDED.name,
+        version=GROUNDED.version,
+        system=GROUNDED.system,
+        user_template="<claim>{sentence}</claim>\n<source>{source}</source>",
+    )
+    bumped = JudgePrompt(
+        name=GROUNDED.name,
+        version=2,
+        system=GROUNDED.system,
+        user_template=GROUNDED.user_template,
+    )
+
+    assert reworded.fingerprint != GROUNDED.fingerprint
+    assert new_template.fingerprint != GROUNDED.fingerprint
+    assert bumped.fingerprint == GROUNDED.fingerprint
+    assert GROUNDED.label == f"groundedness@v1:{GROUNDED.fingerprint}"
+
+
+# --- judging ------------------------------------------------------------------
+
+
+async def test_judge_returns_verdict_with_cost_and_traces_prompt_label() -> None:
+    model = _FakeJudgeModel(PASS, costs=(0.0012,))
+    judge = Judge(model=model)
+
+    result = await judge.judge(GROUNDED, sentence="Sales rose 4%.", source="Sales rose 4%.")
+
+    assert result.passed is True
+    assert result.usage.calls == 1
+    assert result.usage.total_cost_usd == pytest.approx(0.0012)
+    assert result.usage.input_tokens == 100
+    assert result.usage.reasoning_tokens == 5
+    _, config = model.calls[0]
+    assert config is not None
+    assert config["run_name"] == "judge:groundedness"
+    assert config["metadata"]["judge_prompt"] == GROUNDED.label
+
+
+async def test_judge_sums_cost_over_retries_and_unknown_cost_stays_unknown() -> None:
+    retried = await Judge(model=_FakeJudgeModel(PASS, costs=(0.001, 0.002))).judge(
+        GROUNDED, sentence="s", source="x"
+    )
+    unknown = await Judge(model=_FakeJudgeModel(PASS, costs=(0.001, None))).judge(
+        GROUNDED, sentence="s", source="x"
+    )
+
+    assert retried.usage.calls == 2
+    assert retried.usage.total_cost_usd == pytest.approx(0.003)
+    assert unknown.usage.total_cost_usd is None
+
+
+async def test_failed_call_makes_cost_unknown() -> None:
+    callback = UsageCallback()
+
+    await callback.on_llm_end(_llm_result(cost=0.001), run_id=uuid4())
+    await callback.on_llm_error(RuntimeError("503"), run_id=uuid4())
+
+    assert callback.usage.calls == 2
+    assert callback.usage.failed_calls == 1
+    assert callback.usage.total_cost_usd is None
+
+
+async def test_judge_has_its_own_concurrency_limit() -> None:
+    model = _FakeJudgeModel(PASS, delay_s=0.01)
+    judge = Judge(model=model, max_concurrency=2)
+
+    await asyncio.gather(*(judge.judge(GROUNDED, sentence=str(i), source="x") for i in range(6)))
+
+    assert model.max_in_flight == 2
+
+
+def test_judge_rejects_zero_concurrency() -> None:
+    with pytest.raises(ValueError, match="max_concurrency"):
+        Judge(model=_FakeJudgeModel(PASS), max_concurrency=0)
+
+
+async def test_judge_propagates_model_errors_so_langsmith_records_an_evaluator_error() -> None:
+    class _Broken(_FakeJudgeModel):
+        async def ainvoke(self, input: Any, config: Any = None, **kwargs: Any) -> JudgeVerdict:
+            raise RuntimeError("judge down")
+
+    with pytest.raises(RuntimeError, match="judge down"):
+        await Judge(model=_Broken(PASS)).judge(GROUNDED, sentence="s", source="x")
+
+
+@pytest.mark.parametrize(("verdict", "score"), [(PASS, 1), (FAIL, 0)])
+def test_result_becomes_feedback_with_judge_details_and_no_error_flag(
+    verdict: JudgeVerdict, score: int
+) -> None:
+    usage = JudgeUsage(calls=1, input_tokens=100, output_tokens=20, cost_usd=0.001)
+    result = JudgeResult(prompt=GROUNDED, model="m", verdict=verdict, usage=usage)
+
+    feedback = result.to_evaluation_result()
+
+    assert feedback.key == "groundedness"
+    assert feedback.score == score
+    assert feedback.value == verdict.verdict
+    assert feedback.comment is not None
+    assert feedback.comment.startswith(f"[{verdict.verdict.upper()}]")
+    assert verdict.evidence in feedback.comment
+    assert feedback.extra is not None
+    assert feedback.extra["judge_prompt"] == GROUNDED.label
+    assert feedback.extra["judge_cost_usd"] == pytest.approx(0.001)
+    assert "error" not in feedback.extra
+
+
+def test_metadata_records_model_provider_and_prompt_labels() -> None:
+    judge = Judge(model=_FakeJudgeModel(PASS), max_concurrency=3)
+    other = JudgePrompt(name="citation_support", version=2, system="S.", user_template="<c>{c}</c>")
+
+    meta = judge.metadata([GROUNDED, other])
+
+    assert meta["model"] == "openrouter:anthropic/claude-haiku-5.5"
+    assert meta["openrouter_provider"]["order"] == ["anthropic"]
+    assert meta["reasoning_effort"] == "low"
+    assert meta["max_concurrency"] == 3
+    assert meta["prompts"] == sorted([GROUNDED.label, other.label])
+    json.dumps(meta)  # goes into experiment metadata
+
+
+# --- registry and lock file --------------------------------------------------------
+
+
+def _module(**prompts: JudgePrompt) -> types.ModuleType:
+    module = types.ModuleType("fake_prompts")
+    for attr, prompt in prompts.items():
+        setattr(module, attr, prompt)
+    module.NOT_A_PROMPT = "ignored"  # type: ignore[attr-defined]
+    return module
+
+
+def test_collect_finds_prompts_and_rejects_duplicate_names() -> None:
+    assert collect_judge_prompts(_module(GROUNDED=GROUNDED)) == {"groundedness": GROUNDED}
+
+    twin = JudgePrompt(name="groundedness", version=1, system="Other.", user_template="<x>{x}</x>")
+    with pytest.raises(ValueError, match="groundedness"):
+        collect_judge_prompts(_module(A=GROUNDED, B=twin))
+
+
+def test_lock_round_trip_and_every_drift_is_reported(tmp_path: Path) -> None:
+    lock_path = tmp_path / "lock.json"
+    prompts = {"groundedness": GROUNDED}
+    update_lock(prompts, lock_path)
+    lock = read_lock(lock_path)
+
+    edited = JudgePrompt(
+        name="groundedness", version=1, system="Changed.", user_template=GROUNDED.user_template
+    )
+    bumped = JudgePrompt(
+        name="groundedness", version=2, system="Changed.", user_template=GROUNDED.user_template
+    )
+    lowered = JudgePrompt(
+        name="groundedness", version=1, system="Changed.", user_template=GROUNDED.user_template
+    )
+
+    assert check_prompt_lock(prompts, lock) == []
+    assert "Bump the version" in check_prompt_lock({"groundedness": edited}, lock)[0]
+    assert "Run --update-lock" in check_prompt_lock({"groundedness": bumped}, lock)[0]
+    assert "not in the lock file" in check_prompt_lock({"new": GROUNDED}, {})[0]
+    assert "not in code" in check_prompt_lock({}, lock)[0]
+    update_lock({"groundedness": bumped}, lock_path)
+    assert (
+        "version went down" in check_prompt_lock({"groundedness": lowered}, read_lock(lock_path))[0]
+    )
+
+
+def test_update_lock_refuses_text_change_without_version_bump(tmp_path: Path) -> None:
+    lock_path = tmp_path / "lock.json"
+    update_lock({"groundedness": GROUNDED}, lock_path)
+    edited = JudgePrompt(
+        name="groundedness", version=1, system="Changed.", user_template=GROUNDED.user_template
+    )
+
+    with pytest.raises(ValueError, match="Bump it first"):
+        update_lock({"groundedness": edited}, lock_path)
+    assert read_lock(lock_path)["groundedness"]["fingerprint"] == GROUNDED.fingerprint
+
+
+def test_repository_judge_prompts_match_the_lock_file() -> None:
+    # Fails when a prompt in evals/judge_prompts.py changes without a version bump.
+    assert check_prompt_lock(collect_judge_prompts(), read_lock()) == []
+
+
+def test_cli_check_passes_on_the_repository(capsys: pytest.CaptureFixture[str]) -> None:
+    assert judges.main(["--check"]) == 0
+    assert "OK" in capsys.readouterr().out
