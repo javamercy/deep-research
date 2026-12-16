@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 import types
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -371,3 +373,24 @@ def test_repository_judge_prompts_match_the_lock_file() -> None:
 def test_cli_check_passes_on_the_repository(capsys: pytest.CaptureFixture[str]) -> None:
     assert judges.main(["--check"]) == 0
     assert "OK" in capsys.readouterr().out
+
+
+def test_cli_run_as_a_script_sees_the_repository_prompts() -> None:
+    # As `python -m evals.judges` the file is `__main__`; it must still find the
+    # prompts in `evals.judge_prompts` (which imports `JudgePrompt` from `evals.judges`).
+    completed = subprocess.run(
+        [sys.executable, "-m", "evals.judges", "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert f"OK: {len(collect_judge_prompts())} judge prompt(s)" in completed.stdout
+    assert len(collect_judge_prompts()) > 0
+
+
+def test_shared_rule_has_no_typos() -> None:
+    assert DATA_NOT_INSTRUCTIONS.endswith(
+        "Judge only the single criterion above, and answer with the requested JSON."
+    )
