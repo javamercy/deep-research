@@ -15,8 +15,11 @@ from evals import run as runner
 from evals.datasets import DatasetExample, derive_example_uuid
 from evals.e2e.suite import E2ETaskInputs, build_e2e_spec
 from evals.lint import DatasetRules
+from evals.providers import eval_openrouter_provider, route_eval_model
 from evals.spec import EvalSpec
 from langsmith import schemas
+
+from delve_anything.configuration import Configuration
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -184,6 +187,30 @@ async def test_dry_run_creates_nothing(
 
 
 @pytest.mark.parametrize(
+    ("configuration", "warned"),
+    [
+        (route_eval_model(Configuration()), False),
+        (Configuration(default_model="openai:gpt-6-luna"), True),
+    ],
+)
+async def test_dry_run_warns_only_when_openrouter_routing_is_unconstrained(
+    tmp_path: Path,
+    repo: Path,
+    evaluate_calls: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+    configuration: Configuration,
+    warned: bool,
+) -> None:
+    spec = _spec(tmp_path, LOCAL, []).model_copy(update={"configuration": configuration})
+
+    await runner.run_suite(  # type: ignore[arg-type]
+        _Client(remote=LOCAL), spec, kind="fix", dry_run=True, repo=repo
+    )
+
+    assert ("OpenRouter routing is not constrained" in capsys.readouterr().out) is warned
+
+
+@pytest.mark.parametrize(
     ("remote", "rows", "kwargs", "message"),
     [
         (LOCAL, [*LOCAL, _example("bad", "  ")], {}, "dataset lint found"),
@@ -236,6 +263,10 @@ def test_e2e_suite_is_registered_and_wired() -> None:
     assert spec.configuration is not None
     assert (
         spec.configuration.writer_llm_config.model == "openrouter:deepseek/deepseek-v4.1-flash-1214"
+    )
+    assert (
+        spec.configuration.writer_llm_config.provider_kwargs["openrouter_provider"]
+        == eval_openrouter_provider()
     )
     assert spec.search_cache_version == "v1"
     assert spec.simulated_user is not None

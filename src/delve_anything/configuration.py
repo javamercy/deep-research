@@ -26,17 +26,21 @@ if TYPE_CHECKING:
 
 _ENV_PREFIX: Final[str] = "DELVE_ANYTHING_"
 _DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1214"
-# The default model is pinned to one OpenRouter endpoint (Pareto Inference, fp8)
-# so every call runs the same model build; without a pin OpenRouter may route to
-# a cheaper 4-bit endpoint. With fallbacks off, a request fails rather than
-# switching endpoints.
-_DEFAULT_OPENROUTER_ENDPOINT: Final[str] = "pareto-inference/fp8"
+# OpenRouter provider routing for the default model. No provider is preferred:
+# any endpoint that serves fp8 and charges at most $0.30 per million output
+# tokens may take a call, so a run can move between providers as prices change.
+# Without the fp8 filter OpenRouter may route to a cheaper 4-bit endpoint; if no
+# endpoint passes both filters the request fails instead of exceeding the cap.
+# These are `ChatOpenRouter` kwargs: they apply only to `openrouter:` models and
+# never reach other providers (OpenAI, Anthropic, Google, Ollama).
+_DEFAULT_OPENROUTER_MAX_COMPLETION_PRICE: Final[float] = 0.30  # $ per 1M output tokens
 # Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
     "openrouter_provider": {
-        "order": [_DEFAULT_OPENROUTER_ENDPOINT],
+        "allow_fallbacks": True,
+        "quantizations": ["fp8"],
+        "max_price": {"completion": _DEFAULT_OPENROUTER_MAX_COMPLETION_PRICE},
         "require_parameters": True,
-        "allow_fallbacks": False,
     },
 }
 # Any: heterogeneous structured-output kwargs forwarded to `with_structured_output`.

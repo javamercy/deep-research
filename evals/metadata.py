@@ -11,8 +11,10 @@ Every experiment the runner starts carries:
 - `configuration_hash`: hash of the whole agent `Configuration` except `as_of`
   (models, providers, limits); the pre-run cost estimate only uses past
   experiments with the same hash;
-- `provider_pinned`: whether every node is pinned to one OpenRouter provider
-  with fallbacks off (APPROACH §9). False until the model and provider are chosen;
+- `provider_routing_constrained`: whether every node's OpenRouter routing is
+  constrained (APPROACH §9): pinned to one endpoint with fallbacks off, or
+  filtered to named quantizations under a completion price cap. False for
+  suites with no agent and for non-OpenRouter nodes;
 - `judge`: judge model and prompt version (`None` until judge plumbing exists);
 - `simulated_user`: simulated-user model, provider and prompt hash (`None` for
   suites without one);
@@ -81,10 +83,14 @@ def prompt_hashes() -> dict[str, str]:
 
 
 # Any: provider settings are arbitrary JSON forwarded to OpenRouter.
-def _is_pinned(provider_kwargs: dict[str, Any]) -> bool:
+def _is_routing_constrained(provider_kwargs: dict[str, Any]) -> bool:
+    """One endpoint with fallbacks off, or quantization-filtered under a completion price cap."""
     provider = provider_kwargs.get("openrouter_provider") or {}
     chosen = provider.get("only") or provider.get("order") or []
-    return len(chosen) == 1 and provider.get("allow_fallbacks") is False
+    pinned = len(chosen) == 1 and provider.get("allow_fallbacks") is False
+    max_price = provider.get("max_price") or {}
+    filtered = bool(provider.get("quantizations")) and max_price.get("completion") is not None
+    return pinned or filtered
 
 
 def agent_llm(configuration: Configuration) -> dict[str, dict[str, Any]]:
@@ -95,7 +101,7 @@ def agent_llm(configuration: Configuration) -> dict[str, dict[str, Any]]:
         nodes[field_name.removesuffix(_LLM_CONFIG_SUFFIX)] = {
             "model": config.model,
             "openrouter_provider": config.provider_kwargs.get("openrouter_provider"),
-            "pinned": _is_pinned(config.provider_kwargs),
+            "routing_constrained": _is_routing_constrained(config.provider_kwargs),
             "temperature": config.temperature,
             "reasoning_effort": config.reasoning_effort,
             "max_output_tokens": config.max_output_tokens,
@@ -162,7 +168,8 @@ def build_metadata(
         "agent_llm": llm,
         "configuration_hash": configuration_hash(configuration),
         "pipeline": pipeline_switches(configuration),
-        "provider_pinned": bool(llm) and all(node["pinned"] for node in llm.values()),
+        "provider_routing_constrained": bool(llm)
+        and all(node["routing_constrained"] for node in llm.values()),
         "judge": judge,
         "simulated_user": simulated_user,
         "dataset_name": dataset_name,

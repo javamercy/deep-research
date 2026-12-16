@@ -246,7 +246,7 @@ See [How it works](docs/how-it-works.md) for the full pipeline and failure-recov
 
 ## Models & Providers
 
-Models use `provider:model` notation. By default, all 11 roles use `openrouter:deepseek/deepseek-v4.1-flash-1214`, pinned to OpenRouter's Pareto Inference fp8 endpoint with fallbacks off.
+Models use `provider:model` notation. By default, all 11 roles use `openrouter:deepseek/deepseek-v4.1-flash-1214`, routed by OpenRouter to any fp8 endpoint that charges at most $0.30 per million output tokens (OpenRouter-only routing; other providers are unaffected).
 
 | Provider | Model Prefix | API Key | Notes |
 | --- | --- | --- | --- |

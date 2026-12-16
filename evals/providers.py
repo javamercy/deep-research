@@ -1,55 +1,79 @@
-"""Provider pinning for eval runs (APPROACH §9): one model, one OpenRouter endpoint, no fallbacks.
+"""Model and OpenRouter routing for eval runs (APPROACH §9): one model, fp8 only, price-capped.
 
-Owner decision 2026-12-15: `deepseek/deepseek-v4.1-flash-1214` on the
-`pareto-inference/fp8` endpoint, for evals and for the `src` defaults alike.
-Before that, `:floor` sent each call to the cheapest endpoint, which for `1017`
-was an fp4 one (Relace), so two runs of the same code could run different model
-builds. Eval runs still apply this pin themselves, so a later change to the
-`src` defaults cannot silently change what an experiment measures.
+Owner decision 2026-12-16: `deepseek/deepseek-v4.1-flash-1214` for evals and
+the `src` defaults alike, with no preferred provider. Any OpenRouter endpoint
+that serves fp8 and charges at most $0.30 per million output tokens may take a
+call, so a run can move between providers when prices change; if none passes
+both filters, the request fails instead of exceeding the cap. This replaced the
+2026-12-15 pin to `pareto-inference/fp8`, which doubled its price overnight.
+Before that pin, `:floor` sent each call to the cheapest endpoint, which for
+`1017` was an fp4 one, so the fp8 filter stays. Eval runs apply this routing
+themselves, so a later change to the `src` defaults cannot silently change what
+an experiment measures. Which provider served each call is kept in the run
+capture (`response_metadata["provider"]`).
 
-Routing per OpenRouter's Provider Routing docs ("Targeting Specific Provider
-Endpoints"): an exact endpoint slug in `order` with `allow_fallbacks: false`
-routes only there and fails otherwise. `:floor` is dropped: it bypasses that
-routing and adds flex-tier endpoints. Changing the pin is a deliberate change
-that shows in the experiment metadata, never a silent fallback.
+Routing per OpenRouter's Provider Selection docs: `quantizations` and
+`max_price` (USD per million tokens) filter endpoints; `allow_fallbacks: true`
+lets every endpoint that passes them serve the request. Verified live
+2026-12-16: a numeric `max_price` is enforced. `openrouter_provider` is a
+`ChatOpenRouter` kwarg, so it is set only on `openrouter:` models; other
+providers (OpenAI, Anthropic, Google, Ollama) never receive it.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from delve_anything.configuration import LLM_CONFIG_FIELD_NAMES
+from delve_anything.models import parse_model_spec
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from delve_anything.configuration import Configuration
 
 EVAL_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1214"
-EVAL_PROVIDER: Final[str] = "pareto-inference/fp8"
+EVAL_QUANTIZATIONS: Final[tuple[str, ...]] = ("fp8",)
+EVAL_MAX_COMPLETION_PRICE: Final[float] = 0.30  # $ per 1M output tokens
+_OPENROUTER: Final[str] = "openrouter"
 
 
-def pin_provider(
-    configuration: Configuration,
-    *,
-    model: str = EVAL_MODEL,
-    provider: str = EVAL_PROVIDER,
-) -> Configuration:
-    """Return `configuration` with every node on `model`, served only by `provider`.
+# Any: OpenRouter provider settings are arbitrary JSON.
+def eval_openrouter_provider() -> dict[str, Any]:
+    """A fresh copy of the OpenRouter `provider` routing every eval node uses."""
+    return {
+        "allow_fallbacks": True,
+        "quantizations": list(EVAL_QUANTIZATIONS),
+        "max_price": {"completion": EVAL_MAX_COMPLETION_PRICE},
+        "require_parameters": True,
+    }
+
+
+# Any: provider kwargs vary in value type across SDKs.
+def _routed_kwargs(model: str, provider_kwargs: Mapping[str, Any]) -> dict[str, Any]:
+    """`provider_kwargs` with the eval routing on OpenRouter models and none elsewhere."""
+    kwargs = {key: value for key, value in provider_kwargs.items() if key != "openrouter_provider"}
+    provider, _ = parse_model_spec(model)
+    if provider == _OPENROUTER:
+        kwargs["openrouter_provider"] = eval_openrouter_provider()
+    return kwargs
+
+
+def route_eval_model(configuration: Configuration, *, model: str = EVAL_MODEL) -> Configuration:
+    """Return `configuration` with every node on `model` and the eval OpenRouter routing.
 
     Other per-node settings (temperature, reasoning effort, token limits,
-    structured output, streaming) are kept. Model fallbacks are removed.
+    structured output, streaming) are kept. Model fallbacks are removed. A
+    non-OpenRouter `model` gets no `openrouter_provider` kwarg.
     """
     updates = {}
     for field_name in LLM_CONFIG_FIELD_NAMES:
         config = getattr(configuration, field_name)
-        provider_kwargs = {
-            **config.provider_kwargs,
-            "openrouter_provider": {
-                "order": [provider],
-                "allow_fallbacks": False,
-                "require_parameters": True,
-            },
-        }
         updates[field_name] = config.model_copy(
-            update={"model": model, "provider_kwargs": provider_kwargs, "fallback_models": ()}
+            update={
+                "model": model,
+                "provider_kwargs": _routed_kwargs(model, config.provider_kwargs),
+                "fallback_models": (),
+            }
         )
     return configuration.model_copy(update=updates)

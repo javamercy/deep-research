@@ -177,7 +177,7 @@ def test_configuration_without_default_model_keeps_openrouter_defaults() -> None
     assert config.writer_llm_config.max_output_tokens == 64_000
 
 
-def test_builtin_default_pins_every_role_to_1214_on_pareto_fp8_without_fallbacks() -> None:
+def test_builtin_default_routes_every_role_to_fp8_endpoints_under_the_price_cap() -> None:
     config = Configuration()
 
     roles = [getattr(config, name) for name in LLM_CONFIG_FIELD_NAMES]
@@ -185,21 +185,33 @@ def test_builtin_default_pins_every_role_to_1214_on_pareto_fp8_without_fallbacks
     assert {role.model for role in roles} == {"openrouter:deepseek/deepseek-v4.1-flash-1214"}
     for role in roles:
         assert role.provider_kwargs["openrouter_provider"] == {
-            "order": ["pareto-inference/fp8"],
+            "allow_fallbacks": True,
+            "quantizations": ["fp8"],
+            "max_price": {"completion": 0.30},
             "require_parameters": True,
-            "allow_fallbacks": False,
         }
         assert role.fallback_models == ()
+
+
+def test_builtin_default_prefers_no_provider() -> None:
+    routing = Configuration().writer_llm_config.provider_kwargs["openrouter_provider"]
+
+    assert "order" not in routing
+    assert "only" not in routing
 
 
 def test_builtin_provider_kwargs_are_isolated_per_role() -> None:
     config = Configuration()
 
-    config.writer_llm_config.provider_kwargs["openrouter_provider"]["order"].append("other")
+    config.writer_llm_config.provider_kwargs["openrouter_provider"]["quantizations"].append("fp4")
+    config.writer_llm_config.provider_kwargs["openrouter_provider"]["max_price"]["completion"] = 9
 
-    assert config.researcher_llm_config.provider_kwargs["openrouter_provider"]["order"] == [
-        "pareto-inference/fp8"
-    ]
+    assert config.researcher_llm_config.provider_kwargs["openrouter_provider"] == {
+        "allow_fallbacks": True,
+        "quantizations": ["fp8"],
+        "max_price": {"completion": 0.30},
+        "require_parameters": True,
+    }
 
 
 @pytest.mark.parametrize(

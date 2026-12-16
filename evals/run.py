@@ -197,8 +197,11 @@ async def run_suite(
     )
     if metadata["git"]["dirty"]:
         print("WARNING: the checkout has uncommitted changes; the git SHA does not cover them.")
-    if not metadata["provider_pinned"] and spec.configuration is not None:
-        print("WARNING: OpenRouter providers are not pinned; runs may hit different providers.")
+    if not metadata["provider_routing_constrained"] and spec.configuration is not None:
+        print(
+            "WARNING: OpenRouter routing is not constrained (one endpoint, or quantization "
+            "+ price cap); runs may hit different model builds or prices."
+        )
     if dry_run:
         print(json.dumps(metadata, indent=1, sort_keys=True))
         print("Dry run: no experiment created, no model called.")

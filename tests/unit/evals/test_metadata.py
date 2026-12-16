@@ -73,26 +73,41 @@ def test_prompt_hashes_cover_every_prompt_and_change_with_the_text(
     assert changed == ["scoping.CREATE_PLAN_SYSTEM_PROMPT"]
 
 
-def test_agent_llm_lists_every_node_and_detects_pinning() -> None:
+def test_agent_llm_lists_every_node_and_detects_constrained_routing() -> None:
     default = md.agent_llm(Configuration())
-    unpinned = {
+    constrained = {
+        "one-endpoint": {"openrouter_provider": {"order": ["a/fp8"], "allow_fallbacks": False}},
+        "fp8-under-cap": {
+            "openrouter_provider": {
+                "allow_fallbacks": True,
+                "quantizations": ["fp8"],
+                "max_price": {"completion": 0.30},
+            }
+        },
+    }
+    unconstrained = {
         "price-sorted": {"openrouter_provider": {"sort": "price", "allow_fallbacks": False}},
         "two-endpoints": {
             "openrouter_provider": {"order": ["a/fp8", "b/fp8"], "allow_fallbacks": False}
         },
         "fallbacks-on": {"openrouter_provider": {"only": ["a/fp8"], "allow_fallbacks": True}},
+        "fp8-without-cap": {"openrouter_provider": {"quantizations": ["fp8"]}},
+        "cap-without-quantization": {"openrouter_provider": {"max_price": {"completion": 0.3}}},
+        "prompt-cap-only": {
+            "openrouter_provider": {"quantizations": ["fp8"], "max_price": {"prompt": 0.1}}
+        },
         "no-routing": {},
     }
 
     assert len(default) == len(LLM_CONFIG_FIELD_NAMES)
-    assert all(node["pinned"] for node in default.values())
-    for label, provider_kwargs in unpinned.items():
+    assert all(node["routing_constrained"] for node in default.values())
+    for label, provider_kwargs in {**constrained, **unconstrained}.items():
         researcher = Configuration().researcher_llm_config.model_copy(
             update={"provider_kwargs": provider_kwargs}
         )
         nodes = md.agent_llm(Configuration(researcher_llm_config=researcher))
-        assert nodes["researcher"]["pinned"] is False, label
-        assert nodes["writer"]["pinned"] is True, label
+        assert nodes["researcher"]["routing_constrained"] is (label in constrained), label
+        assert nodes["writer"]["routing_constrained"] is True, label
 
 
 def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
@@ -112,7 +127,7 @@ def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
     assert meta["num_repetitions"] == 3
     assert meta["dataset_version"] == "v0"
     assert meta["dataset_splits"] is None
-    assert meta["provider_pinned"] is True
+    assert meta["provider_routing_constrained"] is True
     assert meta["configuration_hash"] == md.configuration_hash(Configuration())
     assert meta["pipeline"] == {"research_review": True, "report_review": True}
     assert meta["judge"] is None
@@ -138,7 +153,7 @@ def test_suite_without_agent_has_no_models(tmp_path: Path) -> None:
 
     assert meta["models"] == []
     assert meta["configuration_hash"] is None
-    assert meta["provider_pinned"] is False
+    assert meta["provider_routing_constrained"] is False
     assert meta["dataset_splits"] == ["dev"]
 
 
