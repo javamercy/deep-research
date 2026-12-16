@@ -124,12 +124,14 @@ async def test_resumed_conversation_reaches_a_cited_report(
                         ],
                     )
                 ],
+                gaps=[],
                 updates=None,
             )
         ),
     )
     chat_models.script(
-        "research_reviewer", build_tool_response(ResearchSynthesisOutput(sections=None, updates=[]))
+        "research_reviewer",
+        build_tool_response(ResearchSynthesisOutput(sections=None, gaps=None, updates=[])),
     )
     writer = chat_models.script(
         "writer", AIMessage(content="# Trenes\n\nAmbas rutas operan a diario. [3c3fa584]")

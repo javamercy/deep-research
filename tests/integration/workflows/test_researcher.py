@@ -13,6 +13,7 @@ from tests.doubles.tavily import ScriptedTavilyClient
 from delve_anything.recovery import ContractViolationError
 from delve_anything.schemas.researcher import (
     ResearchFinding,
+    ResearchGap,
     ResearchSection,
     ResearchSynthesisOutput,
 )
@@ -45,11 +46,11 @@ def _build_compression() -> AIMessage:
     # Source IDs hash the scheme-less canonical URL //example.org/a.
     finding = ResearchFinding(statement="A train runs.", source_ids=["3c3fa584"])
     section = ResearchSection(heading="Service", findings=[finding])
-    return build_tool_response(ResearchSynthesisOutput(sections=[section], updates=None))
+    return build_tool_response(ResearchSynthesisOutput(sections=[section], gaps=[], updates=None))
 
 
 def _build_review() -> AIMessage:
-    return build_tool_response(ResearchSynthesisOutput(sections=None, updates=[]))
+    return build_tool_response(ResearchSynthesisOutput(sections=None, gaps=None, updates=[]))
 
 
 @pytest.fixture
@@ -86,6 +87,8 @@ async def test_first_turn_failure_ends_without_findings(
     assert "secret" not in output["failure_reason"]
     assert output["verified_sections"] == []
     assert output["sources_by_id"] == {}
+    assert "research_gaps" not in output
+    assert "executed_queries" not in output
 
 
 @pytest.mark.usefixtures("evidence")
@@ -236,6 +239,8 @@ async def test_clean_empty_research_completes_without_recovery(
     assert output["research_failed"] is False
     assert output["recovery_events"] == []
     assert output["verified_sections"] == []
+    assert output["executed_queries"] == []
+    assert output["research_gaps"] == []
 
 
 @pytest.mark.usefixtures("evidence")
@@ -323,3 +328,90 @@ async def test_searches_respect_per_turn_and_total_budgets(
     assert 'remaining="1"' in researcher.received_prompts[1][-1].text
     assert output["run_status"] == "completed"
     assert output["verified_sections"] == []
+
+
+_PARTIAL_GAP = ResearchGap(
+    aspect="Weekend timetable", status="partial", missing="Only weekday times were found."
+)
+
+
+@pytest.mark.usefixtures("evidence")
+@pytest.mark.parametrize(
+    ("review", "run_status"),
+    [(_build_review(), "completed"), (TimeoutError(), "partial")],
+    ids=["reviewed", "review_bypassed"],
+)
+async def test_compression_gaps_and_queries_reach_output(
+    chat_models: ScriptedChatModels,
+    run_config: RunnableConfig,
+    review: AIMessage | Exception,
+    run_status: str,
+) -> None:
+    """Gaps reported by compression survive review unchanged, even when review fails."""
+    finding = ResearchFinding(statement="A train runs.", source_ids=["3c3fa584"])
+    chat_models.script(
+        "compression",
+        build_tool_response(
+            ResearchSynthesisOutput(
+                sections=[ResearchSection(heading="Service", findings=[finding])],
+                gaps=[_PARTIAL_GAP],
+                updates=None,
+            )
+        ),
+    )
+    chat_models.script("research_reviewer", review)
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["run_status"] == run_status
+    assert output["research_gaps"] == [_PARTIAL_GAP]
+    assert output["executed_queries"] == ["rail"]
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_queries_without_results_are_still_recorded(
+    chat_models: ScriptedChatModels, tavily_client: ScriptedTavilyClient, run_config: RunnableConfig
+) -> None:
+    """A search that found nothing is evidence of where the researcher looked."""
+    tavily_client.script("rail weekend", [])
+    chat_models.script(
+        "researcher",
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "tavily_search", "args": {"query": query}, "id": query}
+                for query in ("rail", "rail weekend")
+            ],
+        ),
+        AIMessage(content="Done"),
+    )
+    chat_models.script("compression", _build_compression())
+    chat_models.script("research_reviewer", _build_review())
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["executed_queries"] == ["rail", "rail weekend"]
+
+
+async def test_searches_without_sources_report_whole_topic_not_found(
+    chat_models: ScriptedChatModels, tavily_client: ScriptedTavilyClient, run_config: RunnableConfig
+) -> None:
+    """Without sources compression is skipped, so code reports the whole topic as not found."""
+    tavily_client.script("rail", [])
+    chat_models.script("researcher", _build_search(), AIMessage(content="Done"))
+    chat_models.script("summarization")
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+
+    assert output["verified_sections"] == []
+    assert output["executed_queries"] == ["rail"]
+    assert output["research_gaps"] == [
+        ResearchGap(
+            aspect="Rail",
+            status="not_found",
+            missing="The searches returned no usable sources for this topic.",
+        )
+    ]

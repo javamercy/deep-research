@@ -50,7 +50,7 @@ from delve_anything.recovery import (
 )
 from delve_anything.schemas.recovery import ErrorCategory, RecoveryEvent, RunStatus
 from delve_anything.schemas.research_plan import ResearchPlan, TaskStatus
-from delve_anything.schemas.researcher import ResearchSection
+from delve_anything.schemas.researcher import ResearchGap, ResearchSection
 from delve_anything.schemas.sources import StoredSource
 from delve_anything.state.researcher import ResearcherInputState, ResearcherOutputState
 from delve_anything.state.supervisor import (
@@ -81,6 +81,14 @@ _SUPERVISOR_TOOLS: Final[tuple[type[BaseModel], ...]] = (
 _EMPTY_FINDINGS_MARKDOWN: Final[str] = (
     "## Fully Comprehensive Findings\n\nNo verified findings were supported by the retrieved sources."
 )
+
+
+_SUPERVISOR_GAPS_HEADING: Final[str] = "Unresolved After Search"
+_WRITER_GAPS_HEADING: Final[str] = "Not Found in Searched Sources"
+_GAP_STATUS_LABELS: Final[dict[str, str]] = {
+    "not_found": "not found",
+    "partial": "partially answered",
+}
 
 
 class _ResearchTaskInput(TypedDict):
@@ -849,10 +857,46 @@ def _isolate_researcher(
     )
 
 
+def _format_research_gaps(
+    gaps: Sequence[ResearchGap],
+    *,
+    heading: str,
+    executed_queries: Sequence[str] = (),
+) -> str:
+    """Render coverage gaps as a Markdown block, or `""` when there are none.
+
+    Each gap becomes `- <aspect> (<status>): <missing>` with whitespace
+    collapsed. `executed_queries`, when given, follow as a `Searches run:` list
+    so the reader can see where the researcher already looked.
+    """
+    if not gaps:
+        return ""
+    lines = [f"### {heading}", ""]
+    lines.extend(
+        f"- {' '.join(gap.aspect.split())} ({_GAP_STATUS_LABELS[gap.status]}): "
+        f"{' '.join(gap.missing.split())}"
+        for gap in gaps
+    )
+    if executed_queries:
+        lines.extend(["", "Searches run:"])
+        lines.extend(f"- {' '.join(query.split())}" for query in executed_queries)
+    return "\n".join(lines)
+
+
+def _append_block(content: str, block: str) -> str:
+    """Append `block` after a blank line, leaving `content` unchanged when `block` is empty."""
+    return f"{content}\n\n{block}" if block else content
+
+
 def _render_researcher_output(
     task: _ResearchTaskInput, output: ResearcherOutputState
 ) -> _ResearcherUpdate:
-    """Keep failed attempts out of writer input and validate citations on successful ones."""
+    """Keep failed attempts out of writer input and validate citations on successful ones.
+
+    Coverage gaps follow the findings in both renderings: the writer's copy
+    comes after the bibliography, and only the supervisor's copy lists the
+    searches that ran.
+    """
     events = output.get("recovery_events", [])
     if output.get("research_failed"):
         return _isolate_researcher(
@@ -874,11 +918,22 @@ def _render_researcher_output(
         if search_error is not None:
             return _isolate_researcher(task, category=search_error.error_category, events=events)
 
-    supervisor_findings = _format_verified_research(
-        sections=output["verified_sections"],
-        sources_by_id=output["sources_by_id"],
-        include_citations=False,
-        include_sources=False,
+    gaps = output.get("research_gaps", [])
+    writer_research = _append_block(
+        writer_research, _format_research_gaps(gaps, heading=_WRITER_GAPS_HEADING)
+    )
+    supervisor_findings = _append_block(
+        _format_verified_research(
+            sections=output["verified_sections"],
+            sources_by_id=output["sources_by_id"],
+            include_citations=False,
+            include_sources=False,
+        ),
+        _format_research_gaps(
+            gaps,
+            heading=_SUPERVISOR_GAPS_HEADING,
+            executed_queries=output.get("executed_queries", []),
+        ),
     )
     return _ResearcherUpdate(
         compressed_researches=[(task["research_topic"], writer_research)],

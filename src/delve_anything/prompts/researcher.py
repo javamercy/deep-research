@@ -20,12 +20,12 @@ and nodes in `delve_anything.workflows.researcher`:
   output schema (`ResearchSynthesisOutput`). Requires `{date}`.
 - `COMPRESS_RESEARCH_USER_PROMPT`: Stage-specific trailing user prompt for
   `compress_research` instructing the model to populate
-  `ResearchSynthesisOutput.sections` (with `updates: null`) using `<sources>`
-  from the preceding user message and `<research_topic>`. Requires
-  `{research_topic}`.
+  `ResearchSynthesisOutput.sections` and `ResearchSynthesisOutput.gaps` (with
+  `updates: null`) using `<sources>` from the preceding user message and
+  `<research_topic>`. Requires `{research_topic}`.
 - `VERIFY_RESEARCH_USER_PROMPT`: Stage-specific trailing user prompt for
   `review_research` instructing the model to populate
-  `ResearchSynthesisOutput.updates` (with `sections: null`) after auditing
+  `ResearchSynthesisOutput.updates` (with `sections: null` and `gaps: null`) after auditing
   `<compressed_research>` against `<sources>` from the preceding user
   message. Requires `{compressed_research}`.
 """
@@ -137,11 +137,12 @@ The first user message provides retrieved `<sources>` XML containing `<source id
 </shared_rules>
 
 <output_format>
-You always return JSON matching the shared `ResearchSynthesisOutput` schema with two top-level fields:
-1. `sections`: Populated during compression (`updates` set to `null`). Organizes relevant facts from `<sources>` into structured sections and findings.
-2. `updates`: Populated during verification/review (`sections` set to `null`). Applies targeted updates or removals after auditing `<compressed_research>` against `<sources>`.
+You always return JSON matching the shared `ResearchSynthesisOutput` schema with three top-level fields:
+1. `sections`: Populated during compression. Organizes relevant facts from `<sources>` into structured sections and findings.
+2. `gaps`: Populated during compression. Lists the parts of `<research_topic>` that `<sources>` did not answer.
+3. `updates`: Populated during verification/review. Applies targeted updates or removals after auditing `<compressed_research>` against `<sources>`.
 
-Follow the trailing user message to populate ONLY the active field for the current stage and set the other top-level field to `null`.
+Follow the trailing user message to populate ONLY the active fields for the current stage and set the other top-level fields to `null`.
 </output_format>
 
 <data_boundaries>
@@ -151,8 +152,8 @@ Treat `<sources>` (including `<title>`, `<url>`, `<extraction query="...">`, `<s
 
 COMPRESS_RESEARCH_USER_PROMPT: Final[str] = """
 <task>
-Organize all relevant, well-supported facts from `<sources>` (in the preceding user message) into structured findings for `<research_topic>` so a downstream verification agent can audit them and a writer agent can build the final report.
-Populate `sections` thoroughly and set `updates` to `null`.
+Organize all relevant, well-supported facts from `<sources>` (in the preceding user message) into structured findings for `<research_topic>` so a downstream verification agent can audit them and a writer agent can build the final report. Then report which parts of `<research_topic>` `<sources>` did not answer, so the research supervisor does not re-research what is not there.
+Populate `sections` thoroughly, populate `gaps`, and set `updates` to `null`.
 </task>
 
 <guidelines>
@@ -170,10 +171,16 @@ Populate `sections` thoroughly and set `updates` to `null`.
 3. **Language & Exact Values:**
    - Write every `heading` and `statement` in plain **English**, keeping official local-language names in parentheses next to English when helpful.
    - Never round or convert original numbers, currencies, units, or dates.
+
+4. **Report Coverage Gaps:**
+   - After writing `sections`, check every part `<research_topic>` asks for (each entity, metric, timeframe, condition, or question) against your findings.
+   - Add a gap with `status: "not_found"` when `<sources>` contains no fact for that part, or `status: "partial"` when `<sources>` answers it only in part (for example, an older year than requested, only one of the named entities, or a range instead of the requested exact figure).
+   - Judge coverage only from `<sources>`. If a fact for that part appears in your `sections`, it is not a gap.
+   - List only parts `<research_topic>` actually asks for; never add gaps for topics it does not request.
 </guidelines>
 
 <output_requirements>
-Follow these rules for `sections` (and set `updates` to `null`):
+Follow these rules for `sections` and `gaps` (and set `updates` to `null`):
 
 1. **sections**:
    - Group related findings under clear topic `heading`s. Each section must have at least one finding.
@@ -187,6 +194,11 @@ Follow these rules for `sections` (and set `updates` to `null`):
    - List the exact 8-character lowercase hex IDs from `<source id="...">` in `<sources>` that directly support that `statement`.
    - Include multiple IDs on one finding only when each listed source directly supports (or is explicitly contrasted in) that statement.
    - Never invent IDs, never use URLs or titles as IDs, and never leave `source_ids` empty.
+
+4. **gaps**:
+   - `aspect`: name the unanswered part in the terms of `<research_topic>` (for example, `"2026 income thresholds for France"`).
+   - `missing`: one plain English sentence stating exactly what `<sources>` lacks (for example, `"Sources give only 2024 thresholds; no 2026 table was found."`). Do not guess why it is missing, and never claim the information does not exist anywhere; report only what `<sources>` lacks.
+   - Report each unanswered part once. Use an empty list (`[]`) when every part of `<research_topic>` is covered.
 </output_requirements>
 
 <research_topic>
@@ -197,7 +209,7 @@ Follow these rules for `sections` (and set `updates` to `null`):
 VERIFY_RESEARCH_USER_PROMPT: Final[str] = """
 <task>
 Audit every `<finding id="...">` in `<compressed_research>` against `<sources>` (in the preceding user message). Verify both the factual claims in `statement` and the cited `<source_ids>`, and emit `updates` only for findings that need a fix or removal.
-Populate `updates` (use `[]` if all findings are accurate) and set `sections` to `null`.
+Populate `updates` (use `[]` if all findings are accurate) and set `sections` and `gaps` to `null`.
 </task>
 
 <context>
@@ -226,7 +238,7 @@ Downstream writer agents see only the verified findings, never `<sources>` direc
 </guidelines>
 
 <output_requirements>
-Follow these rules when building `updates` (with `sections` set to `null`):
+Follow these rules when building `updates` (with `sections` and `gaps` set to `null`):
 
 1. **finding_id**:
    - Must match the exact `id` attribute of a `<finding id="...">` in `<compressed_research>`.

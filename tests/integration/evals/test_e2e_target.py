@@ -143,12 +143,14 @@ def _script_happy_path(
                         ],
                     )
                 ],
+                gaps=[],
                 updates=None,
             )
         ),
     )
     chat_models.script(
-        "research_reviewer", build_tool_response(ResearchSynthesisOutput(sections=None, updates=[]))
+        "research_reviewer",
+        build_tool_response(ResearchSynthesisOutput(sections=None, gaps=None, updates=[])),
     )
     chat_models.script(
         "writer", AIMessage(content=f"# Trains\n\nBoth routes run daily. [{_SOURCE_ID}]")

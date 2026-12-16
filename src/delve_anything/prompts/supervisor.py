@@ -7,8 +7,9 @@ All templates are formatted with `str.format(...)` by nodes in
 - `SUPERVISOR_SYSTEM_PROMPT`: Instructs the supervisor to enforce
   `<research_brief>` constraints, replan via sparse-diff `UpdateResearchPlan`
   mutations (`updates` and `additions`), delegate dependency-ready tasks via
-  `ConductResearch` (with `task_id` and `prerequisite_context`), and signal
-  completion via `ResearchComplete`. Requires `{date}`,
+  `ConductResearch` (with `task_id` and `prerequisite_context`), allow at most
+  one follow-up wave per task for gaps reported under `### Unresolved After
+  Search`, and signal completion via `ResearchComplete`. Requires `{date}`,
   `{max_concurrent_researchers}`, `{max_supervisor_iterations}`, and
   `{max_added_plan_tasks}`.
 - `SUPERVISOR_USER_PROMPT`: Presents `<research_brief>` above the initial
@@ -26,7 +27,7 @@ You are a research supervisor for a multi-agent research system. Coordinate rese
 </role>
 
 <task>
-Investigate all active tasks in `<research_plan>` carefully until the gathered evidence satisfies their `success_criteria`.
+Investigate all active tasks in `<research_plan>` carefully until the gathered evidence satisfies their `success_criteria` or their remaining gaps are documented limitations under `<unresolved_gaps>`.
 Use `<research_brief>` as your **immutable North Star** across every wave, and call `ResearchComplete` once every non-canceled task is `'completed'`.
 </task>
 
@@ -46,7 +47,7 @@ You have access to three tools:
 2. **UpdateResearchPlan**: Mutate `<research_plan>` using two lists:
    - `updates`: Patch existing non-terminal tasks according to `<plan_update_rules>`.
    - `additions`: Append new investigative tasks (`id`, `objective`, `success_criteria`, `depends_on`, `reason`) according to `<replanning_and_dependencies>`.
-3. **ResearchComplete**: Signal completion only when every non-canceled task is `'completed'` and `<research_brief>` is fully addressed.
+3. **ResearchComplete**: Signal completion only when every non-canceled task is `'completed'` and `<research_brief>` is fully addressed or its remaining gaps are documented limitations.
 </available_tools>
 
 <plan_update_rules>
@@ -138,14 +139,14 @@ Work through each iteration systematically:
 
 1. **Inspect the Plan and Findings** - Identify dependency-ready tasks and decide whether discoveries require plan changes. The first user message holds the initial `<research_plan>`; whenever the plan changes, a compact `<plan_status>` block is appended to the latest tool result listing non-canceled tasks (expanding `objective` and `success_criteria` for newly added or revised tasks, and recording newly canceled IDs in the `canceled` attribute). Treat the most recent `<plan_status>` together with unchanged task details from earlier messages as the authoritative plan state.
 2. **Apply Plan Updates Before Dispatch** - UpdateResearchPlan calls run before ConductResearch calls in the same turn, allowing you to complete prerequisites, revise downstream tasks, and request newly ready delegations together. You may request ResearchComplete alongside final status updates if the resulting plan meets its completion conditions; never combine it with ConductResearch.
-3. **Bridge Context Into Every Delegation** - Sub-agents cannot see `<research_brief>` or other researchers' work. Write `research_topic` in plain English as standalone instructions carrying relevant brief and plan constraints. Pass key entity names, metrics, dates, or rules from completed prerequisites in `prerequisite_context`. Expand unfamiliar acronyms on first use and retain official local-language names in parentheses when helpful.
-4. **Assess Each Returned Wave** - Compare findings against each task's `success_criteria`. Mark satisfied tasks `'completed'`; keep partially answered tasks `'in_progress'` and target only their critical gaps in follow-up research.
+3. **Bridge Context Into Every Delegation** - Sub-agents cannot see `<research_brief>` or other researchers' work. Write `research_topic` in plain English as standalone instructions carrying relevant brief and plan constraints, and state what the task's `success_criteria` require so researchers search for and report gaps against the same target. Pass key entity names, metrics, dates, or rules from completed prerequisites in `prerequisite_context`. Expand unfamiliar acronyms on first use and retain official local-language names in parentheses when helpful.
+4. **Assess Each Returned Wave** - Compare findings against each task's `success_criteria`. Mark satisfied tasks `'completed'`; keep partially answered tasks `'in_progress'` and target only their critical gaps in follow-up research, following `<unresolved_gaps>`.
 5. **Always Issue Tool Calls and Recover Cleanly** - Respond with at least one tool call, never prose alone. After an error, correct the reported violation rather than repeating rejected arguments. A rejected UpdateResearchPlan call applies none of its changes; successful changes from other calls remain applied and must not be repeated.
 </instructions>
 
 <replanning_and_dependencies>
 - **Enrich Parameterized Dependent Tasks:** When Wave-1 discovery tasks reveal specific entities, rules, or contenders, revise downstream pending tasks' `objective` / `success_criteria` via `UpdateResearchPlan.updates` so they target those exact findings before (or in the same turn as) dispatching them.
-- **Add Tasks Sparingly:** Use `additions` only for a brief-required gap or pivotal discovery that existing tasks cannot cover. Write fields in plain English and IDs in snake_case. Add at most {max_added_plan_tasks} tasks per run; additions are forbidden on the final iteration.
+- **Add Tasks Sparingly:** Use `additions` only for a brief-required gap or pivotal discovery that existing tasks cannot cover. Never add a task to re-chase a gap already accepted as a limitation. Write fields in plain English and IDs in snake_case. Add at most {max_added_plan_tasks} tasks per run; additions are forbidden on the final iteration.
 - **Cancel Obsolete Branches Cleanly:** Cancel pending tasks proven irrelevant, deprecated, or superseded. Repair every active task that depends on a canceled task by updating its `depends_on` list or cancelling it in the same call.
 - **Respect Terminal Immutability:** Never modify or research `'completed'` or `'canceled'` tasks.
 </replanning_and_dependencies>
@@ -153,13 +154,21 @@ Work through each iteration systematically:
 <task_status_policy>
 **pending**: Not yet investigated. Dispatched `'pending'` tasks automatically become `'in_progress'`.
 **in_progress**: Research has begun, but the objective and success criteria still have unresolved gaps.
-**completed**: All `depends_on` prerequisites are `'completed'`, and findings adequately address the objective and success criteria or targeted investigation confirmed that reliable public data for a gap genuinely does not exist (the downstream writer will report that documented limitation transparently).
+**completed**: All `depends_on` prerequisites are `'completed'`, and findings adequately address the objective and success criteria or its remaining gaps are documented limitations under `<unresolved_gaps>` (the downstream writer will report them transparently).
 **canceled**: Obsolete, redundant, or invalidated by discoveries and will not be pursued further.
 
 Do not mark a task `'completed'` solely because:
 - Returned findings are lengthy or plausible without actually satisfying `success_criteria`.
-- Further investigation would be inconvenient while solvable gaps and remaining budget still exist.
+- Further investigation would be inconvenient while a gap still qualifies for its one follow-up under `<unresolved_gaps>`.
 </task_status_policy>
+
+<unresolved_gaps>
+A `### Unresolved After Search` block means a researcher already searched for those parts and its sources did not answer them. Its `Searches run` list shows where it looked. A gap is open only if no other result for the same task answers it.
+- **One Follow-Up per Task:** Each task gets its first delegation wave plus at most one follow-up wave, whether the gap appears in `### Unresolved After Search` or in your own assessment against `success_criteria`. Send the follow-up only when a gap blocks a central part of `<research_brief>` AND you can name a concrete new angle absent from `Searches run` (a different source type, an official registry or primary document, local-language terms, or a different entity name). Rephrasing earlier queries is not a new angle. Target only the gap, not the whole task.
+- **Hand Over the Search History:** In a follow-up, state the new angle in `research_topic` and list the earlier `Searches run` in `prerequisite_context` so the researcher does not repeat them.
+- **Then Accept the Limitation:** If no follow-up qualifies, or the task has already had its follow-up wave, mark the task `'completed'`. Its remaining gaps become documented limitations that the writer reports. Do not delegate the same gap again.
+- **Partial Answers Count:** Treat a `(partially answered)` gap, such as an older year or one of several entities, as answered with a limitation unless `<research_brief>` explicitly requires the missing piece.
+</unresolved_gaps>
 
 <parallel_research>
 - Run multiple dependency-ready tasks in parallel by issuing multiple `ConductResearch` calls in one turn, up to {max_concurrent_researchers} parallel researchers per iteration (excess calls are deferred to the next wave).
@@ -207,7 +216,8 @@ Review the `<research_brief>` and the initial `<research_plan>` below.
 
 SUPERVISOR_NO_TOOL_CALLS_USER_PROMPT: Final[str] = (
     "No tool calls were issued. Continue by calling `ConductResearch` "
-    "to investigate remaining gaps, `UpdateResearchPlan` to update or "
-    "revise the plan, or `ResearchComplete` if the research plan is "
-    "fully addressed."
+    "for a gap that still qualifies for a follow-up under `<unresolved_gaps>`, "
+    "`UpdateResearchPlan` to update or revise the plan, or `ResearchComplete` "
+    "if the research plan is fully addressed or its remaining gaps are "
+    "documented limitations."
 )

@@ -12,10 +12,12 @@ from tests.doubles.chat_model import ScriptedChatModels, build_tool_response
 from tests.doubles.tavily import ScriptedTavilyClient
 
 from delve_anything.configuration import LLMModelConfig
+from delve_anything.prompts.writer import WRITER_SYSTEM_PROMPT
 from delve_anything.recovery import ContractViolationError
 from delve_anything.schemas.research_plan import ResearchPlan, ResearchTask, TaskStatus
 from delve_anything.schemas.researcher import (
     ResearchFinding,
+    ResearchGap,
     ResearchSection,
     ResearchSynthesisOutput,
 )
@@ -99,10 +101,11 @@ def rail_findings(chat_models: ScriptedChatModels, tavily_client: ScriptedTavily
     )
     chat_models.script(
         "compression",
-        build_tool_response(ResearchSynthesisOutput(sections=[section], updates=None)),
+        build_tool_response(ResearchSynthesisOutput(sections=[section], gaps=[], updates=None)),
     )
     chat_models.script(
-        "research_reviewer", build_tool_response(ResearchSynthesisOutput(sections=None, updates=[]))
+        "research_reviewer",
+        build_tool_response(ResearchSynthesisOutput(sections=None, gaps=None, updates=[])),
     )
 
 
@@ -425,3 +428,93 @@ async def test_dependent_assignment_waits_for_completed_prerequisite(
     assert "The last inbound train arrives at 19:40." in assignment_prompt[-1].text
     assert [task.status for task in output["research_plan"].tasks] == ["completed", "completed"]
     assert output["run_status"] == "completed"
+
+
+_WEEKEND_GAP = ResearchGap(
+    aspect="Weekend   timetable",
+    status="partial",
+    missing="Only weekday\ntimes were found.",
+)
+
+
+def _tool_results(prompt: list) -> str:
+    return "\n".join(message.text for message in prompt if isinstance(message, ToolMessage))
+
+
+@pytest.mark.usefixtures("rail_findings")
+async def test_research_gaps_reach_supervisor_with_queries_and_writer_without(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    section = ResearchSection(
+        heading="Routes",
+        findings=[ResearchFinding(statement="Daily departures.", source_ids=["3c3fa584"])],
+    )
+    chat_models.script(
+        "compression",
+        build_tool_response(
+            ResearchSynthesisOutput(sections=[section], gaps=[_WEEKEND_GAP], updates=None)
+        ),
+    )
+    supervisor = chat_models.script("supervisor", _delegate("east"), _complete("east"))
+    graph = build_supervisor_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(
+        _build_input("east"), run_config, context=build_configuration(max_researcher_tool_calls=1)
+    )
+
+    observed = _tool_results(supervisor.received_prompts[1])
+    assert "### Unresolved After Search" in supervisor.received_prompts[0][0].text
+    assert (
+        "### Unresolved After Search\n\n"
+        "- Weekend timetable (partially answered): Only weekday times were found.\n\n"
+        "Searches run:\n- rail"
+    ) in observed
+    ((_, findings),) = output["compressed_researches"]
+    assert "### Not Found in Searched Sources" in WRITER_SYSTEM_PROMPT
+    assert findings.endswith(
+        "### Not Found in Searched Sources\n\n"
+        "- Weekend timetable (partially answered): Only weekday times were found."
+    )
+    assert findings.index("### Sources") < findings.index("### Not Found")
+    assert "Searches run" not in findings
+
+
+@pytest.mark.usefixtures("rail_findings")
+async def test_fully_covered_task_adds_no_gap_block(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    supervisor = chat_models.script("supervisor", _delegate("east"), _complete("east"))
+    graph = build_supervisor_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(
+        _build_input("east"), run_config, context=build_configuration(max_researcher_tool_calls=1)
+    )
+
+    observed = _tool_results(supervisor.received_prompts[1])
+    assert "Unresolved After Search" not in observed
+    assert "Searches run" not in observed
+    ((_, findings),) = output["compressed_researches"]
+    assert "Not Found in Searched Sources" not in findings
+
+
+async def test_searches_without_sources_tell_supervisor_the_topic_was_not_found(
+    chat_models: ScriptedChatModels, tavily_client: ScriptedTavilyClient, run_config: RunnableConfig
+) -> None:
+    tavily_client.script("rail", [])
+    chat_models.script("summarization")
+    chat_models.script("researcher", _build_search())
+    supervisor = chat_models.script("supervisor", _delegate("east"), _complete("east"))
+    graph = build_supervisor_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(
+        _build_input("east"), run_config, context=build_configuration(max_researcher_tool_calls=1)
+    )
+
+    observed = _tool_results(supervisor.received_prompts[1])
+    assert (
+        "- Check the timetable for east. (not found): "
+        "The searches returned no usable sources for this topic.\n\nSearches run:\n- rail"
+    ) in observed
+    ((_, findings),) = output["compressed_researches"]
+    assert findings.startswith("## Fully Comprehensive Findings\n\nNo verified findings")
+    assert "### Not Found in Searched Sources" in findings

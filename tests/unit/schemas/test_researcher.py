@@ -1,13 +1,16 @@
 """Normalize research evidence before it enters the report.
 
-Baseline: ResearchFinding, ResearchFindingUpdate, ResearchSection and CompressedResearch.
+Baseline: ResearchFinding, ResearchFindingUpdate, ResearchSection, CompressedResearch,
+ResearchGap and ResearchSynthesisOutput.
 """
 
 from delve_anything.schemas.researcher import (
     CompressedResearch,
     ResearchFinding,
     ResearchFindingUpdate,
+    ResearchGap,
     ResearchSection,
+    ResearchSynthesisOutput,
 )
 
 
@@ -48,3 +51,38 @@ def test_compression_discards_blank_findings_and_newly_empty_sections() -> None:
     )
 
     assert research.sections == [ResearchSection(heading="Revenue", findings=[fact])]
+
+
+def _gap(aspect: str) -> ResearchGap:
+    return ResearchGap(aspect=aspect, status="not_found", missing="No source states it.")
+
+
+def test_compression_discards_gaps_without_an_aspect() -> None:
+    kept = _gap("2026 thresholds")
+
+    research = CompressedResearch(sections=[], gaps=[_gap(" \n "), kept])
+    synthesis = ResearchSynthesisOutput(sections=[], gaps=[_gap(""), kept], updates=None)
+
+    assert research.gaps == [kept]
+    assert synthesis.gaps == [kept]
+
+
+def test_review_output_keeps_null_gaps() -> None:
+    synthesis = ResearchSynthesisOutput(sections=None, gaps=None, updates=[])
+
+    assert synthesis.gaps is None
+
+
+def test_compressed_research_defaults_to_no_gaps_and_keeps_them_on_update() -> None:
+    gap = _gap("Weekend timetable")
+
+    assert CompressedResearch(sections=[]).gaps == []
+    assert CompressedResearch(sections=[], gaps=[gap]).with_updates(sections=[]).gaps == [gap]
+
+
+def test_gaps_are_required_in_the_structured_output_schema() -> None:
+    """Strict structured output needs every field listed as required."""
+    schema = ResearchSynthesisOutput.model_json_schema()
+
+    assert set(schema["required"]) == {"sections", "gaps", "updates"}
+    assert set(schema["$defs"]["ResearchGap"]["required"]) == {"aspect", "status", "missing"}
