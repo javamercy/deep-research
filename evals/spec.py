@@ -35,6 +35,8 @@ class EvalSpec(BaseModel):
             providers per node), or `None` for suites that don't run the agent.
         search_cache_version: Search cache version the target reads, or `None`.
         judge: Judge model and prompt version, or `None` while there is no judge.
+        simulated_user: Simulated-user model, provider and prompt hash, or `None`
+            for suites without one.
         max_budget_usd: Default hard budget cap in USD for one run of this suite,
             or `None` when uncapped unless `--max-budget` is passed.
         fallback_cost_per_run_usd: Conservative per-run cost estimate in USD used
@@ -58,5 +60,7 @@ class EvalSpec(BaseModel):
     search_cache_version: str | None = None
     # Any: judge description is free-form JSON recorded in metadata.
     judge: dict[str, Any] | None = None
+    # Any: simulated-user description is free-form JSON recorded in metadata.
+    simulated_user: dict[str, Any] | None = None
     max_budget_usd: float | None = Field(default=None, gt=0)
     fallback_cost_per_run_usd: float | None = Field(default=None, ge=0)

@@ -14,6 +14,8 @@ Every experiment the runner starts carries:
 - `provider_pinned`: whether every node is pinned to one OpenRouter provider
   with fallbacks off (APPROACH §9). False until the model and provider are chosen;
 - `judge`: judge model and prompt version (`None` until judge plumbing exists);
+- `simulated_user`: simulated-user model, provider and prompt hash (`None` for
+  suites without one);
 - `dataset_name`, `dataset_version` (tag), `dataset_splits`, `num_repetitions`,
   `search_cache_version`: the keys `evals.tools.export_experiment` reads.
 
@@ -128,6 +130,7 @@ def build_metadata(
     num_repetitions: int,
     search_cache_version: str | None,
     judge: dict[str, Any] | None = None,
+    simulated_user: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """All metadata for one experiment. `configuration=None` for suites with no agent."""
     prompts = prompt_hashes()
@@ -144,6 +147,7 @@ def build_metadata(
         "configuration_hash": configuration_hash(configuration),
         "provider_pinned": bool(llm) and all(node["pinned"] for node in llm.values()),
         "judge": judge,
+        "simulated_user": simulated_user,
         "dataset_name": dataset_name,
         "dataset_version": dataset_version,
         "dataset_splits": list(dataset_splits) if dataset_splits else None,

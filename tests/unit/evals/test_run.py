@@ -238,6 +238,8 @@ def test_e2e_suite_is_registered_and_wired() -> None:
         spec.configuration.writer_llm_config.model == "openrouter:deepseek/deepseek-v4.1-flash-1214"
     )
     assert spec.search_cache_version == "v1"
+    assert spec.simulated_user is not None
+    assert spec.simulated_user["openrouter_provider"]["order"] == ["pearl-research/fp8"]
     assert spec.max_budget_usd is not None and spec.max_budget_usd > 0
     assert spec.fallback_cost_per_run_usd is not None and spec.fallback_cost_per_run_usd > 0
     assert E2ETaskInputs.model_validate(
@@ -390,3 +392,22 @@ async def test_runner_estimates_from_matching_exports_and_reserves_mean_cost(
     assert code == 0
     assert "from 1 exported run(s) with this configuration" in out
     assert guards == [{"max_budget_usd": 6.0, "reserve_per_run_usd": 0.3}]
+
+
+async def test_runner_records_judge_and_simulated_user_in_experiment_metadata(
+    tmp_path: Path, repo: Path, evaluate_calls: list[dict[str, Any]]
+) -> None:
+    spec = _spec(tmp_path, LOCAL, []).model_copy(
+        update={
+            "judge": {"model": "openrouter:anthropic/claude-haiku-5.5"},
+            "simulated_user": {"model": "openrouter:tencent/hy4-flash"},
+        }
+    )
+    client = _Client(remote=LOCAL)
+
+    code = await runner.run_suite(client, spec, kind="baseline", repo=repo)  # type: ignore[arg-type]
+
+    assert code == 0
+    meta = client.created[0]["metadata"]
+    assert meta["judge"] == {"model": "openrouter:anthropic/claude-haiku-5.5"}
+    assert meta["simulated_user"] == {"model": "openrouter:tencent/hy4-flash"}

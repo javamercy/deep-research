@@ -51,6 +51,7 @@ _ENVIRONMENT_CATEGORIES: Final[frozenset[str]] = frozenset(
         "budget_exceeded",
         "os_error",
         "run_file_missing",
+        "simulated_user",
     }
 )
 _TIMEOUT_INDICATORS: Final[tuple[str, ...]] = ("timeout", "timed out")
@@ -76,6 +77,8 @@ def _infer_category_from_text(error_type: str, message: str) -> str:
         return "budget_exceeded"
     if "clarificationlimit" in combined:
         return "clarification_limit"
+    if "simulateduser" in combined:
+        return "simulated_user"
     if "runfilemissing" in combined:
         return "run_file_missing"
     if any(token in combined for token in _TIMEOUT_INDICATORS):
@@ -113,6 +116,21 @@ def describe_run_error(exc: BaseException) -> dict[str, Any]:
             "error_class": "agent",
             "is_environment": False,
             "is_transient": False,
+        }
+    if error_type == "SimulatedUserError":
+        cause = exc.__cause__
+        cause_transient = (
+            cause is not None
+            and isinstance(cause, Exception)
+            and describe_run_error(cause)["is_transient"]
+        )
+        return {
+            "type": error_type,
+            "message": sanitize_error_message(str(exc)),
+            "category": "simulated_user",
+            "error_class": "environment",
+            "is_environment": True,
+            "is_transient": bool(cause_transient),
         }
     if error_type == "RunFileMissingError":
         return {

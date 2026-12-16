@@ -8,7 +8,9 @@ when they need intermediate artefacts (brief, plan, research notes, ...).
 An evaluator change never re-runs the agent: `rescore_experiment` adds new
 scores to an existing experiment from its stored outputs (APPROACH §2).
 
-Dataset example inputs: `{"task_id": str, "question": str, "as_of": "YYYY-MM-DD"}`.
+Dataset example inputs: `{"task_id": str, "question": str, "as_of": "YYYY-MM-DD"}`,
+plus an optional `persona` for clarify tasks (`evals.simulated_user.Persona`).
+The persona drives the simulated user and is never shown to the agent.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 from langsmith.evaluation import aevaluate
 
 from evals.e2e.target import RUNS_DIR, run_e2e_task, save_run
+from evals.simulated_user import Persona, SimulatedUser
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -64,6 +67,10 @@ def compact_outputs(run: Mapping[str, Any], *, run_file: str) -> dict[str, Any]:
             for source in run.get("sources") or []
         ],
         "as_of": run.get("as_of"),
+        "clarification_turns": run.get("clarification_turns") or [],
+        "simulated_user": run.get("simulated_user"),
+        # Kept apart from agent cost (APPROACH §7); `None` = unknown.
+        "sim_user_cost_usd": (run.get("simulated_user") or {}).get("cost_usd", 0.0),
         "elapsed_s": run.get("elapsed_s"),
         "total_cost_usd": (
             round(sum(known_costs), 6) if costs and len(known_costs) == len(costs) else None
@@ -102,7 +109,8 @@ def make_e2e_target(
 ) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
     """Build the `aevaluate` target that runs the agent once per dataset example.
 
-    Each call runs `run_e2e_task` with the example's `as_of`, saves the full run
+    Each call runs `run_e2e_task` with the example's `as_of` and a simulated user
+    built from the example's `persona` (or the fixed no-details reply), saves the full run
     file to `runs_dir / run_dir_name / <task_id>__<thread_id>.json`, and returns
     `compact_outputs` for LangSmith.
 
@@ -119,9 +127,20 @@ def make_e2e_target(
     async def e2e_target(inputs: dict[str, Any]) -> dict[str, Any]:
         task_id = str(inputs["task_id"])
         pinned = configuration.model_copy(update={"as_of": date.fromisoformat(inputs["as_of"])})
-        run = await run_e2e_task(
-            str(inputs["question"]), configuration=pinned, search_cache=search_cache
+        question = str(inputs["question"])
+        persona = inputs.get("persona")
+        user = SimulatedUser(
+            question=question,
+            persona=Persona.model_validate(persona) if persona is not None else None,
         )
+        run = await run_e2e_task(
+            question,
+            configuration=pinned,
+            search_cache=search_cache,
+            answer_clarification=user,
+            max_clarification_turns=user.max_turns,
+        )
+        run.simulated_user = user.summary()
         relative = f"{run_dir_name}/{task_id}__{run.thread_id}.json"
         save_run(run, runs_dir / relative)
         return compact_outputs(run.to_dict(), run_file=relative)

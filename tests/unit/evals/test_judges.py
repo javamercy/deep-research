@@ -27,6 +27,7 @@ from evals.judges import (
     read_lock,
     update_lock,
 )
+from evals.llm_usage import UsageCallback
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 from langchain_core.runnables import Runnable
@@ -236,7 +237,7 @@ async def test_judge_sums_cost_over_retries_and_unknown_cost_stays_unknown() -> 
 
 
 async def test_failed_call_makes_cost_unknown() -> None:
-    callback = judges._UsageCallback()
+    callback = UsageCallback()
 
     await callback.on_llm_end(_llm_result(cost=0.001), run_id=uuid4())
     await callback.on_llm_error(RuntimeError("503"), run_id=uuid4())

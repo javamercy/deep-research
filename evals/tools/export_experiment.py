@@ -182,6 +182,21 @@ def _mean(values: Sequence[float]) -> float | None:
 
 
 # Any: export records are JSON dicts.
+def sim_user_cost_summary(run_records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """`{"sim_user_cost_usd": total}` over runs that record it; `{}` when none do.
+
+    The total is `None` when any recording run has an unknown cost.
+    """
+    recorded = [r for r in run_records if r.get("has_sim_user_cost")]
+    if not recorded:
+        return {}
+    costs = [r.get("sim_user_cost_usd") for r in recorded]
+    if any(cost is None for cost in costs):
+        return {"sim_user_cost_usd": None}
+    return {"sim_user_cost_usd": round(sum(float(c) for c in costs if c is not None), 8)}
+
+
+# Any: export records are JSON dicts.
 def judge_cost_usd(judge_feedback: Sequence[Mapping[str, Any]]) -> float | None:
     """Summed judge cost of these verdicts: `0.0` for none, `None` when any is unknown."""
     costs = [fb.get("judge_cost_usd") for fb in judge_feedback]
@@ -272,6 +287,10 @@ def build_export(
                     # Cost of attempts the failed-run policy retried; `None` = unknown.
                     # Runs made without the policy have no key and no retries.
                     "retry_cost_usd": outputs_dict.get("retry_cost_usd", 0.0),
+                    # Simulated-user cost, kept apart from agent cost. Absent for
+                    # runs made before it was recorded; `None` = unknown.
+                    "has_sim_user_cost": "sim_user_cost_usd" in outputs_dict,
+                    "sim_user_cost_usd": outputs_dict.get("sim_user_cost_usd"),
                 }
             )
         for rep in range(len(runs), expected_reps if example is not None else 0):
@@ -359,6 +378,7 @@ def build_export(
             "runs_without_cost": len(costs) - len(known_costs),
             "judge_verdicts": len(judge_feedback),
             "judge_cost_usd": judge_cost_usd(judge_feedback),
+            **sim_user_cost_summary(run_records),
             "latency_s": {
                 "mean": _mean(latencies),
                 "max": max(latencies) if latencies else None,

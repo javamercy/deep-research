@@ -116,3 +116,145 @@ async def test_rescore_passes_the_existing_experiment_as_target(
     assert kwargs["max_concurrency"] == experiment.DEFAULT_SCORING_CONCURRENCY
     assert "data" not in kwargs
     assert "experiment_prefix" not in kwargs
+
+
+class _ScriptedUserModel:
+    """Stands in for Hy4 Flash: answers each simulated-user turn in order, with a cost."""
+
+    def __init__(self, *replies: str) -> None:
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    async def ainvoke(self, messages: Any, config: Any = None, **kwargs: Any) -> Any:
+        from uuid import uuid4
+
+        from langchain_core.messages import AIMessage
+        from langchain_core.outputs import ChatGeneration, LLMResult
+
+        self.prompts.append(str(messages[-1].content))
+        message = AIMessage(
+            content=self.replies.pop(0),
+            usage_metadata={"input_tokens": 150, "output_tokens": 5, "total_tokens": 155},
+            response_metadata={"cost": 0.00007},
+        )
+        for callback in (config or {}).get("callbacks") or []:
+            await callback.on_llm_end(
+                LLMResult(generations=[[ChatGeneration(message=message)]]), run_id=uuid4()
+            )
+        return message
+
+
+async def test_persona_task_gets_its_answer_from_the_simulated_user(
+    *,
+    chat_models: ScriptedChatModels,
+    tavily_client: ScriptedTavilyClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from evals.simulated_user import SimulatedUser
+
+    _script_happy_path(chat_models, tavily_client)
+    user_model = _ScriptedUserModel("Japan.")
+    built: list[SimulatedUser] = []
+
+    def build_user(**kwargs: Any) -> SimulatedUser:
+        user = SimulatedUser(**kwargs, model=user_model)  # type: ignore[arg-type]
+        built.append(user)
+        return user
+
+    monkeypatch.setattr(experiment, "SimulatedUser", build_user)
+    runs_dir = tmp_path / "runs"
+    target = make_e2e_target(
+        configuration=build_configuration(max_researcher_tool_calls=1),
+        search_cache=SearchCache(root=tmp_path / "cache"),
+        run_dir_name="exp-1",
+        runs_dir=runs_dir,
+    )
+
+    outputs = await target(
+        {
+            "task_id": "trains",
+            "question": "Compare the train routes.",
+            "as_of": "2031-03-01",
+            "persona": {"hidden_facts": ["I live in Japan."], "answer_style": "Short."},
+        }
+    )
+
+    assert outputs["error"] is None
+    assert outputs["clarification_turns"] == [{"question": "Which country?", "answer": "Japan."}]
+    assert outputs["sim_user_cost_usd"] == pytest.approx(0.00007)
+    assert outputs["simulated_user"]["replies"] == 1
+    # The agent never sees the persona; only the simulated user's prompt has it.
+    full = load_run(outputs, runs_dir=runs_dir)
+    assert "I live in Japan." not in json.dumps(full["final_state"])
+    assert "I live in Japan." in user_model.prompts[0]
+    assert full["simulated_user"]["cost_usd"] == pytest.approx(0.00007)
+    # Kept apart from agent cost: the simulated-user call is not an agent LLM call.
+    assert all(call.get("cost_usd") != pytest.approx(0.00007) for call in full["llm_calls"])
+    assert "simulated_user" not in full["usage_by_node"]
+
+
+async def test_task_without_persona_gets_the_fixed_reply_and_no_model_call(
+    *,
+    chat_models: ScriptedChatModels,
+    tavily_client: ScriptedTavilyClient,
+    tmp_path: Path,
+) -> None:
+    from evals.simulated_user import NO_DETAILS_REPLY
+
+    _script_happy_path(chat_models, tavily_client)
+    target = make_e2e_target(
+        configuration=build_configuration(max_researcher_tool_calls=1),
+        search_cache=SearchCache(root=tmp_path / "cache"),
+        run_dir_name="exp-1",
+        runs_dir=tmp_path / "runs",
+    )
+
+    outputs = await target(
+        {"task_id": "trains", "question": "Compare the train routes.", "as_of": "2031-03-01"}
+    )
+
+    assert outputs["error"] is None
+    assert outputs["clarification_turns"] == [
+        {"question": "Which country?", "answer": NO_DETAILS_REPLY}
+    ]
+    assert outputs["sim_user_cost_usd"] == 0.0
+    assert outputs["simulated_user"]["has_persona"] is False
+
+
+async def test_persona_turn_cap_reaches_the_task_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evals.e2e.target import E2ERun
+
+    seen: dict[str, Any] = {}
+
+    async def fake_run(question: str, **kwargs: Any) -> E2ERun:
+        seen.update(kwargs)
+        return E2ERun(
+            schema_version="x",
+            thread_id="e2e-1",
+            question=question,
+            as_of="2031-03-01",
+            started_at="t",
+        )
+
+    monkeypatch.setattr(experiment, "run_e2e_task", fake_run)
+    target = make_e2e_target(
+        configuration=build_configuration(),
+        search_cache=None,
+        run_dir_name="exp-1",
+        runs_dir=tmp_path / "runs",
+    )
+
+    await target(
+        {
+            "task_id": "t",
+            "question": "q",
+            "as_of": "2031-03-01",
+            "persona": {"hidden_facts": ["f"], "answer_style": "s", "max_turns": 1},
+        }
+    )
+
+    assert seen["max_clarification_turns"] == 1
+    assert seen["answer_clarification"].persona.max_turns == 1

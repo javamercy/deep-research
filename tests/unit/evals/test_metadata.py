@@ -115,6 +115,7 @@ def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
     assert meta["provider_pinned"] is True
     assert meta["configuration_hash"] == md.configuration_hash(Configuration())
     assert meta["judge"] is None
+    assert meta["simulated_user"] is None
     assert meta["models"] == sorted({node["model"] for node in meta["agent_llm"].values()})
     assert all(":" in entry for entry in meta["prompts"])
     assert set(meta["packages"]) == {"langgraph", "langchain-core", "langsmith"}
@@ -160,3 +161,24 @@ def test_configuration_hash_ignores_as_of_but_tracks_limits_and_models() -> None
     assert md.configuration_hash(other_limits) != digest
     assert md.configuration_hash(other_model) != digest
     assert md.configuration_hash(None) is None
+
+
+def test_build_metadata_records_the_simulated_user(tmp_path: Path) -> None:
+    from evals.simulated_user import simulated_user_metadata
+
+    meta = md.build_metadata(
+        repo=_repo(tmp_path),
+        suite="e2e",
+        kind="baseline",
+        version_number=1,
+        configuration=Configuration(),
+        dataset_name="e2e-tasks",
+        dataset_version=None,
+        dataset_splits=None,
+        num_repetitions=1,
+        search_cache_version="v1",
+        simulated_user=simulated_user_metadata(),
+    )
+
+    assert meta["simulated_user"]["model"] == "openrouter:tencent/hy4-flash"
+    assert meta["simulated_user"]["prompt_hash"]

@@ -41,9 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.outputs import ChatGeneration
 from langsmith.evaluation import EvaluationResult
 from pydantic import Field
 
@@ -51,15 +49,14 @@ import evals.judge_prompts
 from delve_anything.configuration import LLMModelConfig
 from delve_anything.models import init_structured_model
 from delve_anything.schemas.base import BaseAppModel
+from evals.llm_usage import LLMUsage, UsageCallback
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from types import ModuleType
-    from uuid import UUID
 
     from langchain_core.language_models import LanguageModelInput
     from langchain_core.messages import BaseMessage
-    from langchain_core.outputs import LLMResult
     from langchain_core.runnables import Runnable
 
 JUDGE_MODEL: Final[str] = "openrouter:anthropic/claude-haiku-5.5"
@@ -199,58 +196,8 @@ class JudgePrompt:
         ]
 
 
-@dataclass(slots=True)
-class JudgeUsage:
-    """Calls, tokens and cost of one verdict, retries included."""
-
-    calls: int = 0
-    failed_calls: int = 0
-    input_tokens: int = 0
-    output_tokens: int = 0
-    reasoning_tokens: int = 0
-    cost_usd: float = 0.0
-    cost_known: bool = True
-
-    @property
-    def total_cost_usd(self) -> float | None:
-        """Summed cost, or `None` when any call reported none (or failed)."""
-        return round(self.cost_usd, 8) if self.cost_known else None
-
-
-class _UsageCallback(AsyncCallbackHandler):
-    """Collects OpenRouter usage and cost from every model call of one verdict."""
-
-    def __init__(self) -> None:
-        self.usage = JudgeUsage()
-
-    async def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
-        del run_id, kwargs
-        self.usage.calls += 1
-        generation = (
-            response.generations[0][0] if response.generations and response.generations[0] else None
-        )
-        if not isinstance(generation, ChatGeneration):
-            self.usage.cost_known = False
-            return
-        message = generation.message
-        usage = getattr(message, "usage_metadata", None) or {}
-        self.usage.input_tokens += int(usage.get("input_tokens") or 0)
-        self.usage.output_tokens += int(usage.get("output_tokens") or 0)
-        self.usage.reasoning_tokens += int(
-            (usage.get("output_token_details") or {}).get("reasoning") or 0
-        )
-        cost = (message.response_metadata or {}).get("cost")
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
-            self.usage.cost_usd += float(cost)
-        else:
-            self.usage.cost_known = False
-
-    async def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
-        del error, run_id, kwargs
-        # A failed call may still be billed, and its cost is not reported.
-        self.usage.calls += 1
-        self.usage.failed_calls += 1
-        self.usage.cost_known = False
+# Usage tracking is shared with the simulated user (`evals.llm_usage`).
+JudgeUsage = LLMUsage
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,7 +271,7 @@ class Judge:
     async def judge(self, prompt: JudgePrompt, **values: str) -> JudgeResult:
         """Run `prompt` on `values` and return the verdict with its usage."""
         messages = prompt.render(**values)
-        callback = _UsageCallback()
+        callback = UsageCallback()
         async with self._semaphore:
             verdict = await self._model.ainvoke(
                 messages,

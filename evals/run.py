@@ -189,6 +189,7 @@ async def run_suite(
         num_repetitions=reps,
         search_cache_version=spec.search_cache_version,
         judge=spec.judge,
+        simulated_user=spec.simulated_user,
     )
     print(
         f"experiment: {name} | examples: {len(examples)} | reps: {reps} | "

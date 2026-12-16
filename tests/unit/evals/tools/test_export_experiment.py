@@ -438,3 +438,17 @@ def test_judge_verdicts_keep_their_cost_and_are_totalled_apart_from_agent_cost()
 def test_judge_cost_total_is_unknown_when_any_verdict_has_none() -> None:
     assert ex.judge_cost_usd([]) == 0.0
     assert ex.judge_cost_usd([{"judge_cost_usd": 0.001}, {"judge_cost_usd": None}]) is None
+
+
+def test_simulated_user_cost_is_totalled_only_over_runs_that_record_it() -> None:
+    assert ex.sim_user_cost_summary([{"has_sim_user_cost": False}]) == {}
+    assert ex.sim_user_cost_summary(
+        [
+            {"has_sim_user_cost": True, "sim_user_cost_usd": 0.0002},
+            {"has_sim_user_cost": True, "sim_user_cost_usd": 0.0},
+            {"has_sim_user_cost": False, "sim_user_cost_usd": None},
+        ]
+    ) == {"sim_user_cost_usd": 0.0002}
+    assert ex.sim_user_cost_summary([{"has_sim_user_cost": True, "sim_user_cost_usd": None}]) == {
+        "sim_user_cost_usd": None
+    }

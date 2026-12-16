@@ -114,6 +114,8 @@ class E2ERun:
     error: dict[str, Any] | None = None
     configuration: dict[str, Any] = field(default_factory=dict)
     clarification_turns: list[dict[str, str]] = field(default_factory=list)
+    # Set by `make_e2e_target`: simulated-user model, replies, tokens and cost.
+    simulated_user: dict[str, Any] | None = None
     final_state: dict[str, Any] = field(default_factory=dict)
     steps: list[StepRecord] = field(default_factory=list)
     sources: list[dict[str, Any]] = field(default_factory=list)

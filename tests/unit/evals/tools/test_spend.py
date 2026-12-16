@@ -237,3 +237,35 @@ def test_old_export_without_judge_cost_says_not_tracked(tmp_path: Path) -> None:
     row = spend.spend_row(export, Completeness())
 
     assert row["judge_usd"] == spend.NOT_TRACKED
+
+
+def test_row_shows_simulated_user_cost_apart(tmp_path: Path) -> None:
+    clarify = _run("a", cost=0.4)
+    clarify["outputs"]["sim_user_cost_usd"] = 0.0003
+    plain = _run("b", cost=0.2)
+    plain["outputs"]["sim_user_cost_usd"] = 0.0
+    export = _export(tmp_path, "e2e-baseline-v1", [clarify, plain])
+
+    row = spend.spend_row(export, Completeness())
+
+    assert row["agent_usd"] == 0.6
+    assert row["sim_user_usd"] == 0.0003
+    assert "| 0.6000 | 0.0000 | 0.0003 |" in spend.markdown_row(row)
+
+
+def test_unknown_simulated_user_cost_is_unknown_and_reported(tmp_path: Path) -> None:
+    clarify = _run("a", cost=0.4)
+    clarify["outputs"]["sim_user_cost_usd"] = None
+    export = _export(tmp_path, "exp", [clarify])
+    check = Completeness()
+
+    row = spend.spend_row(export, check)
+
+    assert row["sim_user_usd"] is None
+    assert any("sim user $ unknown" in w for w in check.warnings)
+
+
+def test_runs_without_simulated_user_cost_say_not_tracked(tmp_path: Path) -> None:
+    export = _export(tmp_path, "exp", [_run("a", cost=0.4)])
+
+    assert spend.spend_row(export, Completeness())["sim_user_usd"] == spend.NOT_TRACKED

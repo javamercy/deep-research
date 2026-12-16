@@ -17,6 +17,7 @@ from evals.e2e.experiment import make_e2e_target
 from evals.e2e.search_cache import SearchCache
 from evals.lint import DatasetRules
 from evals.providers import pin_provider
+from evals.simulated_user import Persona, simulated_user_metadata
 from evals.spec import EvalSpec
 
 E2E_DATASET_NAME: Final[str] = "e2e-tasks"
@@ -30,11 +31,16 @@ E2E_DEFAULT_MAX_BUDGET_USD: Final[float] = 6.00
 
 
 class E2ETaskInputs(BaseAppModel):
-    """Inputs of one E2E task; the contract `make_e2e_target` reads."""
+    """Inputs of one E2E task; the contract `make_e2e_target` reads.
+
+    `persona` is only for clarify tasks: it drives the simulated user and is
+    never shown to the agent.
+    """
 
     task_id: str
     question: str
     as_of: date
+    persona: Persona | None = None
 
 
 def build_e2e_spec() -> EvalSpec:
@@ -63,4 +69,5 @@ def build_e2e_spec() -> EvalSpec:
         search_cache_version=search_cache.version,
         max_budget_usd=E2E_DEFAULT_MAX_BUDGET_USD,
         fallback_cost_per_run_usd=E2E_FALLBACK_COST_PER_RUN_USD,
+        simulated_user=simulated_user_metadata(),
     )

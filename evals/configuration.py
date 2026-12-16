@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import copy
-from functools import partial
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
@@ -15,46 +13,10 @@ from pydantic import Field
 from delve_anything.configuration import Configuration, LLMModelConfig
 from delve_anything.schemas.base import BaseAppModel
 from evals.judges import judge_llm_config
+from evals.simulated_user import simulated_user_llm_config
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from langgraph.store.base import BaseStore
-
-_DEFAULT_SIMULATED_USER_MODEL: Final[str] = "openrouter:tencent/hy4-flash"
-# Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
-_DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
-    "openrouter_provider": {
-        "ignore": ["open-inference", "morph", "wafer"],
-        "require_parameters": True,
-        "allow_fallbacks": True,
-    },
-    "streaming": True,
-}
-# Any: heterogeneous structured-output kwargs forwarded to `with_structured_output`.
-_DEFAULT_STRUCTURED_OUTPUT_KWARGS: Final[Mapping[str, Any]] = {
-    "method": "json_schema",
-    "strict": True,
-}
-
-
-def _build_default_llm_config(
-    *,
-    model: str,
-    max_output_tokens: int,
-    reasoning_effort: str | None = None,
-    temperature: float | None = None,
-    is_structured: bool = True,
-) -> LLMModelConfig:
-    """Build an isolated default `LLMModelConfig` for an evaluation role."""
-    return LLMModelConfig(
-        model=model,
-        reasoning_effort=reasoning_effort,
-        temperature=temperature,
-        max_output_tokens=max_output_tokens,
-        provider_kwargs=copy.deepcopy(dict(_DEFAULT_OPENROUTER_PROVIDER_KWARGS)),
-        structured_output_kwargs=(dict(_DEFAULT_STRUCTURED_OUTPUT_KWARGS) if is_structured else {}),
-    )
 
 
 class EvalConfiguration(BaseAppModel):
@@ -78,14 +40,8 @@ class EvalConfiguration(BaseAppModel):
 
     # The one eval judge (`evals.judges`): Claude Haiku 5.5, pinned to Anthropic.
     scoping_judge_llm_config: LLMModelConfig = Field(default_factory=judge_llm_config)
-    simulated_user_llm_config: LLMModelConfig = Field(
-        default_factory=partial(
-            _build_default_llm_config,
-            model=_DEFAULT_SIMULATED_USER_MODEL,
-            temperature=0.0,
-            max_output_tokens=8_192,
-        )
-    )
+    # The one simulated user (`evals.simulated_user`): Hy4 Flash, pinned to Pearl Research fp8.
+    simulated_user_llm_config: LLMModelConfig = Field(default_factory=simulated_user_llm_config)
     judge_max_retries: int = Field(default=3, ge=1)
     max_clarification_turns: int = Field(default=2, ge=1)
     experiment_repetitions: int = Field(default=3, ge=1)
