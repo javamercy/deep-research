@@ -33,7 +33,7 @@ from pydantic import Field, ValidationError
 from delve_anything.schemas.base import BaseAppModel
 from delve_anything.schemas.research_plan import ResearchPlan
 from evals.failures import declare_feedback_keys
-from evals.judge_prompts import (
+from evals.plan.judge_prompts import (
     PLAN_NO_ROLLUP_TASK,
     PLAN_NO_SCOPE_EXPANSION,
     PLAN_NO_TASK_OVERLAP,

@@ -1,18 +1,18 @@
 {
   "no_rollup_task": {
-    "fingerprint": "8174d166c8d1",
-    "version": 1
+    "fingerprint": "791a8b36bcc7",
+    "version": 2
   },
   "no_scope_expansion": {
-    "fingerprint": "ad802ebbd24d",
-    "version": 1
+    "fingerprint": "e1ee218418a7",
+    "version": 2
   },
   "no_task_overlap": {
-    "fingerprint": "9802c88393cb",
-    "version": 1
+    "fingerprint": "23a3e040df0b",
+    "version": 2
   },
   "requirement_coverage": {
-    "fingerprint": "c2241b74bc02",
-    "version": 1
+    "fingerprint": "7a49c1fdfcbe",
+    "version": 2
   }
 }

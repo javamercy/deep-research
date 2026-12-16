@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pytest
-from evals.judges import Judge, JudgeVerdict
+from evals.judges import Judge, JudgeVerdict, collect_judge_prompts
 from evals.plan.evaluators import (
     CODE_EVALUATORS,
     OBJECTIVE_WORDS,
@@ -351,7 +351,7 @@ async def test_plan_only_judges_score_pass_and_fail(name: str) -> None:
     failed = await evaluator(_outputs(_task("a", objective=_OBJECTIVE + " FAILME")))
 
     assert (passed.key, passed.score, failed.score) == (name, 1, 0)
-    assert passed.extra["judge_prompt"].startswith(f"{name}@v1:")
+    assert passed.extra["judge_prompt"] == collect_judge_prompts()[name].label
 
 
 async def test_scope_judge_reads_the_brief() -> None:

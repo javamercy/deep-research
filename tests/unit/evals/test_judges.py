@@ -18,14 +18,17 @@ from evals import judges
 from evals.configuration import EvalConfiguration
 from evals.judges import (
     DATA_NOT_INSTRUCTIONS,
+    REQUIRED_SECTIONS,
     Judge,
     JudgePrompt,
     JudgeResult,
     JudgeUsage,
     JudgeVerdict,
     check_prompt_lock,
+    check_prompt_structure,
     collect_judge_prompts,
     judge_llm_config,
+    lock_entries,
     read_lock,
     update_lock,
 )
@@ -141,7 +144,9 @@ def test_prompt_renders_system_with_data_rule_and_fills_every_field() -> None:
 
     assert isinstance(messages[0], SystemMessage)
     assert isinstance(messages[1], HumanMessage)
-    assert messages[0].content.endswith(DATA_NOT_INSTRUCTIONS)
+    assert messages[0].content.endswith(
+        f"\n\n<data_boundaries>\n{DATA_NOT_INSTRUCTIONS}\n</data_boundaries>"
+    )
     assert messages[1].content == (
         "<sentence>Sales rose 4%.</sentence>\n<source>Sales rose 4% in Q3.</source>"
     )
@@ -326,6 +331,24 @@ def test_collect_finds_prompts_and_rejects_duplicate_names() -> None:
         collect_judge_prompts(_module(A=GROUNDED, B=twin))
 
 
+def test_collect_reads_several_modules_and_rejects_a_name_used_in_two() -> None:
+    other = JudgePrompt(name="relevance", version=1, system="Other.", user_template="<x>{x}</x>")
+    assert collect_judge_prompts(_module(A=GROUNDED), _module(B=other)) == {
+        "groundedness": GROUNDED,
+        "relevance": other,
+    }
+
+    twin = JudgePrompt(name="groundedness", version=1, system="Other.", user_template="<x>{x}</x>")
+    with pytest.raises(ValueError, match="groundedness"):
+        collect_judge_prompts(_module(A=GROUNDED), _module(B=twin))
+
+
+def test_every_listed_prompt_module_is_a_suite_folder_module() -> None:
+    assert judges.JUDGE_PROMPT_MODULES == ("evals.plan.judge_prompts",)
+    for name in judges.JUDGE_PROMPT_MODULES:
+        assert name.startswith("evals.") and name.endswith(".judge_prompts")
+
+
 def test_lock_round_trip_and_every_drift_is_reported(tmp_path: Path) -> None:
     lock_path = tmp_path / "lock.json"
     prompts = {"groundedness": GROUNDED}
@@ -366,7 +389,7 @@ def test_update_lock_refuses_text_change_without_version_bump(tmp_path: Path) ->
 
 
 def test_repository_judge_prompts_match_the_lock_file() -> None:
-    # Fails when a prompt in evals/judge_prompts.py changes without a version bump.
+    # Fails when a prompt in any `JUDGE_PROMPT_MODULES` module changes without a version bump.
     assert check_prompt_lock(collect_judge_prompts(), read_lock()) == []
 
 
@@ -377,7 +400,7 @@ def test_cli_check_passes_on_the_repository(capsys: pytest.CaptureFixture[str]) 
 
 def test_cli_run_as_a_script_sees_the_repository_prompts() -> None:
     # As `python -m evals.judges` the file is `__main__`; it must still find the
-    # prompts in `evals.judge_prompts` (which imports `JudgePrompt` from `evals.judges`).
+    # prompts in the suite modules (which import `JudgePrompt` from `evals.judges`).
     completed = subprocess.run(
         [sys.executable, "-m", "evals.judges", "--check"],
         capture_output=True,
@@ -394,3 +417,49 @@ def test_shared_rule_has_no_typos() -> None:
     assert DATA_NOT_INSTRUCTIONS.endswith(
         "Judge only the single criterion above, and answer with the requested JSON."
     )
+
+
+def test_system_and_user_messages_are_stripped_of_outer_blank_lines() -> None:
+    prompt = JudgePrompt(
+        name="spaced",
+        version=1,
+        system="\n<role>\nJudge.\n</role>\n\n",
+        user_template="\nJudge this.\n\n<x>\n{x}\n</x>\n",
+    )
+
+    system, user = prompt.render(x="value")
+
+    assert system.content.startswith("<role>")
+    assert user.content == "Judge this.\n\n<x>\nvalue\n</x>"
+
+
+def test_structure_check_names_every_missing_section() -> None:
+    full = "\n".join(f"<{tag}>\ntext\n</{tag}>" for tag in REQUIRED_SECTIONS)
+    complete = JudgePrompt(name="complete", version=1, system=full, user_template="<x>{x}</x>")
+    unclosed = JudgePrompt(
+        name="unclosed",
+        version=1,
+        system=full.replace("</examples>", ""),
+        user_template="<x>{x}</x>",
+    )
+
+    assert complete.missing_sections == ()
+    assert GROUNDED.missing_sections == REQUIRED_SECTIONS
+    assert unclosed.missing_sections == ("examples",)
+    assert check_prompt_structure({"complete": complete, "unclosed": unclosed}) == [
+        "unclosed: system prompt has no <examples> section."
+    ]
+
+
+def test_repository_judge_prompts_have_every_section() -> None:
+    assert check_prompt_structure(collect_judge_prompts()) == []
+
+
+def test_cli_check_fails_on_a_prompt_without_sections(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(judges, "collect_judge_prompts", lambda: {"groundedness": GROUNDED})
+    monkeypatch.setattr(judges, "read_lock", lambda: lock_entries({"groundedness": GROUNDED}))
+
+    assert judges.main(["--check"]) == 1
+    assert "groundedness: system prompt has no <role> section." in capsys.readouterr().out
