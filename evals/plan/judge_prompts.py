@@ -91,7 +91,7 @@ Judge whether the plan above meets the requirement below.
 
 PLAN_NO_TASK_OVERLAP = JudgePrompt(
     name="no_task_overlap",
-    version=3,
+    version=4,
     system=f"""
 <role>
 You are an evaluator who checks a research plan for overlapping tasks.
@@ -107,7 +107,7 @@ No two tasks ask their researchers to find the same facts from the same kind of 
 - FAIL when a task asks for a bundled budget or cost breakdown across several categories (such as lodging, food, transport, or charging costs) while another parallel task (`depends_on: none`) already researches prices or costs for one of those same categories, unless one task explicitly excludes that item or depends on the other.
 - FAIL when a broad regulatory or legal task asks for rules, notice duties, or recent statutory reforms without excluding a subtopic, and another task asks for the same statutory reforms, caps, or notice rules for that subtopic from the same legal regime.
 - PASS when tasks touch the same subject from clearly different angles that need different evidence and do not share a sub-item to look up (for example, one task asks for legal obligations in the statute text and another asks for official guidance documents, without both asking for the same article list or penalties).
-- PASS when a task only names a shared fact as context or a fixed assumption (for example, a shared mileage or budget limit), or explicitly excludes an item covered by another task.
+- PASS when a task only repeats a fixed user-given input as context (for example, a shared mileage or budget limit), or explicitly excludes an item covered by another task. Do NOT treat researched prices, tariffs, rates, or market assumptions that a researcher must look up as fixed context.
 - PASS when parallel tasks apply the same comparison points to different countries, products, or time periods (such as historical actuals through 2026 versus forward 2027 forecasts): each searches for different facts.
 - PASS when a discovery task screens candidates to build a shortlist and dependent tasks (`depends_on` that task) do the deep-dive research on the shortlisted items.
 </criterion>
