@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 import types
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -16,14 +18,17 @@ from evals import judges
 from evals.configuration import EvalConfiguration
 from evals.judges import (
     DATA_NOT_INSTRUCTIONS,
+    REQUIRED_SECTIONS,
     Judge,
     JudgePrompt,
     JudgeResult,
     JudgeUsage,
     JudgeVerdict,
     check_prompt_lock,
+    check_prompt_structure,
     collect_judge_prompts,
     judge_llm_config,
+    lock_entries,
     read_lock,
     update_lock,
 )
@@ -46,7 +51,12 @@ GROUNDED = JudgePrompt(
 
 
 def _llm_result(
-    *, cost: float | None, input_tokens: int = 100, output_tokens: int = 20
+    *,
+    cost: float | None,
+    input_tokens: int = 100,
+    output_tokens: int = 20,
+    cache_read: int = 0,
+    cache_creation: int = 0,
 ) -> LLMResult:
     message = AIMessage(
         content="{}",
@@ -54,6 +64,10 @@ def _llm_result(
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens,
+            "input_token_details": {
+                "cache_read": cache_read,
+                "cache_creation": cache_creation,
+            },
             "output_token_details": {"reasoning": 5},
         },
         response_metadata={} if cost is None else {"cost": cost},
@@ -139,7 +153,9 @@ def test_prompt_renders_system_with_data_rule_and_fills_every_field() -> None:
 
     assert isinstance(messages[0], SystemMessage)
     assert isinstance(messages[1], HumanMessage)
-    assert messages[0].content.endswith(DATA_NOT_INSTRUCTIONS)
+    assert messages[0].content.endswith(
+        f"\n\n<data_boundaries>\n{DATA_NOT_INSTRUCTIONS}\n</data_boundaries>"
+    )
     assert messages[1].content == (
         "<sentence>Sales rose 4%.</sentence>\n<source>Sales rose 4% in Q3.</source>"
     )
@@ -201,6 +217,116 @@ def test_fingerprint_tracks_text_but_not_version() -> None:
     assert new_template.fingerprint != GROUNDED.fingerprint
     assert bumped.fingerprint == GROUNDED.fingerprint
     assert GROUNDED.label == f"groundedness@v1:{GROUNDED.fingerprint}"
+
+
+def test_render_cached_marks_system_and_optional_cached_user_prefix() -> None:
+    single = GROUNDED.render_cached(sentence="Sales rose 4%.", source="Sales rose 4%.")
+    assert single[0].content == [
+        {
+            "type": "text",
+            "text": GROUNDED.system_message,
+            "cache_control": {"type": "ephemeral"},
+        }
+    ]
+    assert (
+        single[1].content == "<sentence>Sales rose 4%.</sentence>\n<source>Sales rose 4%.</source>"
+    )
+
+    split = JudgePrompt(
+        name="req_check",
+        version=1,
+        system="Criterion.",
+        cached_user_template="<plan>{plan}</plan>",
+        user_template="<requirement>{requirement}</requirement>",
+    )
+    cached_msgs = split.render_cached(plan="Task 1", requirement="Covers X.")
+    plain_msgs = split.render(plan="Task 1", requirement="Covers X.")
+
+    assert split.fields == ("plan", "requirement")
+    assert cached_msgs[0].content == [
+        {"type": "text", "text": split.system_message, "cache_control": {"type": "ephemeral"}}
+    ]
+    assert cached_msgs[1].content == [
+        {"type": "text", "text": "<plan>Task 1</plan>", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "<requirement>Covers X.</requirement>"},
+    ]
+    assert plain_msgs[0].content == split.system_message
+    assert plain_msgs[1].content == "<plan>Task 1</plan>\n\n<requirement>Covers X.</requirement>"
+
+    changed_prefix = JudgePrompt(
+        name="req_check",
+        version=1,
+        system="Criterion.",
+        cached_user_template="<research_plan>{plan}</research_plan>",
+        user_template="<requirement>{requirement}</requirement>",
+    )
+    assert changed_prefix.fingerprint != split.fingerprint
+
+
+def test_cached_judge_messages_survive_openrouter_sdk_wire_serialization() -> None:
+    from langchain_openrouter import ChatOpenRouter
+    from openrouter.components import ChatRequest
+    from openrouter.utils import serializers
+
+    prompt = JudgePrompt(
+        name="req_check",
+        version=1,
+        system="Criterion.",
+        cached_user_template="<plan>{plan}</plan>",
+        user_template="<requirement>{requirement}</requirement>",
+    )
+    llm = ChatOpenRouter(model="anthropic/claude-haiku-5.5", openrouter_api_key="test-key")
+    messages = prompt.render_cached(plan="Task 1", requirement="Covers X.")
+    msg_dicts, params = llm._create_message_dicts(messages, stop=None)
+
+    wire = json.loads(
+        serializers.marshal_json(
+            ChatRequest.model_validate({"messages": msg_dicts, **params}), ChatRequest
+        )
+    )
+
+    assert wire["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert wire["messages"][1]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in wire["messages"][1]["content"][1]
+
+
+async def test_judge_enables_cache_control_for_anthropic_and_skips_it_for_other_models() -> None:
+    haiku_model = _FakeJudgeModel(PASS)
+    haiku_judge = Judge(model=haiku_model)
+    await haiku_judge.judge(GROUNDED, sentence="s", source="x")
+
+    glm_model = _FakeJudgeModel(PASS)
+    glm_judge = Judge(
+        llm_config=judge_llm_config(
+            model="openrouter:z-ai/glm-5.3-flash", provider="hyperbolic/bf16"
+        ),
+        model=glm_model,
+    )
+    await glm_judge.judge(GROUNDED, sentence="s", source="x")
+
+    assert haiku_judge.prompt_caching is True
+    assert isinstance(haiku_model.calls[0][0][0].content, list)
+    assert haiku_model.calls[0][0][0].content[0]["cache_control"] == {"type": "ephemeral"}
+    assert glm_judge.prompt_caching is False
+    assert isinstance(glm_model.calls[0][0][0].content, str)
+
+
+async def test_usage_callback_and_feedback_record_cache_token_details() -> None:
+    callback = UsageCallback()
+
+    await callback.on_llm_end(
+        _llm_result(cost=0.001, input_tokens=900, cache_read=750, cache_creation=100),
+        run_id=uuid4(),
+    )
+
+    assert callback.usage.cache_read_tokens == 750
+    assert callback.usage.cache_creation_tokens == 100
+    feedback = JudgeResult(
+        prompt=GROUNDED, model="m", verdict=PASS, usage=callback.usage
+    ).to_evaluation_result()
+    assert feedback.extra is not None
+    assert feedback.extra["judge_cache_read_tokens"] == 750
+    assert feedback.extra["judge_cache_creation_tokens"] == 100
 
 
 # --- judging ------------------------------------------------------------------
@@ -301,6 +427,7 @@ def test_metadata_records_model_provider_and_prompt_labels() -> None:
     assert meta["openrouter_provider"]["order"] == ["anthropic"]
     assert meta["reasoning_effort"] == "low"
     assert meta["max_concurrency"] == 3
+    assert meta["prompt_caching"] is True
     assert meta["prompts"] == sorted([GROUNDED.label, other.label])
     json.dumps(meta)  # goes into experiment metadata
 
@@ -322,6 +449,24 @@ def test_collect_finds_prompts_and_rejects_duplicate_names() -> None:
     twin = JudgePrompt(name="groundedness", version=1, system="Other.", user_template="<x>{x}</x>")
     with pytest.raises(ValueError, match="groundedness"):
         collect_judge_prompts(_module(A=GROUNDED, B=twin))
+
+
+def test_collect_reads_several_modules_and_rejects_a_name_used_in_two() -> None:
+    other = JudgePrompt(name="relevance", version=1, system="Other.", user_template="<x>{x}</x>")
+    assert collect_judge_prompts(_module(A=GROUNDED), _module(B=other)) == {
+        "groundedness": GROUNDED,
+        "relevance": other,
+    }
+
+    twin = JudgePrompt(name="groundedness", version=1, system="Other.", user_template="<x>{x}</x>")
+    with pytest.raises(ValueError, match="groundedness"):
+        collect_judge_prompts(_module(A=GROUNDED), _module(B=twin))
+
+
+def test_every_listed_prompt_module_is_a_suite_folder_module() -> None:
+    assert judges.JUDGE_PROMPT_MODULES == ("evals.plan.judge_prompts",)
+    for name in judges.JUDGE_PROMPT_MODULES:
+        assert name.startswith("evals.") and name.endswith(".judge_prompts")
 
 
 def test_lock_round_trip_and_every_drift_is_reported(tmp_path: Path) -> None:
@@ -364,10 +509,77 @@ def test_update_lock_refuses_text_change_without_version_bump(tmp_path: Path) ->
 
 
 def test_repository_judge_prompts_match_the_lock_file() -> None:
-    # Fails when a prompt in evals/judge_prompts.py changes without a version bump.
+    # Fails when a prompt in any `JUDGE_PROMPT_MODULES` module changes without a version bump.
     assert check_prompt_lock(collect_judge_prompts(), read_lock()) == []
 
 
 def test_cli_check_passes_on_the_repository(capsys: pytest.CaptureFixture[str]) -> None:
     assert judges.main(["--check"]) == 0
     assert "OK" in capsys.readouterr().out
+
+
+def test_cli_run_as_a_script_sees_the_repository_prompts() -> None:
+    # As `python -m evals.judges` the file is `__main__`; it must still find the
+    # prompts in the suite modules (which import `JudgePrompt` from `evals.judges`).
+    completed = subprocess.run(
+        [sys.executable, "-m", "evals.judges", "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert f"OK: {len(collect_judge_prompts())} judge prompt(s)" in completed.stdout
+    assert len(collect_judge_prompts()) > 0
+
+
+def test_shared_rule_has_no_typos() -> None:
+    assert DATA_NOT_INSTRUCTIONS.endswith(
+        "Judge only the single criterion above, and answer with the requested JSON."
+    )
+
+
+def test_system_and_user_messages_are_stripped_of_outer_blank_lines() -> None:
+    prompt = JudgePrompt(
+        name="spaced",
+        version=1,
+        system="\n<role>\nJudge.\n</role>\n\n",
+        user_template="\nJudge this.\n\n<x>\n{x}\n</x>\n",
+    )
+
+    system, user = prompt.render(x="value")
+
+    assert system.content.startswith("<role>")
+    assert user.content == "Judge this.\n\n<x>\nvalue\n</x>"
+
+
+def test_structure_check_names_every_missing_section() -> None:
+    full = "\n".join(f"<{tag}>\ntext\n</{tag}>" for tag in REQUIRED_SECTIONS)
+    complete = JudgePrompt(name="complete", version=1, system=full, user_template="<x>{x}</x>")
+    unclosed = JudgePrompt(
+        name="unclosed",
+        version=1,
+        system=full.replace("</examples>", ""),
+        user_template="<x>{x}</x>",
+    )
+
+    assert complete.missing_sections == ()
+    assert GROUNDED.missing_sections == REQUIRED_SECTIONS
+    assert unclosed.missing_sections == ("examples",)
+    assert check_prompt_structure({"complete": complete, "unclosed": unclosed}) == [
+        "unclosed: system prompt has no <examples> section."
+    ]
+
+
+def test_repository_judge_prompts_have_every_section() -> None:
+    assert check_prompt_structure(collect_judge_prompts()) == []
+
+
+def test_cli_check_fails_on_a_prompt_without_sections(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(judges, "collect_judge_prompts", lambda: {"groundedness": GROUNDED})
+    monkeypatch.setattr(judges, "read_lock", lambda: lock_entries({"groundedness": GROUNDED}))
+
+    assert judges.main(["--check"]) == 1
+    assert "groundedness: system prompt has no <role> section." in capsys.readouterr().out

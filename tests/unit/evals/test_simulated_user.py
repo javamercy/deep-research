@@ -190,6 +190,8 @@ async def test_without_persona_the_fixed_reply_is_given_without_a_model_call() -
         "calls": 0,
         "failed_calls": 0,
         "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
         "output_tokens": 0,
         "reasoning_tokens": 0,
         "cost_usd": 0.0,

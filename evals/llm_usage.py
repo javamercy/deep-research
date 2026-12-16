@@ -27,6 +27,8 @@ class LLMUsage:
     calls: int = 0
     failed_calls: int = 0
     input_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
     output_tokens: int = 0
     reasoning_tokens: int = 0
     cost_usd: float = 0.0
@@ -42,6 +44,8 @@ class LLMUsage:
         self.calls += other.calls
         self.failed_calls += other.failed_calls
         self.input_tokens += other.input_tokens
+        self.cache_read_tokens += other.cache_read_tokens
+        self.cache_creation_tokens += other.cache_creation_tokens
         self.output_tokens += other.output_tokens
         self.reasoning_tokens += other.reasoning_tokens
         self.cost_usd += other.cost_usd
@@ -72,7 +76,10 @@ class UsageCallback(AsyncCallbackHandler):
             return
         message = generation.message
         usage = getattr(message, "usage_metadata", None) or {}
+        input_details = usage.get("input_token_details") or {}
         self.usage.input_tokens += int(usage.get("input_tokens") or 0)
+        self.usage.cache_read_tokens += int(input_details.get("cache_read") or 0)
+        self.usage.cache_creation_tokens += int(input_details.get("cache_creation") or 0)
         self.usage.output_tokens += int(usage.get("output_tokens") or 0)
         self.usage.reasoning_tokens += int(
             (usage.get("output_token_details") or {}).get("reasoning") or 0

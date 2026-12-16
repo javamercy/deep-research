@@ -1,5 +1,6 @@
 """Isolation applied to every test, plus the fixtures that replace external services."""
 
+import os
 import socket
 from collections.abc import Iterator
 from typing import Any, NoReturn
@@ -22,13 +23,23 @@ def _fail_on_violations(subject: str, violations: list[str]) -> None:
         pytest.fail(f"{subject}: {'; '.join(violations)}")
 
 
+def _is_live_judge_test(request: pytest.FixtureRequest) -> bool:
+    """True only for `@pytest.mark.judge` tests invoked with `RUN_JUDGE_TESTS=1`."""
+    return os.environ.get("RUN_JUDGE_TESTS") == "1" and "judge" in request.keywords
+
+
 @pytest.fixture(autouse=True)
-def _block_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _block_network(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
     """Fail any test that opens a real network connection.
 
     `socket.socketpair` stays usable because Windows builds it from a loopback
     connection, and asyncio needs one for every event loop.
     """
+    if _is_live_judge_test(request):
+        yield
+        return
     attempted_addresses: list[str] = []
     original_connect = socket.socket.connect
     original_socketpair = socket.socketpair
@@ -51,8 +62,10 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_environment(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Stop the developer's shell settings and tracing from affecting results."""
+    if _is_live_judge_test(request):
+        return
     monkeypatch.setenv("COLUMNS", "120")
     for field_name in Configuration.model_fields:
         monkeypatch.delenv(f"DELVE_ANYTHING_{field_name.upper()}", raising=False)
