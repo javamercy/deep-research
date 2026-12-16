@@ -72,7 +72,10 @@ _EPHEMERAL_CACHE_CONTROL: Final[dict[str, str]] = {"type": "ephemeral"}
 
 PROMPT_LOCK_PATH: Final[Path] = Path(__file__).parent / "judge_prompts.lock.json"
 # Every module that defines judge prompts, one per suite. Add a suite's module here.
-JUDGE_PROMPT_MODULES: Final[tuple[str, ...]] = ("evals.plan.judge_prompts",)
+JUDGE_PROMPT_MODULES: Final[tuple[str, ...]] = (
+    "evals.plan.judge_prompts",
+    "evals.writer.judge_prompts",
+)
 _FINGERPRINT_LENGTH: Final[int] = 12
 
 # Sections every judge system prompt is built from, like the agent's own prompts

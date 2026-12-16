@@ -1,4 +1,12 @@
 {
+  "limitations_accurate": {
+    "fingerprint": "ec8c7155f24b",
+    "version": 2
+  },
+  "no_conflicting_claims": {
+    "fingerprint": "cc98d0386177",
+    "version": 2
+  },
   "no_rollup_task": {
     "fingerprint": "791a8b36bcc7",
     "version": 2
@@ -10,6 +18,10 @@
   "no_task_overlap": {
     "fingerprint": "18fb66fbaaf3",
     "version": 4
+  },
+  "paragraph_supported": {
+    "fingerprint": "bfd0c4a9ad42",
+    "version": 2
   },
   "requirement_coverage": {
     "fingerprint": "74e4467e4f4d",

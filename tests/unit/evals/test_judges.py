@@ -464,7 +464,7 @@ def test_collect_reads_several_modules_and_rejects_a_name_used_in_two() -> None:
 
 
 def test_every_listed_prompt_module_is_a_suite_folder_module() -> None:
-    assert judges.JUDGE_PROMPT_MODULES == ("evals.plan.judge_prompts",)
+    assert judges.JUDGE_PROMPT_MODULES == ("evals.plan.judge_prompts", "evals.writer.judge_prompts")
     for name in judges.JUDGE_PROMPT_MODULES:
         assert name.startswith("evals.") and name.endswith(".judge_prompts")
 
