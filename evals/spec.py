@@ -37,10 +37,6 @@ class EvalSpec(BaseModel):
         judge: Judge model and prompt version, or `None` while there is no judge.
         simulated_user: Simulated-user model, provider and prompt hash, or `None`
             for suites without one.
-        max_budget_usd: Default hard budget cap in USD for one run of this suite,
-            or `None` when uncapped unless `--max-budget` is passed.
-        fallback_cost_per_run_usd: Conservative per-run cost estimate in USD used
-            only when no historical exports exist for this suite yet.
     """
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -62,5 +58,3 @@ class EvalSpec(BaseModel):
     judge: dict[str, Any] | None = None
     # Any: simulated-user description is free-form JSON recorded in metadata.
     simulated_user: dict[str, Any] | None = None
-    max_budget_usd: float | None = Field(default=None, gt=0)
-    fallback_cost_per_run_usd: float | None = Field(default=None, ge=0)

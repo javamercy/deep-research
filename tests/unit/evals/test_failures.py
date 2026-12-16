@@ -13,10 +13,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from evals.budget import BudgetGuard
 from evals.e2e.target import ClarificationLimitError
 from evals.failures import (
-    BudgetExceededError,
     declare_feedback_keys,
     declared_keys,
     describe_failed_run_status,
@@ -68,9 +66,6 @@ def _make_run(
         ),
         pytest.param(_http_status_error(401, "invalid key"), "auth", True, False, id="http-401"),
         pytest.param(_http_status_error(402, "no credits"), "quota", True, False, id="http-402"),
-        pytest.param(
-            BudgetExceededError("over cap"), "budget_exceeded", True, False, id="budget-exceeded"
-        ),
         pytest.param(OSError("disk full"), "os_error", True, False, id="os-error"),
         pytest.param(
             _http_status_error(413, "context too long"),
@@ -233,10 +228,7 @@ async def test_target_wrapper_retries_caught_transient_error_in_outputs() -> Non
             }
         return {"error": None, "final_report": "recovered", "total_cost_usd": 0.10}
 
-    guard = BudgetGuard(max_budget_usd=1.0)
-    wrapped = wrap_target_with_failure_policy(
-        caught_transient, max_transient_retries=1, budget_guard=guard
-    )
+    wrapped = wrap_target_with_failure_policy(caught_transient, max_transient_retries=1)
 
     outputs = await wrapped({"task_id": "t1"})
 
@@ -247,7 +239,6 @@ async def test_target_wrapper_retries_caught_transient_error_in_outputs() -> Non
     assert outputs["retries"][0]["cost_usd"] == 0.05
     assert outputs["total_cost_usd"] == 0.10
     assert outputs["retry_cost_usd"] == 0.05
-    assert guard.spent_usd == pytest.approx(0.15)
 
 
 async def test_target_wrapper_does_not_retry_non_transient_errors() -> None:
@@ -269,76 +260,22 @@ async def test_target_wrapper_does_not_retry_non_transient_errors() -> None:
     assert outputs["retry_cost_usd"] == 0.0
 
 
-async def test_target_wrapper_stops_when_budget_guard_is_exceeded() -> None:
+async def test_target_wrapper_runs_every_task_whatever_it_costs() -> None:
+    # Owner 2026-12-16: no budget hard stop; real spend is recorded afterwards.
     calls = 0
 
     async def costly_target(_inputs: dict[str, Any]) -> dict[str, Any]:
         nonlocal calls
         calls += 1
-        return {"error": None, "total_cost_usd": 0.60}
+        return {"error": None, "total_cost_usd": 50.0}
 
-    guard = BudgetGuard(max_budget_usd=0.50)
-    wrapped = wrap_target_with_failure_policy(costly_target, budget_guard=guard)
+    wrapped = wrap_target_with_failure_policy(costly_target)
 
-    first = await wrapped({"task_id": "t1"})
-    second = await wrapped({"task_id": "t2"})
+    results = await asyncio.gather(*(wrapped({"task_id": f"t{i}"}) for i in range(3)))
 
-    assert calls == 1
-    assert first["error"] is None
-    assert second["error"]["category"] == "budget_exceeded"
-    assert second["error"]["is_environment"] is True
-    assert second["error"]["is_transient"] is False
-
-
-async def test_target_wrapper_reservation_stops_concurrent_runs_from_overshooting() -> None:
-    started = 0
-    release = asyncio.Event()
-
-    async def slow_target(_inputs: dict[str, Any]) -> dict[str, Any]:
-        nonlocal started
-        started += 1
-        await release.wait()
-        return {"error": None, "total_cost_usd": 0.50}
-
-    guard = BudgetGuard(max_budget_usd=1.0, reserve_per_run_usd=0.50)
-    wrapped = wrap_target_with_failure_policy(slow_target, budget_guard=guard)
-
-    tasks = [asyncio.create_task(wrapped({"task_id": f"t{i}"})) for i in range(3)]
-    await asyncio.sleep(0)
-    release.set()
-    results = await asyncio.gather(*tasks)
-
-    # Without reservations all 3 would start while spend is still $0 and end at $1.50.
-    assert started == 2
-    assert guard.spent_usd == pytest.approx(1.0)
-    assert [r["error"] is None for r in results].count(True) == 2
-    skipped = [r for r in results if r["error"] is not None]
-    assert len(skipped) == 1
-    assert skipped[0]["error"]["category"] == "budget_exceeded"
-
-
-async def test_target_wrapper_skips_retry_that_does_not_fit_budget_and_keeps_original_error() -> (
-    None
-):
-    attempts = 0
-
-    async def transient_failure(_inputs: dict[str, Any]) -> dict[str, Any]:
-        nonlocal attempts
-        attempts += 1
-        return {
-            "error": describe_run_error(_http_status_error(503, "down")),
-            "total_cost_usd": 0.60,
-        }
-
-    guard = BudgetGuard(max_budget_usd=1.0, reserve_per_run_usd=0.50)
-    wrapped = wrap_target_with_failure_policy(transient_failure, budget_guard=guard)
-
-    outputs = await wrapped({"task_id": "t1"})
-
-    assert attempts == 1
-    assert outputs["error"]["category"] == "provider_5xx"
-    assert outputs["retries"] == []
-    assert guard.reserved_usd == 0.0
+    assert calls == 3
+    assert all(result["error"] is None for result in results)
+    assert sum(result["total_cost_usd"] for result in results) == 150.0
 
 
 async def test_evaluator_wrapper_scores_zero_on_failed_run_without_calling_inner() -> None:

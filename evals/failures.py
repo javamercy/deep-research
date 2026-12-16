@@ -29,7 +29,6 @@ from delve_anything.schemas.recovery import sanitize_error_message
 if TYPE_CHECKING:
     from langsmith import schemas
 
-    from evals.budget import BudgetGuard
     from evals.types import EvalPayload, EvaluatorFunc, TargetFunc
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -94,7 +93,6 @@ _ENVIRONMENT_CATEGORIES: Final[frozenset[str]] = frozenset(
         "network",
         "provider_5xx",
         "circuit_open",
-        "budget_exceeded",
         "os_error",
         "run_file_missing",
         "simulated_user",
@@ -113,14 +111,8 @@ _AUTH_INDICATORS: Final[tuple[str, ...]] = ("401", "403", "unauthorized", "inval
 _QUOTA_INDICATORS: Final[tuple[str, ...]] = ("402", "quota", "insufficient credits")
 
 
-class BudgetExceededError(RuntimeError):
-    """Raised or recorded when cumulative experiment spend reaches the budget cap."""
-
-
 def _infer_category_from_text(error_type: str, message: str) -> str:
     combined = f"{error_type} {message}".casefold()
-    if "budgetexceeded" in combined or "budget_exceeded" in combined:
-        return "budget_exceeded"
     if "clarificationlimit" in combined:
         return "clarification_limit"
     if "simulateduser" in combined:
@@ -145,15 +137,6 @@ def _infer_category_from_text(error_type: str, message: str) -> str:
 def describe_run_error(exc: BaseException) -> dict[str, Any]:
     """Classify an exception into the structured error record stored on failed runs."""
     error_type = type(exc).__name__
-    if isinstance(exc, BudgetExceededError):
-        return {
-            "type": error_type,
-            "message": sanitize_error_message(str(exc)),
-            "category": "budget_exceeded",
-            "error_class": "environment",
-            "is_environment": True,
-            "is_transient": False,
-        }
     if error_type == "ClarificationLimitError":
         return {
             "type": error_type,
@@ -332,16 +315,14 @@ def wrap_target_with_failure_policy(
     target: TargetFunc,
     *,
     max_transient_retries: int = MAX_TRANSIENT_RETRIES,
-    budget_guard: BudgetGuard | None = None,
 ) -> TargetFunc:
-    """Wrap an async eval target with budget enforcement and bounded transient retry.
+    """Wrap an async eval target with bounded transient retry.
 
     Retries at most `max_transient_retries` time(s), only for transient provider
     errors, and logs every retry. Uncaught target exceptions after retries are
     returned as structured error outputs so the run is scored 0 instead of dropped.
 
-    Every attempt first reserves budget on `budget_guard`; when the reservation
-    would pass the cap, the attempt does not start. The outputs carry `retries`
+    The outputs carry `retries`
     (one entry per retried attempt, with its `cost_usd`) and `retry_cost_usd`,
     their summed cost (`None` when any is unknown), so the spend ledger counts
     every attempt and not only the last one in `total_cost_usd`.
@@ -360,16 +341,6 @@ def wrap_target_with_failure_policy(
             return outputs
 
         for attempt in range(1, max_transient_retries + 2):
-            if budget_guard is not None and not budget_guard.try_reserve():
-                exc = BudgetExceededError(
-                    f"Budget cap ${budget_guard.max_budget_usd:.4f} would be passed "
-                    f"(spent ${budget_guard.spent_usd:.4f}, "
-                    f"${budget_guard.reserved_usd:.4f} reserved for runs in flight); "
-                    f"skipping {task_label}."
-                )
-                logger.warning("%s", exc)
-                return finish({"error": describe_run_error(exc)})
-
             cost: float | None = None
             try:
                 raw_outputs = await target(inputs)
@@ -378,20 +349,13 @@ def wrap_target_with_failure_policy(
             else:
                 outputs = dict(raw_outputs)
                 cost = _numeric_cost(outputs)
-            finally:
-                if budget_guard is not None:
-                    budget_guard.settle(cost)
 
             error = extract_run_error(outputs=outputs)
             if error is None:
                 return finish(outputs)
             outputs["error"] = error
 
-            can_retry = (
-                error["is_transient"]
-                and attempt <= max_transient_retries
-                and (budget_guard is None or budget_guard.can_start())
-            )
+            can_retry = error["is_transient"] and attempt <= max_transient_retries
             if not can_retry:
                 return finish(outputs)
             retry_log.append(

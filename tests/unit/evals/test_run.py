@@ -182,8 +182,19 @@ async def test_dry_run_creates_nothing(
     assert code == 0
     assert "experiment: e2e-fix-v1 | examples: 2 | reps: 2 | runs: 4" in out
     assert '"prompts_hash"' in out
+    assert "cost estimate" not in out
+    assert "budget" not in out
     assert client.created == []
     assert evaluate_calls == []
+
+
+@pytest.mark.parametrize("flag", ["--max-budget", "--est-per-run", "--no-budget-limit"])
+def test_cli_has_no_budget_options(flag: str) -> None:
+    # Owner 2026-12-16: no pre-run cost estimate and no budget hard stop.
+    with pytest.raises(SystemExit):
+        runner.main(
+            ["e2e", "--kind", "baseline", flag, *(["1"] if flag != "--no-budget-limit" else [])]
+        )
 
 
 @pytest.mark.parametrize(
@@ -271,57 +282,9 @@ def test_e2e_suite_is_registered_and_wired() -> None:
     assert spec.search_cache_version == "v1"
     assert spec.simulated_user is not None
     assert spec.simulated_user["openrouter_provider"]["order"] == ["pearl-research/fp8"]
-    assert spec.max_budget_usd is not None and spec.max_budget_usd > 0
-    assert spec.fallback_cost_per_run_usd is not None and spec.fallback_cost_per_run_usd > 0
     assert E2ETaskInputs.model_validate(
         {"task_id": "t", "question": "q", "as_of": "2026-12-15"}
     ).as_of == date(2026, 12, 15)
-
-
-async def test_budget_hard_stop_blocks_before_experiment_creation(
-    tmp_path: Path,
-    repo: Path,
-    evaluate_calls: list[dict[str, Any]],
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    client = _Client(remote=LOCAL)
-    spec = _spec(tmp_path, LOCAL, []).model_copy(
-        update={"fallback_cost_per_run_usd": 0.50, "max_budget_usd": 1.00}
-    )
-
-    code = await runner.run_suite(  # type: ignore[arg-type]
-        client, spec, kind="baseline", repo=repo, exports_dir=tmp_path / "exports"
-    )
-
-    out = capsys.readouterr().out
-    assert code == runner.EXIT_BLOCKED
-    assert "exceeds budget" in out
-    assert client.created == []
-    assert evaluate_calls == []
-
-
-async def test_budget_blocks_when_cost_is_unknown_and_limit_is_set(
-    tmp_path: Path,
-    repo: Path,
-    evaluate_calls: list[dict[str, Any]],
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    client = _Client(remote=LOCAL)
-
-    code = await runner.run_suite(  # type: ignore[arg-type]
-        client,
-        _spec(tmp_path, LOCAL, []),
-        kind="baseline",
-        max_budget_usd=2.0,
-        repo=repo,
-        exports_dir=tmp_path / "exports",
-    )
-
-    out = capsys.readouterr().out
-    assert code == runner.EXIT_BLOCKED
-    assert "without a cost estimate" in out
-    assert client.created == []
-    assert evaluate_calls == []
 
 
 async def test_runner_attaches_error_rate_summary_and_wraps_evaluators_for_failed_runs(
@@ -340,9 +303,7 @@ async def test_runner_attaches_error_rate_summary_and_wraps_evaluators_for_faile
     spec = _spec(tmp_path, LOCAL, []).model_copy(update={"evaluators": (check_ok,)})
     client = _Client(remote=LOCAL)
 
-    code = await runner.run_suite(  # type: ignore[arg-type]
-        client, spec, kind="baseline", repo=repo, exports_dir=tmp_path / "exports"
-    )
+    code = await runner.run_suite(client, spec, kind="baseline", repo=repo)  # type: ignore[arg-type]
 
     assert code == 0
     call = evaluate_calls[0]
@@ -359,70 +320,6 @@ async def test_runner_attaches_error_rate_summary_and_wraps_evaluators_for_faile
     assert score.score == 0
     assert score.extra["failed_run"] is True
     assert score.extra["is_environment_error"] is True
-
-
-async def test_runner_estimates_from_matching_exports_and_reserves_mean_cost(
-    tmp_path: Path,
-    repo: Path,
-    evaluate_calls: list[dict[str, Any]],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from evals.budget import BudgetGuard
-    from evals.metadata import configuration_hash
-    from evals.tools._common import write_jsonl_if_changed
-    from evals.tools.export_experiment import FetchedExperiment, build_export
-
-    from delve_anything.configuration import Configuration
-
-    configuration = Configuration(as_of=date(2026, 12, 15))
-    exports_dir = tmp_path / "exports"
-
-    def write_export(name: str, cost: float, config_hash: str | None) -> None:
-        run = {
-            "id": f"run-{name}",
-            "reference_example_id": f"ex-{name}",
-            "status": "SUCCESS",
-            "start_time": "2026-12-15T10:00:00",
-            "outputs": {"error": None, "total_cost_usd": cost},
-        }
-        fetched = FetchedExperiment(
-            experiment={
-                "id": name,
-                "name": name,
-                "dataset_id": "ds",
-                "start_time": "2026-12-15T09:00:00+00:00",
-                "end_time": None,
-                "metadata": {"suite": "e2e", "configuration_hash": config_hash},
-            },
-            dataset_examples=[{"id": run["reference_example_id"], "inputs": {}}],
-            examples_with_runs=[{"id": run["reference_example_id"], "runs": [run]}],
-        )
-        header, records, _ = build_export(fetched, exported_at="t", ls_version="0.16.12")
-        write_jsonl_if_changed(exports_dir / f"{name}.jsonl", header=header, records=records)
-
-    write_export("e2e-baseline-v1", 0.30, configuration_hash(configuration))
-    write_export("e2e-smoke-v1", 0.05, "other-config")
-
-    guards: list[dict[str, Any]] = []
-
-    def capture_guard(**kwargs: Any) -> BudgetGuard:
-        guards.append(kwargs)
-        return BudgetGuard(**kwargs)
-
-    monkeypatch.setattr(runner, "BudgetGuard", capture_guard)
-    spec = _spec(tmp_path, LOCAL, []).model_copy(
-        update={"configuration": configuration, "max_budget_usd": 6.0}
-    )
-
-    code = await runner.run_suite(  # type: ignore[arg-type]
-        _Client(remote=LOCAL), spec, kind="baseline", repo=repo, exports_dir=exports_dir
-    )
-
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "from 1 exported run(s) with this configuration" in out
-    assert guards == [{"max_budget_usd": 6.0, "reserve_per_run_usd": 0.3}]
 
 
 async def test_runner_records_judge_and_simulated_user_in_experiment_metadata(
