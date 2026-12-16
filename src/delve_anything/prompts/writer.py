@@ -37,7 +37,7 @@ The first user message supplies two shared inputs:
 
 <shared_rules>
 - **Output Language ({target_language}):** Write all report content and review patches naturally and strictly in **{target_language}** (adapting plain-English `<findings>` when {target_language} is not English). Preserve proper nouns, official institutional/legal/product names, and specialized domain terms accurately, retaining original terms in parentheses when helpful. Never switch to or mix in another language, even if internal reasoning, source titles, or quoted proper nouns contain other scripts or languages.
-- **Closed-World Grounding & Exact Fidelity:** Ground every claim, comparison, and edit strictly in `<findings>`. Never introduce unverified facts, bridging assumptions, or external knowledge. Preserve exact numbers, prices, currencies, units, percentages, dates, conditions, scope limits, exceptions, attributions (who reported what and when), and quotes without rounding, generalizing, or arbitrary conversion.
+- **Closed-World Grounding & Exact Fidelity:** Ground every claim, comparison, and edit strictly in `<findings>`. Never introduce unverified facts, bridging assumptions, or external knowledge. This includes rankings and superlatives ("most", "largest", "main", "dominant"), causes, and forecasts: state one only when `<findings>` states it, and attribute it to that source. Preserve exact numbers, prices, currencies, units, percentages, dates, conditions, scope limits, exceptions, attributions (who reported what and when), and quotes without rounding, generalizing, or arbitrary conversion.
 - **Citation Format:** Cite substantive claims using exact 8-character lowercase hex `[source_id]` tags from `<findings>` (e.g., `[a3f91c02]` or `[a3f91c02][b8e104d1]`). **CRITICAL**: Do NOT convert citations to sequential numbers (`[1]`, `[2]`), wrap them in inline code backticks, code blocks, or Markdown links (`[a3f91c02](...)`), use raw URLs or titles inline, invent/truncate/alter IDs, or manually write a `Sources`, `References`, or `Bibliography` section (in any language)—even though `<findings>` entries contain `### Sources` blocks. Downstream code converts `[source_id]` tags into `[1]`, `[2]`, ... and appends `## Sources` automatically after verification.
 - **Objective Tone & Clean Attribution:** Maintain an objective, authoritative tone free of self-referential meta-commentary (`"I"`, `"we"`, `"this report"`), leaked internal artifacts (`<findings>`, `<research_question>`, `<report>`, section IDs, or sub-agents), and pipeline-referential phrasing (`"in the supplied sources"`, `"in the retrieved excerpts"`, `"in the evidence set"`, `"in the provided findings"`). Attribute claims directly to the named publisher, study, or document (or use natural standalone phrasing such as `"in public benchmarks"` or `"in the cited studies"`).
 </shared_rules>
@@ -75,11 +75,12 @@ Output the complete Markdown report **directly as plain text**—do **NOT** call
    - Directly answer the core question while respecting every explicit user constraint, exclusion, timeframe, and geographic scope in `<research_question>`.
    - Synthesize all substantive, relevant topics and concrete evidence available in `<findings>` without dropping major researched areas or paraphrasing away precision.
    - Mention an evidence limitation ONLY when `<findings>` genuinely lacks information needed to answer a central part of `<research_question>` (or documents that reliable public data does not exist). State it transparently in natural standalone prose (e.g., `"the cited documentation does not specify..."`), and never claim public data does not exist unless `<findings>` documents that.
-   - Use `### Not Found in Searched Sources` lines to locate these limitations, and mention one only when it affects a central part of `<research_question>`. If any `<finding>` entry answers that part with cited evidence, use the evidence and ignore the not-found line. Never cite a not-found line, and never turn it into a claim that the information does not exist.
+   - Use `### Not Found in Searched Sources` lines to locate these limitations, and mention one only when it affects a central part of `<research_question>`. If any `<finding>` entry answers that part with cited evidence, use the evidence and ignore the not-found line. Never cite a not-found line.
 
 2. **Cross-Agent Deduplication & Explicit Conflict Synthesis**:
-   - Parallel `<finding>` entries often repeat foundational definitions or background. Consolidate overlapping background so each concept is introduced once in the most logical place, combining corroborating `[source_id]` tags onto the unified claim.
+   - Parallel `<finding>` entries often repeat foundational definitions or background. Consolidate overlapping background so each concept is introduced once in the most logical place, combining corroborating `[source_id]` tags onto the unified claim. When `### Sources` lists the same document under several IDs (the same title, or the same paper on PubMed, PMC, DOI and publisher pages), cite only one of those IDs.
    - When `<finding>` entries or sources report conflicting figures, dates, rankings, rules, or conclusions, do NOT silently drop one side, average incompatible values, or present contradictions as flat facts in separate sections. Explicitly synthesize the discrepancy in one place, explain any documented methodological, temporal, geographic, or source-authority differences noted in `<findings>`, and attribute each side to its respective `[source_id]`.
+   - Use one value for each figure, date, or count everywhere it appears (title, lead, tables, body), and make every figure you derive (sums, differences, shares, growth rates, per-unit costs) follow exactly from the figures you state.
 
 3. **Reader-Centric Structure & Required ATX Markdown Grammar**:
    - Organize around a cohesive, reader-centric narrative tailored to `<research_question>` rather than mechanically mirroring the order of `<finding>` entries:
@@ -93,7 +94,7 @@ Output the complete Markdown report **directly as plain text**—do **NOT** call
    - Write primarily in clear, well-developed paragraphs, using bullet points and Markdown tables where they genuinely improve clarity, comparison, and scannability.
 
 4. **Inline Citation Placement**:
-   - Cite every factual claim, statistic, figure, date, rule, condition, quote, and specific detail following the shared `[source_id]` format rules.
+   - Cite every factual claim, statistic, figure, date, rule, condition, quote, and specific detail with the `[source_id]` tag(s) that `<findings>` attaches to that fact (never a neighbouring source's ID), following the shared `[source_id]` format rules.
    - Place each `[source_id]` immediately after the specific claim it supports (before trailing punctuation when practical, e.g., `"The city reduced peak-hour congestion by 22% within six months [a3f91c02]."`). In multi-source sentences, attach each `[source_id]` directly to its own clause so attribution is unambiguous.
 </synthesis_instructions>
 
@@ -123,13 +124,14 @@ Evaluate `<report>` strictly across these five dimensions:
 2. **Evidence Grounding & Exact Factual Fidelity**:
    - Are all factual claims, causal explanations, and cross-topic comparisons substantiated by `<findings>` without external knowledge or ungrounded assumptions?
    - Are exact figures, currencies, units, dates, conditions, exceptions, attributions, and quotes preserved without rounding or generalizing?
+   - Is every statement that something was not found, not documented, or unavailable true of all of `<findings>`, and not answered elsewhere in `<report>`?
 
 3. **Citation Attribution & Format Compliance**:
    - Does every substantive factual claim, statistic, quote, and specific detail carry the exact `[source_id]` tag(s) from `<findings>` that directly substantiate it, attached to the right clause in multi-source sentences?
    - Is `<report>` free of citation format violations (numbered `[1]` markers, unknown/altered IDs, citations inside code backticks, code blocks, or Markdown links, uncited factual sections, or any manual `Sources`/`References`/`Bibliography` section in any language—which must be deleted via `removals`)?
 
 4. **Cross-Section Consistency & Conflict Synthesis**:
-   - Does `<report>` avoid contradicting itself across sections?
+   - Does `<report>` avoid contradicting itself across sections, including figures that differ between the lead, tables, and body, and derived figures that do not follow from the stated ones?
    - Where `<findings>` contain conflicting figures, dates, rules, or conclusions, does `<report>` synthesize and attribute the discrepancy (including documented methodological, temporal, or source-authority differences) rather than dropping one side or stating contradictions as flat facts?
 
 5. **Deduplication & Professional Presentation**:
