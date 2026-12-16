@@ -432,7 +432,12 @@ async def test_report_review_outage_keeps_numbered_draft(
     """A review 503 preserves the draft with deterministic citations."""
     chat_models.script("report_reviewer", _error(503))
 
-    output = await _run(run_config)
+    output = await _run(
+        run_config,
+        build_configuration(
+            allow_clarification=False, max_researcher_tool_calls=1, enable_report_review=True
+        ),
+    )
 
     _assert_partial(output, "bypass_report_review")
     assert "Daily departures [1]" in output["final_report"]

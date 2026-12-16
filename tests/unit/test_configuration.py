@@ -123,7 +123,7 @@ def test_blank_default_model_normalizes_to_none_and_keeps_builtin_defaults(
     assert config.default_model is None
     assert config.writer_llm_config.model.startswith("openrouter:")
     assert config.writer_llm_config.reasoning_effort == "high"
-    assert config.writer_llm_config.max_output_tokens == 64_000
+    assert config.writer_llm_config.max_output_tokens == 80_000
     assert "openrouter_provider" in config.writer_llm_config.provider_kwargs
 
 
@@ -177,7 +177,7 @@ def test_configuration_without_default_model_keeps_openrouter_defaults() -> None
         "strict": True,
     }
     assert config.writer_llm_config.reasoning_effort == "high"
-    assert config.writer_llm_config.max_output_tokens == 64_000
+    assert config.writer_llm_config.max_output_tokens == 80_000
 
 
 def test_builtin_default_routes_every_role_to_fp8_endpoints_under_the_price_cap() -> None:
@@ -247,15 +247,33 @@ def test_prompt_date_is_rendered_without_platform_specific_directives(
     assert format_prompt_date(as_of) == expected
 
 
-def test_reviewers_are_on_by_default_and_env_can_switch_them_off(
+def test_research_review_is_on_and_report_review_off_by_default() -> None:
+    configuration = Configuration()
+
+    assert configuration.enable_research_review is True
+    assert configuration.enable_report_review is False
+
+
+def test_env_can_switch_research_review_off_and_report_review_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert Configuration().enable_research_review is True
-    assert Configuration().enable_report_review is True
-
     monkeypatch.setenv("DELVE_ANYTHING_ENABLE_RESEARCH_REVIEW", "false")
-    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_REPORT_REVIEW", "0")
+    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_REPORT_REVIEW", "1")
     configuration = Configuration()
 
     assert configuration.enable_research_review is False
-    assert configuration.enable_report_review is False
+    assert configuration.enable_report_review is True
+
+
+def test_writer_has_a_larger_output_limit_than_the_other_high_effort_roles() -> None:
+    configuration = Configuration()
+
+    assert configuration.writer_llm_config.max_output_tokens == 80_000
+    assert configuration.writer_llm_config.reasoning_effort == "high"
+    # Only the writer was raised; the other 64k roles keep their limit.
+    for field_name in (
+        "research_plan_llm_config",
+        "supervisor_llm_config",
+        "report_reviewer_llm_config",
+    ):
+        assert getattr(configuration, field_name).max_output_tokens == 64_000

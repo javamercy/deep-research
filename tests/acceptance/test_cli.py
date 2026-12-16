@@ -396,7 +396,9 @@ def test_partial_exits_zero_and_failed_writes_only_to_stderr(
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cwd = tmp_path / "project"
     cwd.mkdir()
-    _write_scripted_config(cwd / "delve-anything.json", allow_clarification=False)
+    _write_scripted_config(
+        cwd / "delve-anything.json", allow_clarification=False, enable_report_review=True
+    )
     request = httpx.Request("POST", "https://provider.example")
     outage = httpx.HTTPStatusError(
         "Service unavailable",

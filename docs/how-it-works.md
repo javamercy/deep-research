@@ -29,7 +29,7 @@ Researchers run in parallel, up to `max_concurrent_researchers` per round.
 ## 3. Writing
 
 1. **Draft.** One writer combines all verified findings into a single report.
-2. **Review.** A reviewer checks the draft against the findings and patches only the parts that need it.
+2. **Review (optional, off by default).** When `enable_report_review` is on, a reviewer checks the draft against the findings and patches only the parts that need it.
 3. **Citations.** Code, not a model, finishes the citations. It drops IDs that don't match a stored source, numbers the rest, and builds the source list.
 
 Every numbered citation points to a page the run actually retrieved. It does not guarantee that the page is right or that the report read it correctly, so verify important claims yourself.

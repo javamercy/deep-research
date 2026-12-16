@@ -89,8 +89,8 @@ Each role can have its own model and tuning options. Built-in reasoning levels a
 | `summarization_llm_config` | Summarize each retrieved web page for the query | Structured | `none` | `16,000` |
 | `compression_llm_config` | Condense a researcher's notes with source IDs | Structured | `low` | `32,000` |
 | `research_reviewer_llm_config` | Check findings against stored sources | Structured | `low` | `32,000` |
-| `writer_llm_config` | Draft the final report | Plain text | `high` | `64,000` |
-| `report_reviewer_llm_config` | Review the draft and patch gaps or unsupported claims | Tool-backed structured | `high` | `64,000` |
+| `writer_llm_config` | Draft the final report | Plain text | `high` | `80,000` |
+| `report_reviewer_llm_config` | Review the draft and patch gaps or unsupported claims (only when `enable_report_review` is on; off by default) | Tool-backed structured | `high` | `64,000` |
 
 ### Where to spend
 

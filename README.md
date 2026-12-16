@@ -238,7 +238,7 @@ Every run executes three LangGraph stages: **scoping**, **research**, and **writ
 
 1. **Scope & plan:** Evaluates whether clarification is needed, distills a structured research brief, optionally runs up to 3 quick reconnaissance searches, and generates a dependency-aware task plan.
 2. **Parallel research:** A supervisor dispatches ready tasks to parallel researchers. Each researcher queries Tavily, summarizes pages under deduplicated source IDs, compresses findings, and runs a source-checking review pass before returning results to the supervisor.
-3. **Write, review & verify citations:** A writer synthesizes all verified findings, a reviewer patches gaps or unsupported statements against the evidence, and deterministic code drops unknown source IDs, numbers remaining citations, and appends the source list.
+3. **Write & verify citations:** A writer synthesizes all verified findings, and deterministic code drops unknown source IDs, numbers remaining citations, and appends the source list. An optional reviewer (`enable_report_review`, off by default) can patch gaps or unsupported statements against the evidence first.
 
 Every run finishes with an explicit status: `completed`, `partial` (delivered with a **Limitations and recovery** header explaining what degraded), or `failed` (no report written; actionable error on `stderr`).
 

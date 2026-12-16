@@ -62,7 +62,7 @@ async def test_target_keeps_both_drafts_and_cites_the_example_sources(
     writer = chat_models.script("writer", AIMessage(content=_DRAFT))
     chat_models.script("report_reviewer", _review())
 
-    outputs = await make_writer_target(build_configuration())(_inputs())
+    outputs = await make_writer_target(build_configuration(enable_report_review=True))(_inputs())
 
     assert "error" not in outputs
     assert outputs["run_status"] == "completed"

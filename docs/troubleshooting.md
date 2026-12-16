@@ -54,7 +54,7 @@ If `doctor` passes, run again with `--verbose` to see search queries, plan updat
 
 **The run was interrupted.** CLI runs keep state in memory and cannot be resumed; start the run again. For persistent threads and step-by-step inspection, run in LangGraph Studio.
 
-**A citation doesn't support the claim.** Code guarantees that every numbered citation points to a page the run actually retrieved, and a reviewer checks claims against findings, but models can still misread sources. Verify important claims yourself and report clear cases with the question you asked.
+**A citation doesn't support the claim.** Code guarantees that every numbered citation points to a page the run actually retrieved, but the writer can still misread or overstate sources (an optional report reviewer, `enable_report_review`, is off by default). Verify important claims yourself and report clear cases with the question you asked.
 
 ## Windows
 

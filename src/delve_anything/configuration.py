@@ -178,8 +178,9 @@ class Configuration(BaseAppModel):
             findings with an LLM. When false, compressed findings pass
             through unreviewed without a recovery event.
         enable_report_review: Whether `review_report` audits the draft with
-            an LLM. When false, the draft is only cleaned and its citations
-            formatted, without a recovery event.
+            an LLM. Off by default: in the writer evals the reviewer changed
+            few words for about half the writer cost. When false, the draft is
+            only cleaned and its citations formatted, without a recovery event.
         max_concurrent_researchers: Maximum number of parallel researchers
             dispatched per supervisor iteration (advertised in the prompt and
             enforced in `delegate_research`).
@@ -222,7 +223,7 @@ class Configuration(BaseAppModel):
     max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
     enable_research_review: bool = True
-    enable_report_review: bool = True
+    enable_report_review: bool = False
     max_concurrent_researchers: int = Field(default=5, ge=1)
     max_concurrent_llm_calls: int = Field(default=DEFAULT_LLM_MAX_CONCURRENCY, ge=1)
     max_concurrent_summarizations: int = Field(
@@ -310,7 +311,7 @@ class Configuration(BaseAppModel):
         default_factory=partial(
             _build_default_llm_config,
             reasoning_effort="high",
-            max_output_tokens=64_000,
+            max_output_tokens=80_000,
         )
     )
     report_reviewer_llm_config: LLMModelConfig = Field(
