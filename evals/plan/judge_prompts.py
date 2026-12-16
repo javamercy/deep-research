@@ -50,7 +50,7 @@ Fill the fields in this order:
 
 PLAN_REQUIREMENT_COVERAGE = JudgePrompt(
     name="requirement_coverage",
-    version=2,
+    version=3,
     system=f"""
 <role>
 You are an evaluator who checks one requirement against a research plan.
@@ -75,43 +75,49 @@ PASS example. Requirement: "At least one task covers the copyright duties of gen
 FAIL example. Requirement: "At least one task covers how the obligations changed the earlier transitional regime." The plan's tasks ask only which obligations apply from August 2025 and which official guidance exists. No task asks what changed compared with before, so the verdict is fail.
 </examples>
 {_verdict_output("a short exact quote of the task text that meets the requirement (or, for a 'no task' requirement, the text that breaks it), starting with its task id.")}""",
+    cached_user_template="""
+<plan>
+{plan}
+</plan>
+""",
     user_template="""
-Judge whether the plan meets the requirement.
+Judge whether the plan above meets the requirement below.
 
 <requirement>
 {requirement}
 </requirement>
-
-<plan>
-{plan}
-</plan>
 """,
 )
 
 PLAN_NO_TASK_OVERLAP = JudgePrompt(
     name="no_task_overlap",
-    version=2,
+    version=3,
     system=f"""
 <role>
 You are an evaluator who checks a research plan for overlapping tasks.
 </role>
 {_PLAN_CONTEXT}
 <task>
-Decide whether any two tasks in `<plan>` ask their researchers to find the same facts. Overlap wastes work: two researchers then run near-identical searches for the same evidence, because neither knows about the other.
+Decide whether any two tasks in `<plan>` ask their researchers to find the same facts. Overlap wastes work: two researchers then run near-identical searches for the same evidence, because neither knows about the other. Check every pair of tasks carefully, including secondary sub-items buried inside broader objectives or success criteria. Do **NOT** stop at task titles or main themes.
 </task>
 
 <criterion>
 No two tasks ask their researchers to find the same facts from the same kind of sources.
-- FAIL when two tasks both ask for the same specific item (the same prices, the same figures, the same rules, the same named product or study), so both researchers would have to search for it.
-- PASS when tasks touch the same subject from clearly different angles that need different evidence, for example one task asks for the legal duties from the law text and another asks for the official guidance documents about those duties.
-- PASS when a task only names a shared fact as context or as a fixed assumption, without asking the researcher to find it again.
-- PASS when parallel tasks apply the same comparison points to different countries, products or periods: each searches for different facts.
+- FAIL when any two tasks both ask for the same specific item (the same prices or tariffs, the same cost category, the same statutory rules or reforms, the same figures, the same named product or study), even if the two tasks have different main themes or titles.
+- FAIL when a task asks for a bundled budget or cost breakdown across several categories (such as lodging, food, transport, or charging costs) while another parallel task (`depends_on: none`) already researches prices or costs for one of those same categories, unless one task explicitly excludes that item or depends on the other.
+- FAIL when a broad regulatory or legal task asks for rules, notice duties, or recent statutory reforms without excluding a subtopic, and another task asks for the same statutory reforms, caps, or notice rules for that subtopic from the same legal regime.
+- PASS when tasks touch the same subject from clearly different angles that need different evidence and do not share a sub-item to look up (for example, one task asks for legal obligations in the statute text and another asks for official guidance documents, without both asking for the same article list or penalties).
+- PASS when a task only names a shared fact as context or a fixed assumption (for example, a shared mileage or budget limit), or explicitly excludes an item covered by another task.
+- PASS when parallel tasks apply the same comparison points to different countries, products, or time periods (such as historical actuals through 2026 versus forward 2027 forecasts): each searches for different facts.
+- PASS when a discovery task screens candidates to build a shortlist and dependent tasks (`depends_on` that task) do the deep-dive research on the shortlisted items.
 </criterion>
 
 <examples>
-PASS example. Task 1 asks for the GPAI obligations from the EU AI Act text on EUR-Lex. Task 2 asks for official Commission and AI Office implementation materials (Code of Practice, guidance, templates) linked to those obligations. Same subject, different evidence: pass.
+PASS example. Task 1 asks for the GPAI obligations from the EU AI Act text on EUR-Lex. Task 2 asks for official Commission and AI Office implementation materials (Code of Practice, guidance, templates) linked to those obligations. Same subject, different evidence, no shared sub-item: pass.
 
-FAIL example. The same two tasks, but Task 2 also asks to "identify every obligation in Articles 53 and 55 and the date each applies", which Task 1 already asks for from the same law text. Both researchers would search for the article list: fail.
+FAIL example 1 (direct duplication). The same two tasks, but Task 2 also asks to "identify every obligation in Articles 53 and 55 and the date each applies", which Task 1 already asks for from the same law text. Both researchers would search for the article list: fail.
+
+FAIL example 2 (shared sub-item under different themes). Task 1 ("gpai_statutory_obligations") asks for the legal duties in Articles 53-55 plus "maximum administrative fines and enforcement start dates". Task 2 ("ai_office_enforcement_and_guidance", running in parallel) asks for AI Office guidance, Code of Practice governance, and "penalty thresholds and enforcement dates for non-compliant GPAI providers". Even though the two tasks have different main themes, both researchers must look up the same penalty amounts and enforcement dates: fail.
 </examples>
 {_verdict_output("short exact quotes of the two overlapping passages, each starting with its task id.")}""",
     user_template="""

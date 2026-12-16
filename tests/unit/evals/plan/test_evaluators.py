@@ -272,14 +272,19 @@ class _ScriptedJudgeModel(Runnable[Any, JudgeVerdict]):
         self.messages.append(input)
         message = AIMessage(
             content="{}",
-            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            usage_metadata={
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "total_tokens": 15,
+                "input_token_details": {"cache_read": 6, "cache_creation": 2},
+            },
             response_metadata={} if self.cost is None else {"cost": self.cost},
         )
         for callback in (config or {}).get("callbacks") or []:
             await callback.on_llm_end(
                 LLMResult(generations=[[ChatGeneration(message=message)]]), run_id=uuid4()
             )
-        failed = self.fail_marker in input[-1].content
+        failed = self.fail_marker in input[-1].text
         return JudgeVerdict(
             evidence="quote",
             reasoning="missing" if failed else "covered",
@@ -337,10 +342,13 @@ async def test_requirement_judge_sees_the_requirement_and_plan_but_not_the_brief
         _outputs(_task("a")), _reference(requirements=[{"key": "k", "comment": "Covers X."}])
     )
 
-    user = model.messages[0][-1].content
-    assert "<requirement>\nCovers X.\n</requirement>" in user
-    assert "Task 1: a" in user
-    assert "research_brief" not in user
+    user_msg = model.messages[0][-1]
+    assert isinstance(user_msg.content, list)
+    assert user_msg.content[0]["cache_control"] == {"type": "ephemeral"}
+    assert "Task 1: a" in user_msg.content[0]["text"]
+    assert "cache_control" not in user_msg.content[1]
+    assert "<requirement>\nCovers X.\n</requirement>" in user_msg.content[1]["text"]
+    assert "research_brief" not in user_msg.text
 
 
 @pytest.mark.parametrize("name", ["no_task_overlap", "no_rollup_task"])
@@ -404,3 +412,33 @@ async def test_requirement_calls_run_concurrently_within_the_judge_limit() -> No
     await evaluator(_outputs(_task("a")), _reference(requirements=requirements))
 
     assert model.peak == 2
+
+
+async def test_requirement_coverage_warms_cache_before_concurrent_fanout() -> None:
+    class _Ordered(_ScriptedJudgeModel):
+        def __init__(self) -> None:
+            super().__init__()
+            self.events: list[str] = []
+
+        async def ainvoke(
+            self, input: Any, config: RunnableConfig | None = None, **kwargs: Any
+        ) -> JudgeVerdict:
+            idx = len(self.messages)
+            self.events.append(f"start:{idx}")
+            await asyncio.sleep(0.01)
+            verdict = await super().ainvoke(input, config, **kwargs)
+            self.events.append(f"end:{idx}")
+            return verdict
+
+    model = _Ordered()
+    requirements = [{"key": f"r{i}", "comment": f"Covers {i}."} for i in range(4)]
+    evaluator = build_judge_evaluators(Judge(model=model, max_concurrency=3))[0]
+
+    result = await evaluator(_outputs(_task("a")), _reference(requirements=requirements))
+
+    # First call must finish completely before any subsequent call starts so the
+    # shared `<system>` + `<plan>` cache entry is written once before fan-out.
+    assert model.events[:2] == ["start:0", "end:0"]
+    extra = result["results"][0].extra
+    assert extra["judge_cache_read_tokens"] == 24
+    assert extra["judge_cache_creation_tokens"] == 8

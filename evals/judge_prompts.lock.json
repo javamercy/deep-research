@@ -8,11 +8,11 @@
     "version": 2
   },
   "no_task_overlap": {
-    "fingerprint": "23a3e040df0b",
-    "version": 2
+    "fingerprint": "b46096dc1208",
+    "version": 3
   },
   "requirement_coverage": {
-    "fingerprint": "7a49c1fdfcbe",
-    "version": 2
+    "fingerprint": "74e4467e4f4d",
+    "version": 3
   }
 }

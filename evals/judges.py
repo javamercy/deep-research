@@ -68,6 +68,7 @@ JUDGE_REASONING_EFFORT: Final[str] = "low"
 JUDGE_MAX_OUTPUT_TOKENS: Final[int] = 8_192
 DEFAULT_JUDGE_CONCURRENCY: Final[int] = 10
 DEFAULT_JUDGE_MAX_RETRIES: Final[int] = 3
+_EPHEMERAL_CACHE_CONTROL: Final[dict[str, str]] = {"type": "ephemeral"}
 
 PROMPT_LOCK_PATH: Final[Path] = Path(__file__).parent / "judge_prompts.lock.json"
 # Every module that defines judge prompts, one per suite. Add a suite's module here.
@@ -138,9 +139,29 @@ def _short_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:_FINGERPRINT_LENGTH]
 
 
-def _template_fields(template: str) -> tuple[str, ...]:
-    names = [name for _, name, _, _ in string.Formatter().parse(template) if name]
+def _template_fields(*templates: str | None) -> tuple[str, ...]:
+    names = [
+        name
+        for template in templates
+        if template is not None
+        for _, name, _, _ in string.Formatter().parse(template)
+        if name
+    ]
     return tuple(dict.fromkeys(names))
+
+
+def _uses_anthropic_cache_control(model: str) -> bool:
+    """True when `model` routes to Anthropic, which needs explicit `cache_control` blocks."""
+    lowered = model.casefold()
+    return "anthropic/" in lowered or lowered.startswith("anthropic:")
+
+
+def _text_block(text: str, *, cached: bool = False) -> dict[str, Any]:
+    # Any: OpenRouter `ChatContentText` mixes string and nested `cache_control` dict values.
+    block: dict[str, Any] = {"type": "text", "text": text}
+    if cached:
+        block["cache_control"] = dict(_EPHEMERAL_CACHE_CONTROL)
+    return block
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,12 +176,17 @@ class JudgePrompt:
         user_template: `str.format` template; each field is filled with data
             the judge evaluates. Wrap each field in an XML-style tag, e.g.
             `<report>{report}</report>`.
+        cached_user_template: Optional leading user-message template placed
+            before `user_template` and marked with Anthropic `cache_control`
+            when rendering cached messages. Use when one shared artefact (e.g.
+            `<plan>{plan}</plan>`) is evaluated across several calls.
     """
 
     name: str
     version: int
     system: str
     user_template: str
+    cached_user_template: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -176,7 +202,7 @@ class JudgePrompt:
     @property
     def fields(self) -> tuple[str, ...]:
         """The template fields, in order of first use."""
-        return _template_fields(self.user_template)
+        return _template_fields(self.cached_user_template, self.user_template)
 
     @property
     def system_message(self) -> str:
@@ -199,28 +225,69 @@ class JudgePrompt:
     def fingerprint(self) -> str:
         """Hash of everything the judge reads apart from the filled-in data."""
         schema = json.dumps(JudgeVerdict.model_json_schema(), sort_keys=True)
-        return _short_hash("\n\x00".join((self.system_message, self.user_template, schema)))
+        parts = (
+            (self.system_message, self.cached_user_template, self.user_template, schema)
+            if self.cached_user_template is not None
+            else (self.system_message, self.user_template, schema)
+        )
+        return _short_hash("\n\x00".join(parts))
 
     @property
     def label(self) -> str:
         """`name@vN:fingerprint`, recorded in metadata and on every verdict."""
         return f"{self.name}@v{self.version}:{self.fingerprint}"
 
-    def render(self, **values: str) -> list[BaseMessage]:
-        """Fill the template; every field must be given, and nothing else.
-
-        Raises:
-            ValueError: Missing or unexpected fields.
-        """
+    def _validate_values(self, values: Mapping[str, str]) -> None:
         expected = set(self.fields)
         missing = sorted(expected - values.keys())
         extra = sorted(values.keys() - expected)
         if missing or extra:
             msg = f"JudgePrompt {self.name!r}: missing fields {missing}, unexpected fields {extra}."
             raise ValueError(msg)
+
+    def render(self, **values: str) -> list[BaseMessage]:
+        """Fill the template as plain-text messages; every field must be given.
+
+        Raises:
+            ValueError: Missing or unexpected fields.
+        """
+        self._validate_values(values)
+        user_part = self.user_template.format(**values).strip()
+        if self.cached_user_template is not None:
+            cached_part = self.cached_user_template.format(**values).strip()
+            user_content = f"{cached_part}\n\n{user_part}"
+        else:
+            user_content = user_part
         return [
             SystemMessage(content=self.system_message),
-            HumanMessage(content=self.user_template.format(**values).strip()),
+            HumanMessage(content=user_content),
+        ]
+
+    def render_cached(self, **values: str) -> list[BaseMessage]:
+        """Fill the template with Anthropic ephemeral `cache_control` breakpoints.
+
+        Marks the system prompt for caching on every call, and marks
+        `cached_user_template` when present so repeated shared context is cached
+        while the dynamic `user_template` tail stays uncached.
+
+        Raises:
+            ValueError: Missing or unexpected fields.
+        """
+        self._validate_values(values)
+        user_part = self.user_template.format(**values).strip()
+        # Any: LangChain `BaseMessage.content` accepts str or list of content-block dicts.
+        human_content: str | list[Any]
+        if self.cached_user_template is not None:
+            cached_part = self.cached_user_template.format(**values).strip()
+            human_content = [
+                _text_block(cached_part, cached=True),
+                _text_block(user_part),
+            ]
+        else:
+            human_content = user_part
+        return [
+            SystemMessage(content=[_text_block(self.system_message, cached=True)]),
+            HumanMessage(content=human_content),
         ]
 
 
@@ -259,6 +326,8 @@ class JudgeResult:
                 "judge_cost_usd": self.usage.total_cost_usd,
                 "judge_calls": self.usage.calls,
                 "judge_input_tokens": self.usage.input_tokens,
+                "judge_cache_read_tokens": self.usage.cache_read_tokens,
+                "judge_cache_creation_tokens": self.usage.cache_creation_tokens,
                 "judge_output_tokens": self.usage.output_tokens,
                 "judge_reasoning_tokens": self.usage.reasoning_tokens,
             },
@@ -288,6 +357,7 @@ class Judge:
             raise ValueError(msg)
         self.llm_config = llm_config or judge_llm_config()
         self.max_concurrency = max_concurrency
+        self.prompt_caching = _uses_anthropic_cache_control(self.llm_config.model)
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._model = model or init_structured_model(
             self.llm_config,
@@ -298,7 +368,9 @@ class Judge:
 
     async def judge(self, prompt: JudgePrompt, **values: str) -> JudgeResult:
         """Run `prompt` on `values` and return the verdict with its usage."""
-        messages = prompt.render(**values)
+        messages = (
+            prompt.render_cached(**values) if self.prompt_caching else prompt.render(**values)
+        )
         callback = UsageCallback()
         async with self._semaphore:
             verdict = await self._model.ainvoke(
@@ -325,6 +397,7 @@ class Judge:
             "reasoning_effort": self.llm_config.reasoning_effort,
             "max_output_tokens": self.llm_config.max_output_tokens,
             "max_concurrency": self.max_concurrency,
+            "prompt_caching": self.prompt_caching,
             "prompts": sorted(prompt.label for prompt in prompts),
         }
 

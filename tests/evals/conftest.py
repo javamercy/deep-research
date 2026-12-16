@@ -27,6 +27,15 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(skip)
 
 
+@pytest.fixture(autouse=True)
+def _load_env_for_live_judge(request: pytest.FixtureRequest) -> None:
+    """Load `.env` credentials only for opted-in live judge tests."""
+    if os.environ.get("RUN_JUDGE_TESTS") == "1" and "judge" in request.keywords:
+        from evals.tools._common import load_env
+
+        load_env()
+
+
 @pytest.fixture
 def judge_cache_dir() -> Path:
     """Where judge packs keep their cached outcomes."""

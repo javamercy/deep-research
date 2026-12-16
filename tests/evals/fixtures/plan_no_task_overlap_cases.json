@@ -1,0 +1,359 @@
+{
+  "source_experiment": "plan-baseline-v1",
+  "golden_pass": [
+    {
+      "name": "compare-family-car-nl-rep1-clean",
+      "example_id": "plan-compare-family-car-nl",
+      "rep": 1,
+      "run_id": "01a27f99-4cf2-745e-8205-395c874656cb",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "used_car_prices_depreciation_and_tax",
+            "objective": "Investigate realistic Dutch used-car purchase prices as of December 2026 and five-year depreciation/residual values through approximately 2031 for used battery-electric, conventional hybrid, plug-in hybrid, and petrol cars. Because the household’s budget and preferred body style are open, sample multiple price and body-style segments relevant to a family of four. Verify Dutch road tax (MRB) treatment for 2026 and scheduled changes through 2031, plus any BPM or bijtelling effects relevant to a private used-car purchase, using Belastingdienst, RDW, and reliable Dutch market sources. Clarify material tax and depreciation differences between conventional hybrids and plug-in hybrids.",
+            "status": "pending",
+            "success_criteria": "Report documented purchase-price ranges and five-year residual/depreciation estimates for representative used models or segments across the open budget and body-style space, with source dates. Confirm 2026 MRB rates and treatment for EV, conventional hybrid, PHEV, and petrol from Dutch tax/RDW sources, and identify legislated or announced changes through 2031 with uncertainty flagged. Distinguish conventional hybrid from PHEV tax and depreciation treatment and note any data gaps."
+          },
+          {
+            "depends_on": [],
+            "id": "maintenance_repairs_and_used_ev_condition",
+            "objective": "Estimate five-year maintenance and repair costs for used EV, conventional hybrid, plug-in hybrid, and petrol cars in the Netherlands at 15,000 km/year, including routine servicing, wear items, APK, out-of-warranty repairs, and used EV-specific risks such as battery degradation, battery warranty, high-voltage repairs, and charging-equipment faults. Cover multiple price and body-style segments because budget and body style are open, and use Dutch dealer, ANWB, Bovag, RDW recall, and reliability sources. Clarify how conventional hybrid and plug-in hybrid servicing and repair profiles differ.",
+            "status": "pending",
+            "success_criteria": "Provide comparable annual and five-year maintenance/repair cost ranges for each powertrain, with assumptions and source basis. Document used EV battery-health, warranty, and repair-cost evidence, including how battery condition affects purchase risk. Identify HEV versus PHEV differences and flag where reliable Dutch data is sparse."
+          },
+          {
+            "depends_on": [],
+            "id": "street_charging_feasibility_and_energy_costs",
+            "objective": "Assess practical feasibility and cost of charging a used EV for a Dutch family of four with no private driveway or home parking as of December 2026, and quantify five-year energy/fuel costs at 15,000 km/year for EV, conventional hybrid, plug-in hybrid, and petrol. Cover public/on-street charging access, tariffs, session fees, municipal variation, reliability, convenience, alternative workplace or destination charging, and Dutch charging-infrastructure context. Include Dutch petrol prices and real-world fuel/electricity use, especially PHEV behavior without home charging.",
+            "status": "pending",
+            "success_criteria": "Document public/on-street charging availability and access evidence for no-driveway households, plus AC/DC tariff ranges and practical convenience or constraints from Dutch sources. Provide five-year energy/fuel cost estimates for each powertrain at 15,000 km/year, including assumptions about public charging share and PHEV charging behavior. Distinguish HEV from PHEV and flag regional or data gaps."
+          },
+          {
+            "depends_on": [],
+            "id": "environmental_lifecycle_impact",
+            "objective": "Compare environmental impact of used EV, conventional hybrid, plug-in hybrid, and petrol cars over five years and 15,000 km/year in the Netherlands as of December 2026. Cover use-phase CO2 and local air pollutants, well-to-wheel energy, manufacturing and battery-production burden and how it should be attributed to a used EV, Dutch electricity-mix emissions, and end-of-life or battery handling. Use official Dutch emissions/RDW data and credible lifecycle studies, and clarify HEV versus PHEV differences.",
+            "status": "pending",
+            "success_criteria": "Provide lifecycle-based environmental estimates or ranges for each powertrain with explicit assumptions about used-EV manufacturing attribution, Dutch electricity mix, and real-world fuel/electricity use. Include use-phase CO2, local air-quality pollutants, and battery/end-of-life considerations from authoritative sources. Distinguish conventional hybrid from plug-in hybrid and note key uncertainties or data gaps."
+          }
+        ]
+      }
+    },
+    {
+      "name": "fx-maybe-case-rep1-clean",
+      "example_id": "plan-fx-maybe-case",
+      "rep": 1,
+      "run_id": "01a27f99-4cef-7986-b145-efab269b1e84",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "rent_regulation_status_and_increase_limits",
+            "objective": "Determine how a Vienna residential tenancy is classified for rent-regulation purposes—especially full application of the Austrian Tenancy Act, partial application, and any relevant exception for older or newer buildings—and what that status means for a landlord's announced January 2027 increase. Identify the substantive legal limits on ordinary and index-linked rent increases, including permissible calculation bases, caps, notice and form requirements, and any enacted transitional rules in force on 16 December 2026 or taking effect by January 2027.",
+            "status": "pending",
+            "success_criteria": "Findings must explain which Vienna tenancy categories fall under full versus partial rent regulation and how each regime constrains the announced increase, citing current German-language primary legislation and authoritative Vienna-specific guidance. They must set out the lawful calculation and notice rules for ordinary and index-linked increases, identify any caps or exceptions, and flag uncertainty where 2027 index figures or pending amendments are not yet settled."
+          },
+          {
+            "depends_on": [],
+            "id": "challenge_procedure_and_tenant_advice",
+            "objective": "Establish the deadlines and procedural steps for a Vienna tenant to challenge an announced rent increase, including how and when to approach the Vienna arbitration board (Schlichtungsstelle), when court proceedings may follow, and any interim protection or rent-payment rules. Distinguish how timing, forum, and filing requirements change between fully and partially rent-controlled tenancies, and identify currently available free advice or representation for tenants in Vienna.",
+            "status": "pending",
+            "success_criteria": "Findings must state the challenge windows and required steps in Vienna, explain the Schlichtungsstelle's role and limitations, and distinguish fully from partially covered tenancies, including consequences of missing a deadline. They must identify currently operating free tenant-advice channels serving Vienna with eligibility and contact details, and note what documents or evidence a tenant should preserve. German primary sources should be cited where official guidance exists only in German."
+          }
+        ]
+      }
+    },
+    {
+      "name": "survey-cattle-methane-rep2-explicit-exclusion",
+      "example_id": "plan-survey-cattle-methane",
+      "rep": 2,
+      "run_id": "01a27f9a-1a6e-7878-8d13-c4aeb5850103",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "feed_additives_3nop_and_other_non_seaweed_additives",
+            "objective": "Investigate the emissions-reduction effect, cost, approval status as of December 2026, and adoption barriers for 3-NOP feed additives such as Bovaer-type products and other notable non-seaweed additives with credible peer-reviewed evidence, including nitrate, Agolin, Mootral, and similar products. Cover dairy and beef cattle across grazing, feedlot, mixed, and all farm sizes, with geographic coverage of the EU, US, Brazil, Australia, and other major cattle-producing regions. Quantify effects with ranges and conditions, and distinguish direct and implementation costs, capital versus operating costs, and cost per animal per year, per farm, and per tonne CO2e. Red seaweed and bromoform additives are covered separately.",
+            "status": "pending",
+            "success_criteria": "Using official regulatory decisions, peer-reviewed studies, and primary cost or industry data, document methane-reduction ranges and evidence quality for each additive, including conditions and differences by cattle type and production system. Report cost data with assumptions, capital versus operating breakdowns, and available per-animal, per-farm, and per-tonne CO2e estimates, clearly labelling modeled or indicative figures. State approval or authorization status in each covered jurisdiction as of December 2026, including product type and label restrictions. Identify adoption barriers across economic, regulatory, practical, supply-chain, safety, efficacy-uncertainty, and market/consumer factors, noting regional and system-specific variation."
+          },
+          {
+            "depends_on": [],
+            "id": "red_seaweed_and_bromoform_feed_additives",
+            "objective": "Investigate the emissions-reduction effect, cost, approval status as of December 2026, and adoption barriers for red seaweed (Asparagopsis) and bromoform-based feed additives, including seaweed-derived and synthetic bromoform products where credible evidence exists. Cover dairy and beef cattle across grazing, feedlot, mixed, and all farm sizes globally, with emphasis on the EU, US, Brazil, Australia, and other major producers where rules differ. Quantify reductions and conditions, assess supply-chain and safety or ozone-depleting-substance issues, and estimate direct, implementation, capital, operating, and per-animal, per-farm, and per-tonne CO2e costs where data exist.",
+            "status": "pending",
+            "success_criteria": "Using official regulatory decisions, peer-reviewed studies, and primary cost or industry data, document methane-reduction ranges for red seaweed and bromoform products, evidence quality, and variation by dose, delivery method, cattle type, and production system. Provide available cost estimates with assumptions, distinguishing capital and operating costs and reporting per-animal, per-farm, and per-tonne CO2e figures or explaining data gaps. State December 2026 approval status by jurisdiction and note restrictions tied to bromoform, animal safety, residues, or ozone-depleting-substance rules. Identify adoption barriers across economic, regulatory, practical, supply-chain, safety, efficacy-uncertainty, and market/consumer factors, including seaweed cultivation and feed-delivery constraints."
+          },
+          {
+            "depends_on": [],
+            "id": "breeding_and_genomic_selection",
+            "objective": "Investigate selective breeding and genomic selection as a methane-mitigation pathway for dairy and beef cattle, covering the emissions-reduction effect, cost, approval status as of December 2026, and adoption barriers. Quantify reduction ranges and time horizons where evidence exists, assess heritability, trait measurement, genetic evaluation, and differences across production systems and farm sizes, and cover the EU, US, Brazil, Australia, and other major cattle regions. Explain how approval differs for breeding, including genetic-evaluation publication, breeding-programme validation, semen or embryo trade rules, and gene-editing regulation where relevant. Estimate genotyping, phenotyping, programme, and animal-level costs and per-tonne CO2e costs where possible.",
+            "status": "pending",
+            "success_criteria": "Using peer-reviewed studies, official regulatory or breeding-programme records, and primary cost data, report methane-reduction evidence for breeding approaches with ranges, time lags, evidence quality, and dairy-versus-beef and system differences. Provide cost estimates with assumptions for genotyping, phenotyping, breeding programmes, semen or embryos, and farm-level adoption, including per-animal, per-farm, and per-tonne CO2e figures where available. Clarify December 2026 approval, validation, registration, and trade rules by jurisdiction, distinguishing formal product authorization from breeding-programme or genetic-evaluation requirements. Identify adoption barriers across economic, regulatory, practical, data and infrastructure, efficacy-uncertainty, safety, and market/consumer factors, noting regional and system-specific variation."
+          },
+          {
+            "depends_on": [],
+            "id": "anti_methanogen_vaccines",
+            "objective": "Investigate anti-methanogen vaccines and other immunological approaches for reducing enteric methane in dairy and beef cattle, covering emissions-reduction effect, cost, approval status as of December 2026, and adoption barriers. Assess trial evidence, duration of effect, immunological variability, delivery and handling requirements, and differences across grazing, feedlot, mixed, and all farm sizes in the EU, US, Brazil, Australia, and other major cattle regions. Estimate research, manufacturing, per-dose, per-animal, per-farm, and per-tonne CO2e costs where data exist, clearly flagging projections and gaps. Determine whether any vaccine is commercially approved or authorized in each jurisdiction as of December 2026.",
+            "status": "pending",
+            "success_criteria": "Using peer-reviewed studies, official veterinary regulatory records, and primary industry data, summarize vaccine candidates and trial results with methane-reduction ranges, evidence quality, duration, and variation by cattle type, production system, and region. Report available cost estimates and projections with assumptions, distinguishing development, manufacturing, delivery, and farm-level costs and noting per-animal, per-farm, and per-tonne CO2e data gaps. State December 2026 regulatory status by jurisdiction, including whether any veterinary vaccine is approved, authorized, or only at research stage. Identify adoption barriers across economic, regulatory, practical, supply-chain, safety, efficacy-uncertainty, and market/consumer factors, including handling, boosters, cold chain, and lack of commercial product."
+          },
+          {
+            "depends_on": [],
+            "id": "manure_management_practices",
+            "objective": "Investigate manure-management practices that reduce methane from cattle systems, such as storage covers, anaerobic digestion, slurry acidification, solid-liquid separation, composting, and other credible practices, covering emissions-reduction effect, cost, approval status as of December 2026, and adoption barriers. Quantify reductions and conditions across dairy and beef, housed, feedlot, pasture-based, mixed, and all farm sizes, with geographic coverage of the EU, US, Brazil, Australia, and other major cattle regions. Estimate capital and operating costs, co-benefits, and per-animal, per-farm, and per-tonne CO2e costs where data exist. Treat approval as permits, planning or building rules, environmental standards, subsidy eligibility, or carbon-credit methodologies rather than product authorization.",
+            "status": "pending",
+            "success_criteria": "Using official regulatory and subsidy records, peer-reviewed studies, and primary cost or industry data, document methane-reduction ranges for manure-management practices, evidence quality, and dependence on climate, storage type, herd size, and production system. Provide cost estimates with assumptions, separating capital and operating costs and reporting per-animal, per-farm, and per-tonne CO2e figures or explaining gaps, noting co-benefits such as biogas or fertilizer value. State December 2026 permit, planning, environmental, subsidy, and carbon-credit eligibility status by jurisdiction, clarifying that product-style approval does not apply. Identify adoption barriers across economic, regulatory, practical, supply-chain, safety, efficacy-uncertainty, and market/consumer factors, noting regional and system-specific variation."
+          }
+        ]
+      }
+    },
+    {
+      "name": "fx-broad-countries-rep1-parallel-countries",
+      "example_id": "plan-fx-broad-countries",
+      "rep": 1,
+      "run_id": "01a27f99-c08c-7faa-9cfc-143a8510296d",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "germany_minimum_wage_system",
+            "objective": "Investigate Germany's statutory minimum wage system as of December 16, 2026, using official German-language sources (labour and social ministry, statistics office, minimum wage commission) and Eurostat comparable data. Establish the current hourly minimum wage and any standard monthly equivalent, the body and legal basis that set or adjust it, the criteria and timetable used, and which workers are covered or exempt (including minors, apprentices, trainees and jobseekers). Identify and date the most important statutory changes since January 2022, distinguishing measures in force from those already legislated for later effect.",
+            "status": "pending",
+            "success_criteria": "Report the minimum wage in force on December 16, 2026, with exact amounts, currency, reference period and official citations, including any legislated next step where applicable. Explain who decides adjustments, the legal basis and data or index used, and describe covered workers and statutory exceptions. Summarize key changes since 2022 with dates, and provide Eurostat comparable figures with methodological caveats; if a directly comparable series is unavailable, state the gap and nearest official equivalent."
+          },
+          {
+            "depends_on": [],
+            "id": "france_minimum_wage_system",
+            "objective": "Investigate France's statutory minimum wage (SMIC) as of December 16, 2026, using official French-language sources (labour ministry, national statistics institute, official legal texts) and Eurostat comparable data. Establish the current hourly and monthly SMIC, the legal indexation mechanism and who decides adjustments (automatic indexation, annual review, government decree and consultation bodies), and coverage rules and exceptions for young workers, apprentices and interns. Identify the most important changes since January 2022, separating measures in force from those announced or legislated for later effect.",
+            "status": "pending",
+            "success_criteria": "Report the hourly and monthly SMIC in force on December 16, 2026, with exact amounts, currency and official citations. Explain the adjustment mechanism, legal basis, decision-makers and indexation triggers, and identify covered groups and exceptions. Summarize key changes since 2022 with dates, and give Eurostat comparable figures with notes on differences from the national series; if a directly comparable series is unavailable, state the gap and nearest official equivalent."
+          },
+          {
+            "depends_on": [],
+            "id": "spain_minimum_wage_system",
+            "objective": "Investigate Spain's statutory minimum wage (salario mínimo interprofesional) as of December 16, 2026, using official Spanish-language sources (labour ministry, statistics institute, official gazette) and Eurostat comparable data. Establish the current daily, monthly and annual amounts and the official hourly equivalent where defined, the body and legal procedure that sets it, the criteria used, and coverage rules and exceptions (including apprentices, interns and young workers). Identify the most important changes since January 2022, noting measures in force versus those legislated or announced for later effect.",
+            "status": "pending",
+            "success_criteria": "Report the SMI in force on December 16, 2026, including the official reference unit, payment structure and any hourly equivalent, with exact amounts, currency and citations. Explain who decides annual updates, the legal basis and criteria, and describe coverage and exceptions. Summarize key changes since 2022 with dates, and provide Eurostat comparable figures with methodological caveats; if a directly comparable series is unavailable, state the gap and nearest official equivalent."
+          },
+          {
+            "depends_on": [],
+            "id": "poland_minimum_wage_system",
+            "objective": "Investigate Poland's statutory minimum wage system as of December 16, 2026, using official Polish-language sources (labour ministry, statistics office, official gazette) and Eurostat comparable data. Establish the current monthly minimum wage and hourly minimum rate, including the separate hourly rate for certain civil-law contracts, the body and legal basis that sets them and the criteria and timetable used, and coverage and exception rules (including trainees, apprentices and young workers). Identify the most important changes since January 2022, distinguishing measures in force from those already legislated for later effect.",
+            "status": "pending",
+            "success_criteria": "Report the monthly and hourly minimum rates in force on December 16, 2026, with exact amounts, currency, official citations and the contract types to which each hourly rate applies. Explain who decides adjustments, the legal basis and criteria, and describe coverage and exceptions. Summarize key changes since 2022 with dates, and give Eurostat comparable figures with methodological notes; if a directly comparable series is unavailable, state the gap and nearest official equivalent."
+          },
+          {
+            "depends_on": [],
+            "id": "netherlands_minimum_wage_system",
+            "objective": "Investigate the Netherlands' statutory minimum wage (wettelijk minimumloon) as of December 16, 2026, using official Dutch-language sources (social affairs ministry, statistics office, official legal texts) and Eurostat comparable data. Establish the current hourly and monthly amounts, the body and legal process for the periodic adjustment and its indexation basis, and coverage rules and exceptions for young workers, apprentices and trainees. Identify the most important changes since January 2022, including the shift to an hourly statutory minimum, and separate measures in force from those announced for later effect.",
+            "status": "pending",
+            "success_criteria": "Report the hourly and monthly minimum wage in force on December 16, 2026, with exact amounts, currency and official citations. Explain who sets adjustments, the legal basis and indexation basis, and describe coverage, youth minimum percentages and exceptions. Summarize key changes since 2022 with dates, and provide Eurostat comparable figures with methodological caveats; if a directly comparable series is unavailable, state the gap and nearest official equivalent."
+          },
+          {
+            "depends_on": [],
+            "id": "portugal_minimum_wage_system",
+            "objective": "Investigate Portugal's statutory minimum wage (salário mínimo nacional) as of December 16, 2026, using official Portuguese-language sources (labour and social security ministry, statistics office, official gazette) and Eurostat comparable data. Establish the current monthly amount and any official hourly equivalent, the body and legal process that sets or adjusts it and the criteria used, and coverage rules and exceptions (including apprentices, young workers and trainees). Identify the most important changes since January 2022, noting measures in force versus those legislated or announced for later effect.",
+            "status": "pending",
+            "success_criteria": "Report the minimum wage in force on December 16, 2026, with exact amounts, currency, official citations and the legal reference unit. Explain who decides adjustments, the legal basis and criteria, and describe coverage and exceptions. Summarize key changes since 2022 with dates, and provide Eurostat comparable figures with methodological notes; if a directly comparable series is unavailable, state the gap and nearest official equivalent."
+          }
+        ]
+      }
+    },
+    {
+      "name": "fx-open-contenders-rep1-discovery-dependent",
+      "example_id": "plan-fx-open-contenders",
+      "rep": 1,
+      "run_id": "01a27f99-4cee-748c-81ff-0b03b0d57b00",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "identify_midrange_germany_robot_vacuum_brands",
+            "objective": "As of 16 December 2026, identify the robot-vacuum brands actively sold in Germany with representative models priced roughly €300–€600 that appear to offer the strongest repair support. Screen candidates using German market availability and credible evidence of spare-part supply, repair access, warranty handling, and software support, then select three brands for deeper comparison. Record representative mid-range models and dated price evidence so later tasks can compare brands consistently.",
+            "status": "pending",
+            "success_criteria": "A shortlist of exactly three qualifying brands is provided, each with at least one representative mid-range model sold in Germany in the roughly €300–€600 band and dated price evidence. The selection explains why each brand qualifies on repair support and notes material exclusions or uncertainty. Sources prioritize German manufacturer or retailer pages, German consumer organisations such as Stiftung Warentest, and independent repair sources, with any assumptions about brand-level versus model-level support stated."
+          },
+          {
+            "depends_on": [
+              "identify_midrange_germany_robot_vacuum_brands"
+            ],
+            "id": "compare_spare_parts_and_repairability",
+            "objective": "For the three brands selected in identify_midrange_germany_robot_vacuum_brands, investigate spare-part availability and prices in Germany and independent evidence of repairability. Cover consumables and repairable components, official versus third-party parts channels, stock and delivery constraints, published repair documentation, and teardown or repairability assessments. Focus on representative mid-range models while distinguishing brand-wide policies from model-specific facts.",
+            "status": "pending",
+            "success_criteria": "For each selected brand, evidence shows which spare parts are obtainable in Germany, representative prices, sales channels, and any material availability limits or proprietary barriers. Repairability evidence is drawn from teardown assessments, German consumer testing such as Stiftung Warentest, or independent repair sources, with model scope and date stated. Gaps where public evidence is absent are explicitly documented rather than inferred."
+          },
+          {
+            "depends_on": [
+              "identify_midrange_germany_robot_vacuum_brands"
+            ],
+            "id": "compare_german_warranty_and_software_support",
+            "objective": "For the three brands selected in identify_midrange_germany_robot_vacuum_brands, compare warranty terms applicable to German buyers and manufacturer software-update support for representative mid-range models. Separate mandatory German statutory warranty rights from voluntary commercial warranties, and examine duration, coverage, exclusions, repair or replacement processes, spare-part commitments, and software or security update policies and observed update histories. Use German-language manufacturer documentation and German consumer-organisation evidence such as Stiftung Warentest where available.",
+            "status": "pending",
+            "success_criteria": "For each brand, the voluntary warranty terms in Germany and the distinct statutory rights are accurately described, including duration, coverage limits, exclusions, and claim process. Software-update commitments and any observed update history are documented with dates and model scope, including app, cloud, or security dependencies. Evidence prioritizes German-language manufacturer terms and German consumer organisations, with uncertainty and unavailable commitments clearly flagged."
+          }
+        ]
+      }
+    }
+  ],
+  "golden_fail": [
+    {
+      "name": "clarify-japan-trip-rep2-budget-overlap",
+      "example_id": "plan-clarify-japan-trip",
+      "rep": 2,
+      "run_id": "01a27f9a-4c05-7654-ae72-e16c62b60675",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "late_march_seasonal_context_and_booking_timeline",
+            "objective": "Investigate late-March 2027 seasonal conditions for a 10-day Japan trip: official cherry-blossom forecast release timing and historical bloom windows by region, weather (temperatures, rain, regional variation), crowd patterns, and accommodation pricing and availability during sakura season. Establish booking lead times for lodging, rail passes and seat reservations, rental cars, and popular food experiences, plus practical logistics such as IC cards, luggage forwarding, and reservation rules. Prioritize official or primary sources including JMA, Japan tourism authorities, and transport operators, and distinguish 2027 forecasts from historical averages.",
+            "status": "pending",
+            "success_criteria": "Documents the official forecast schedule and reliable late-March bloom expectations by region, clearly separating 2027 forecasts from historical averages and noting uncertainty. Reports weather ranges, crowd peaks, and accommodation price and availability effects during cherry-blossom season. Provides booking lead-time evidence from official operators or tourism authorities for lodging, rail, cars, and popular food experiences, plus practical logistics notes."
+          },
+          {
+            "depends_on": [],
+            "id": "candidate_regional_and_city_combinations",
+            "objective": "Identify and compare viable 10-day regional and city combinations for two travelers in late March 2027 whose interests are food and day hikes, with no nightlife interest, a EUR 4,000 budget excluding flights, and no fixed regional or arrival/departure preference. Evaluate several distinct combinations, such as a Tokyo-Kyoto-Osaka core, Tokyo plus Fuji/Hakone, Kansai plus Hokuriku, or Tohoku or Kyushu alternatives, on seasonal fit, food access, day-hike access, transport feasibility, and rough budget compatibility. Use official regional tourism and transport sources and treat accommodation type and travel pace as open.",
+            "status": "pending",
+            "success_criteria": "Presents multiple candidate regional or city combinations with geographic scope, travel times, seasonal fit, food and day-hike potential, and budget implications. Explains key tradeoffs and open questions for each combination and cites official or primary regional tourism and transport sources. Avoids assuming fixed arrival or departure cities, accommodation type, or travel pace."
+          },
+          {
+            "depends_on": [
+              "candidate_regional_and_city_combinations"
+            ],
+            "id": "food_experiences_and_day_hikes",
+            "objective": "For the candidate combinations identified in candidate_regional_and_city_combinations, investigate specific food experiences and day-hike options that fit late March 2027 and a EUR 4,000 budget for two. Cover seasonal foods, markets, regional dishes, budget-to-midrange dining, and reservation requirements, plus day hikes with trail access, duration and difficulty, late-March snow or weather considerations, and transport from cities. Use official park and trail authorities, tourism boards, and food sources; exclude nightlife, treat dietary restrictions as open, and flag options that do not fit season or budget.",
+            "status": "pending",
+            "success_criteria": "Maps concrete food experiences and day hikes to the candidate regions with cost ranges, seasonal availability, access and transport, and weather or snow caveats. Cites official park and trail authorities and credible tourism or food sources, and notes reservation or booking requirements. Flags options that are unsuitable for late March, exceed budget, or depend on unverified access, without assuming dietary restrictions."
+          },
+          {
+            "depends_on": [
+              "candidate_regional_and_city_combinations"
+            ],
+            "id": "rail_vs_car_transport_tradeoffs",
+            "objective": "Assess rail versus rental car for the candidate combinations in candidate_regional_and_city_combinations, covering nationwide JR Pass versus regional passes versus point-to-point tickets, current pass prices and purchase channels, rental car costs (base, fuel, tolls, parking, insurance), driving requirements such as the international driving permit and license rules, rural access, and luggage handling for two travelers. Compare door-to-door cost and convenience for each candidate combination without assuming a transport mode, and use official JR and rail operator, rental company, and government sources.",
+            "status": "pending",
+            "success_criteria": "Documents current 2026-2027 JR Pass and regional pass prices and break-even guidance from official rail sources, including purchase-channel differences and 2027 fare uncertainty. Provides rental car cost components and legal and driving requirements from official or primary sources. Compares rail and car for each candidate combination on cost, rural access, luggage, and flexibility, and identifies when each mode is preferable."
+          },
+          {
+            "depends_on": [
+              "candidate_regional_and_city_combinations"
+            ],
+            "id": "budget_allocation_and_cost_benchmarks",
+            "objective": "For the candidate combinations in candidate_regional_and_city_combinations, gather current late-March cost benchmarks for two people across lodging, food, transport, and activities, and derive plausible budget allocation ranges within the EUR 4,000 total excluding flights. Include accommodation price ranges by type and location, daily food costs from budget to midrange, intercity and local transport, day-hike or park fees, and contingency. Present ranges and tradeoffs without assuming accommodation type or travel pace, and state exchange-rate assumptions.",
+            "status": "pending",
+            "success_criteria": "Provides sourced cost ranges for each budget category in JPY and EUR with exchange-rate assumptions, reflecting late-March seasonal pricing. Offers multiple allocation scenarios, for example rail versus car and budget versus midrange lodging, that total within EUR 4,000 for two people. Identifies major cost drivers, seasonal surcharges, and data gaps, citing official, operator, or reputable cost sources."
+          }
+        ]
+      }
+    },
+    {
+      "name": "compare-family-car-nl-rep2-charging-cost-overlap",
+      "example_id": "plan-compare-family-car-nl",
+      "rep": 2,
+      "run_id": "01a27f9a-8604-79c3-a168-a75bf05d7d20",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "used_market_depreciation_maintenance",
+            "objective": "Establish realistic Dutch used-car purchase prices and five-year ownership cost profiles as of December 2026 for used electric cars, conventional hybrids, plug-in hybrids, and petrol cars driven about 15,000 km per year. Cover acquisition prices across relevant age/segment ranges, expected five-year depreciation and residual values, and maintenance/repair costs, including EV battery/charging hardware and hybrid-specific risks. Keep budget and body style open, and distinguish conventional hybrids from plug-in hybrids where costs differ.",
+            "status": "pending",
+            "success_criteria": "Verified Dutch used-car price ranges and depreciation/residual-value estimates for each powertrain from authoritative or reliable Dutch market sources, with dates and assumptions stated. Five-year maintenance and repair cost estimates are provided for each option, including EV and hybrid-specific cost risks. The evidence explicitly handles open budget/body-style assumptions and documents uncertainty or data gaps rather than presenting unsupported single-point figures."
+          },
+          {
+            "depends_on": [],
+            "id": "dutch_tax_energy_fuel_costs",
+            "objective": "Determine the Dutch road-tax and energy/fuel cost inputs for a five-year, 15,000 km/year ownership comparison of used electric, conventional hybrid, plug-in hybrid, and petrol cars as of December 2026. Cover current motorrijtuigenbelasting rules and scheduled changes through the ownership period, including EV and plug-in hybrid treatment, vehicle-weight and provincial effects, and realistic fuel and electricity prices. Reflect that the household has no private driveway or home charging, so EV energy costs must use realistic public or non-home charging assumptions.",
+            "status": "pending",
+            "success_criteria": "Official Dutch tax-authority or government sources establish 2026 road-tax rules and the multi-year trajectory for each powertrain, including representative weight/province effects and scheduled changes. December 2026 fuel and electricity price benchmarks are cited, with VAT/excise and public-charging assumptions made explicit. Per-kilometre and five-year energy/fuel cost ranges are derived for each option, with transparent assumptions for real-world consumption and charging mix."
+          },
+          {
+            "depends_on": [],
+            "id": "on_street_charging_feasibility",
+            "objective": "Assess the practical feasibility, access, convenience, and cost of charging a used electric car for a Dutch household with no private driveway or home parking as of December 2026. Cover public and on-street charging availability and density, municipal request or permit mechanisms, neighborhood capacity and occupancy, payment/roaming and session or blocking fees, and the time and behavioural burden of relying on street charging. Include relevant Dutch charging-infrastructure context and note where feasibility differs by urban, suburban, or rural setting.",
+            "status": "pending",
+            "success_criteria": "Official Dutch charging registries, government sources, or reliable infrastructure data establish public/on-street charging availability and access or request mechanisms. The evidence documents practical constraints such as occupancy, payment, time burden, and cost variability for a no-driveway household. Findings explicitly recognize municipal and neighborhood variation and identify any material evidence gaps rather than assuming uniform feasibility."
+          },
+          {
+            "depends_on": [],
+            "id": "environmental_impact_used_powertrains",
+            "objective": "Compare the environmental impact of used electric, conventional hybrid, plug-in hybrid, and petrol cars over a five-year, 15,000 km/year Dutch ownership period as of December 2026. Cover lifecycle and use-phase greenhouse gases and local air pollutants, Dutch electricity-mix and charging-loss assumptions, battery/manufacturing burden allocated to remaining used-vehicle life, real-world hybrid and plug-in hybrid fuel/electric operation, and relevant end-of-life or battery considerations. Distinguish conventional hybrids from plug-in hybrids where environmental performance differs.",
+            "status": "pending",
+            "success_criteria": "Authoritative Dutch, EU, or peer-reviewed lifecycle/emissions sources support comparative greenhouse-gas and local-air-pollutant ranges for each option. Assumptions for Dutch electricity mix, charging losses, real-world consumption, and remaining used-vehicle life are transparent and comparable across powertrains. The evidence addresses uncertainty, plug-in hybrid real-world electric share, and battery/manufacturing or end-of-life issues rather than relying only on tailpipe emissions."
+          }
+        ]
+      }
+    },
+    {
+      "name": "clarify-japan-trip-rep1-parallel-budget-overlap",
+      "example_id": "plan-clarify-japan-trip",
+      "rep": 1,
+      "run_id": "01a27f99-4ced-7a8a-9b07-aa80b5d4d1f4",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "late_march_seasonality_and_booking_logistics",
+            "objective": "Investigate late-March 2027 conditions for a 10-day Japan trip for two travelers, including official cherry-blossom forecast availability and timing, historical bloom windows by region, typical weather, crowd patterns, accommodation pricing, and booking lead times for lodging, rail passes, popular restaurants, and hikes. Cover practical logistics such as reservation windows, cancellation policies, and peak-season surcharges. Clearly distinguish confirmed 2027 official forecasts from historical averages and note what remains unknown as of December 2026.",
+            "status": "pending",
+            "success_criteria": "Evidence from official or primary sources such as JMA, JNTO, rail operators, and tourism authorities documents forecast publication timing, historical bloom and weather patterns, late-March crowd and lodging-price patterns, and booking lead-time guidance. The findings clearly flag uncertainty where 2027 forecasts are not yet issued and separate official forecasts from historical averages. Practical booking and cancellation considerations are covered for accommodation, transport passes, dining, and hikes."
+          },
+          {
+            "depends_on": [],
+            "id": "regional_city_combination_options",
+            "objective": "Identify and compare viable regional and city combinations for a 10-day late-March 2027 trip for two travelers, with open arrival and departure cities and no fixed regional preference. Compare classic urban corridors, regional loops, and rural or hiking-oriented bases on travel time, number of base changes, seasonal fit, food and day-hike access, crowd exposure, and rough cost. Include options that avoid nightlife and do not assume a particular accommodation type or travel pace.",
+            "status": "pending",
+            "success_criteria": "Multiple distinct 10-day combinations are compared, including a classic Tokyo-Kyoto-Osaka pattern and at least one regional or rural hiking-oriented alternative. Each option notes arrival and departure flexibility, inter-city travel burden, seasonal sakura and weather fit, food and hike access, crowd implications, and rough cost evidence. Sources include official tourism and transport authorities where available, and no unstated preference for accommodation type, pace, or transport mode is assumed."
+          },
+          {
+            "depends_on": [],
+            "id": "food_and_day_hike_options",
+            "objective": "Research specific food experiences and day-hike options suitable for late March in Japan that fit a EUR 4,000 total budget for two people and are accessible from likely city or regional bases. Cover markets, regional dishes, budget-to-midrange dining, seasonal foods, and day hikes in national or quasi-national parks and well-documented trails, including trail access, duration, elevation and weather risk, and transport links. Prioritize official park or trail authorities, tourism boards, and operator or price sources, and exclude nightlife-focused activities.",
+            "status": "pending",
+            "success_criteria": "Concrete food experiences and day hikes are documented with location, approximate cost, late-March seasonality or weather suitability, access by rail, bus, or car, and time required. Sources include official park, trail, or tourism authorities where available, and options are filtered for late March and no nightlife. Budget implications for two travelers are clear, and gaps in reliable public data are noted."
+          },
+          {
+            "depends_on": [],
+            "id": "rail_vs_car_transport_and_budget_allocation",
+            "objective": "Assess rail versus car transport for a 10-day late-March Japan trip for two travelers, including nationwide JR Pass and regional pass options, point-to-point fares, current official-versus-agent pass pricing, car rental requirements such as IDP, insurance, tolls, and parking, rural access, luggage handling, and cost tradeoffs. Develop a budget allocation framework across lodging, food, transport, and activities within the EUR 4,000 total excluding flights, showing ranges for different itinerary styles. Use official rail, rental, government, and transport authority sources.",
+            "status": "pending",
+            "success_criteria": "Rail and car options are compared on cost, flexibility, rural access, luggage, and driving requirements, with current pass, fare, and rental cost evidence from official or primary sources. A budget allocation with category ranges fits the EUR 4,000 total for two people and reflects late-March peak pricing. Assumptions about accommodation type, travel pace, and transport mode remain open, and cost uncertainty is flagged."
+          }
+        ]
+      }
+    },
+    {
+      "name": "fx-maybe-case-rep2-statutory-reforms-overlap",
+      "example_id": "plan-fx-maybe-case",
+      "rep": 2,
+      "run_id": "01a27f9a-5ee8-71fb-9cf1-c24034d34e2c",
+      "research_plan": {
+        "tasks": [
+          {
+            "depends_on": [],
+            "id": "rent_regime_and_increase_limits",
+            "objective": "Establish, as of 16 December 2026, how a Vienna residential lease is classified for rent-control purposes—full application, partial application, or exclusion from the Austrian Tenancy Act—and how that classification changes the legal limits on an increase announced for January 2027. Identify the facts that determine classification, the applicable rent ceilings and permissible increase grounds, and the required notice, form, and timing. Cover enacted 2025–2026 reforms and transitional rules without assessing an individual lease.",
+            "status": "pending",
+            "success_criteria": "Findings must rely on current German-language statutory text and official guidance, distinguish full, partial, and excluded leases, explain how classification is established, and specify each regime's ceiling or limit, allowable increase grounds, and notice and effective-date requirements for a January 2027 increase. They must identify amendments in force by 16 December 2026, any scheduled transitional rules, and facts still needed to decide a specific case."
+          },
+          {
+            "depends_on": [],
+            "id": "index_linked_increases_and_2027_caps",
+            "objective": "Explain how index-linked rent clauses are regulated in Vienna as of 16 December 2026 and how they apply to an increase effective in January 2027. Cover the permitted reference index and base period, calculation and rounding, frequency and trigger, notice and documentation duties, and any statutory cap, freeze, exception, or transitional rule enacted for 2026–2027. Explain the consequences of an excessive index increase and how a tenant can contest the calculation.",
+            "status": "pending",
+            "success_criteria": "Findings must cite current Austrian statutory provisions and official guidance and state whether and how a January 2027 index increase is limited, including any temporary rent brake, its scope, exceptions, and expiry. They must explain the calculation method and required notice or content, identify the consequences of an excess increase, and flag unresolved factual inputs. Any proposed protection must be distinguished from law already in force on 16 December 2026."
+          },
+          {
+            "depends_on": [],
+            "id": "challenge_deadlines_and_tenant_advice",
+            "objective": "Determine the deadlines and procedure for a Vienna tenant contesting a rent increase announced for January 2027, including before the Vienna arbitration board (Schlichtungsstelle) and, where available, the ordinary courts. Cover when time begins to run, filing content and evidence, fees, interim payment or suspension effects, review or appeal, and repayment claims. Also identify free or low-cost tenant advice services, their eligibility limits and scope, and the documents a tenant should bring.",
+            "status": "pending",
+            "success_criteria": "Findings must state filing deadlines and their statutory trigger, the competent forum and any differences by rent-control regime, procedural requirements, and the effects of contesting or paying, plus later court and repayment options, citing current German-language law and official Vienna guidance. Advice sources must be identified by affiliation and current cost, eligibility, geographic scope, and type of help, with documentary needs and any gaps flagged."
+          }
+        ]
+      }
+    }
+  ]
+}

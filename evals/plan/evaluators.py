@@ -251,12 +251,20 @@ def build_judge_evaluators(judge: Judge) -> tuple[EvaluatorFunc, ...]:
         """Each requirement of the brief is covered by the plan (one verdict each)."""
         plan_text = render_plan(parse_plan(outputs))
         reference = parse_reference(reference_outputs)
-        results = await asyncio.gather(
+        # Run the first requirement alone to warm the shared `<system>` + `<plan>` cache
+        # before fanning out the rest concurrently (avoids N simultaneous cache writes).
+        first = await judge.judge(
+            PLAN_REQUIREMENT_COVERAGE,
+            plan=plan_text,
+            requirement=reference.requirements[0].comment,
+        )
+        rest = await asyncio.gather(
             *(
-                judge.judge(PLAN_REQUIREMENT_COVERAGE, requirement=item.comment, plan=plan_text)
-                for item in reference.requirements
+                judge.judge(PLAN_REQUIREMENT_COVERAGE, plan=plan_text, requirement=item.comment)
+                for item in reference.requirements[1:]
             )
         )
+        results = [first, *rest]
         failed = [
             f"{item.key}: {result.verdict.reasoning}"
             for item, result in zip(reference.requirements, results, strict=True)
@@ -272,6 +280,11 @@ def build_judge_evaluators(judge: Judge) -> tuple[EvaluatorFunc, ...]:
             "judge_model": judge.llm_config.model,
             "judge_cost_usd": _sum_cost(results),
             "judge_calls": sum(result.usage.calls for result in results),
+            "judge_input_tokens": sum(result.usage.input_tokens for result in results),
+            "judge_cache_read_tokens": sum(result.usage.cache_read_tokens for result in results),
+            "judge_cache_creation_tokens": sum(
+                result.usage.cache_creation_tokens for result in results
+            ),
             "verdicts": {
                 item.key: result.verdict.model_dump()
                 for item, result in zip(reference.requirements, results, strict=True)
