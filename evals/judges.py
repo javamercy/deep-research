@@ -66,7 +66,7 @@ JUDGE_MODEL: Final[str] = "openrouter:anthropic/claude-haiku-5.5"
 JUDGE_PROVIDER: Final[str] = "anthropic"
 JUDGE_REASONING_EFFORT: Final[str] = "low"
 JUDGE_MAX_OUTPUT_TOKENS: Final[int] = 8_192
-DEFAULT_JUDGE_CONCURRENCY: Final[int] = 4
+DEFAULT_JUDGE_CONCURRENCY: Final[int] = 10
 DEFAULT_JUDGE_MAX_RETRIES: Final[int] = 3
 
 PROMPT_LOCK_PATH: Final[Path] = Path(__file__).parent / "judge_prompts.lock.json"

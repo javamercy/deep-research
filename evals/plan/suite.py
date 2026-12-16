@@ -73,7 +73,7 @@ def build_plan_spec(judge: Judge | None = None) -> EvalSpec:
         build_target=lambda _experiment_name: make_plan_target(configuration),
         evaluators=(*CODE_EVALUATORS, *build_judge_evaluators(judge)),
         repetitions=2,
-        concurrency=4,
+        concurrency=10,
         configuration=configuration,
         judge=judge.metadata(PLAN_JUDGE_PROMPTS),
     )
