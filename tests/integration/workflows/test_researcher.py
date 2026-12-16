@@ -415,3 +415,34 @@ async def test_searches_without_sources_report_whole_topic_not_found(
             missing="The searches returned no usable sources for this topic.",
         )
     ]
+
+
+@pytest.mark.usefixtures("evidence")
+async def test_disabled_research_review_passes_compressed_findings_through(
+    chat_models: ScriptedChatModels, run_config: RunnableConfig
+) -> None:
+    """A switched-off reviewer is a choice, not a failure: no model call, no recovery event."""
+    finding = ResearchFinding(statement="A train runs.", source_ids=["3c3fa584"])
+    chat_models.script(
+        "compression",
+        build_tool_response(
+            ResearchSynthesisOutput(
+                sections=[ResearchSection(heading="Service", findings=[finding])],
+                gaps=[_PARTIAL_GAP],
+                updates=None,
+            )
+        ),
+    )
+    graph = build_researcher_graph(None, InMemoryStore())
+
+    output = await graph.ainvoke(
+        _build_input(), run_config, context=build_configuration(enable_research_review=False)
+    )
+
+    assert output["run_status"] == "completed"
+    assert output["recovery_events"] == []
+    (section,) = output["verified_sections"]
+    assert section.findings[0].statement == "A train runs."
+    assert section.findings[0].source_ids == ["3c3fa584"]
+    assert output["research_gaps"] == [_PARTIAL_GAP]
+    assert output["executed_queries"] == ["rail"]

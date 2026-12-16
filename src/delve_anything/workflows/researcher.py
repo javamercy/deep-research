@@ -824,9 +824,11 @@ async def review_research(
 ) -> ResearcherOutputState:
     """Review compressed findings against the compression source snapshot.
 
-    Skip empty evidence. On operational model failure, preserve the original
-    sections and source map for deterministic supervisor citation validation.
-    Coverage gaps and executed queries pass through unchanged on every path.
+    Skip empty evidence, and pass compressed sections through unreviewed when
+    `enable_research_review` is off. On operational model failure, preserve the
+    original sections and source map for deterministic supervisor citation
+    validation. Coverage gaps and executed queries pass through unchanged on
+    every path.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
@@ -849,6 +851,17 @@ async def review_research(
     if not compressed_research.sections or not sources_by_id:
         return ResearcherOutputState(
             verified_sections=[],
+            sources_by_id=sources_by_id,
+            run_status="completed",
+            research_failed=False,
+            executed_queries=executed_queries,
+            research_gaps=research_gaps,
+        )
+
+    if not configuration.enable_research_review:
+        logger.info("node=%s session=%s research review disabled", node, session_id)
+        return ResearcherOutputState(
+            verified_sections=compressed_research.sections,
             sources_by_id=sources_by_id,
             run_status="completed",
             research_failed=False,

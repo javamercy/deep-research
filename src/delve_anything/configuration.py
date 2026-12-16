@@ -168,6 +168,12 @@ class Configuration(BaseAppModel):
             LLM calls.
         allow_clarification: Whether scoping may pause to ask the user a
             clarifying question.
+        enable_research_review: Whether `review_research` audits compressed
+            findings with an LLM. When false, compressed findings pass
+            through unreviewed without a recovery event.
+        enable_report_review: Whether `review_report` audits the draft with
+            an LLM. When false, the draft is only cleaned and its citations
+            formatted, without a recovery event.
         max_concurrent_researchers: Maximum number of parallel researchers
             dispatched per supervisor iteration (advertised in the prompt and
             enforced in `delegate_research`).
@@ -209,6 +215,8 @@ class Configuration(BaseAppModel):
     default_model: str | None = None
     max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
+    enable_research_review: bool = True
+    enable_report_review: bool = True
     max_concurrent_researchers: int = Field(default=5, ge=1)
     max_concurrent_llm_calls: int = Field(default=DEFAULT_LLM_MAX_CONCURRENCY, ge=1)
     max_concurrent_summarizations: int = Field(

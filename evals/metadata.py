@@ -37,7 +37,7 @@ import delve_anything.prompts
 from delve_anything.configuration import LLM_CONFIG_FIELD_NAMES, Configuration
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
 HASH_LENGTH: Final[int] = 12
@@ -104,6 +104,22 @@ def agent_llm(configuration: Configuration) -> dict[str, dict[str, Any]]:
     return nodes
 
 
+def pipeline_switches(configuration: Configuration | None) -> dict[str, bool] | None:
+    """Which optional pipeline stages ran, or `None` for suites with no agent."""
+    if configuration is None:
+        return None
+    return {
+        "research_review": configuration.enable_research_review,
+        "report_review": configuration.enable_report_review,
+    }
+
+
+def disabled_stages(metadata: Mapping[str, Any]) -> list[str]:
+    """Names of the pipeline stages an experiment's metadata marks as switched off."""
+    switches = metadata.get("pipeline") or {}
+    return sorted(stage for stage, enabled in switches.items() if not enabled)
+
+
 def configuration_hash(configuration: Configuration | None) -> str | None:
     """Hash of everything in `configuration` that shapes a run's cost, or `None`.
 
@@ -145,6 +161,7 @@ def build_metadata(
         "models": sorted({node["model"] for node in llm.values()}),
         "agent_llm": llm,
         "configuration_hash": configuration_hash(configuration),
+        "pipeline": pipeline_switches(configuration),
         "provider_pinned": bool(llm) and all(node["pinned"] for node in llm.values()),
         "judge": judge,
         "simulated_user": simulated_user,

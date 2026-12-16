@@ -213,3 +213,17 @@ def test_prompt_date_is_rendered_without_platform_specific_directives(
     as_of: date, expected: str
 ) -> None:
     assert format_prompt_date(as_of) == expected
+
+
+def test_reviewers_are_on_by_default_and_env_can_switch_them_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Configuration().enable_research_review is True
+    assert Configuration().enable_report_review is True
+
+    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_RESEARCH_REVIEW", "false")
+    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_REPORT_REVIEW", "0")
+    configuration = Configuration()
+
+    assert configuration.enable_research_review is False
+    assert configuration.enable_report_review is False

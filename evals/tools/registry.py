@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from evals.failures import extract_run_error
+from evals.metadata import disabled_stages
 from evals.tools._common import EXIT_INCOMPLETE, REPO_ROOT, Completeness, base_parser
 from evals.tools.export_experiment import export_path
 from evals.tools.spend import ExportData, read_export
@@ -87,6 +88,9 @@ def registry_row(
         cost_text = "unknown"
     else:
         cost_text = f"${float(agent_cost):.4f}"
+    node = str(metadata.get("node") or metadata.get("suite") or "unknown")
+    if off := disabled_stages(metadata):
+        node = f"{node} (off: {', '.join(off)})"
     evaluator_errors = int(export.summary.get("evaluator_errors", 0))
     if evaluator_errors:
         check.warn(f"{name}: {evaluator_errors} evaluator error(s) in export.")
@@ -95,7 +99,7 @@ def registry_row(
         "date": start[:10] if start else "unknown",
         "experiment": name,
         "kind": str(metadata.get("kind", "experiment")),
-        "node": str(metadata.get("node") or metadata.get("suite") or "unknown"),
+        "node": node,
         "sha": _format_sha(metadata, name, check),
         "error_rate": _format_error_rate(export),
         "key_metrics": _format_key_metrics(export),

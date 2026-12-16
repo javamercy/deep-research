@@ -114,6 +114,7 @@ def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
     assert meta["dataset_splits"] is None
     assert meta["provider_pinned"] is True
     assert meta["configuration_hash"] == md.configuration_hash(Configuration())
+    assert meta["pipeline"] == {"research_review": True, "report_review": True}
     assert meta["judge"] is None
     assert meta["simulated_user"] is None
     assert meta["models"] == sorted({node["model"] for node in meta["agent_llm"].values()})
@@ -182,3 +183,15 @@ def test_build_metadata_records_the_simulated_user(tmp_path: Path) -> None:
 
     assert meta["simulated_user"]["model"] == "openrouter:tencent/hy4-flash"
     assert meta["simulated_user"]["prompt_hash"]
+
+
+def test_switched_off_stages_are_readable_and_change_the_configuration_hash() -> None:
+    configuration = Configuration(enable_report_review=False)
+
+    assert md.pipeline_switches(configuration) == {"research_review": True, "report_review": False}
+    assert md.pipeline_switches(None) is None
+    assert md.disabled_stages({"pipeline": md.pipeline_switches(configuration)}) == [
+        "report_review"
+    ]
+    assert md.disabled_stages({}) == []
+    assert md.configuration_hash(configuration) != md.configuration_hash(Configuration())

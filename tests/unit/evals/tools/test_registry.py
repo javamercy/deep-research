@@ -61,6 +61,7 @@ def _export(
     *,
     feedback: list[dict[str, Any]] = (),
     dirty: bool = False,
+    pipeline: dict[str, bool] | None = None,
 ) -> ExportData:
     fetched = FetchedExperiment(
         experiment={
@@ -73,6 +74,7 @@ def _export(
                 "suite": "e2e",
                 "kind": "baseline",
                 "git": {"sha": "02185f8abcdef1234", "branch": "main", "dirty": dirty},
+                "pipeline": pipeline,
             },
         },
         dataset_examples=[{"id": run["reference_example_id"], "inputs": {}} for run in runs],
@@ -183,3 +185,16 @@ def test_cli_prints_row_and_fails_loudly_without_export(
         "| e2e-baseline-v1 | baseline | e2e | `02185f8` | 0/1 (0%) | — | $0.2000 | accepted |"
         in out
     )
+
+
+def test_registry_row_names_switched_off_stages(tmp_path: Path) -> None:
+    export = _export(
+        tmp_path,
+        "e2e-fix-v1",
+        [_run("a")],
+        pipeline={"research_review": False, "report_review": False},
+    )
+
+    row = registry.registry_row(export, Completeness())
+
+    assert row["node"] == "e2e (off: report_review, research_review)"

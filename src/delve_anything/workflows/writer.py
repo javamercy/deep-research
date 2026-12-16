@@ -544,12 +544,54 @@ async def review_report(
 ) -> _FinalReportUpdate:
     """Apply a sparse patch or retain the draft on operational review failure.
 
-    Both paths remove manual bibliographies, scope citations to stored sources,
-    and return the final report as one assistant message.
+    When `enable_report_review` is off, skip the model and keep the draft
+    without a recovery event. Every path removes manual bibliographies, scopes
+    citations to stored sources, and returns the final report as one assistant
+    message.
     """
     configuration = Configuration.from_runtime(runtime, config)
     session_id = get_session_id(config)
     node = "review_report"
+    draft_report = state["draft_report"]
+    sources = state["allowed_sources_by_id"]
+    events: list[RecoveryEvent] = []
+    if configuration.enable_report_review:
+        draft_report, events = await _review_draft(
+            state, config, configuration, session_id=session_id, node=node
+        )
+    else:
+        logger.info("node=%s session=%s report review disabled", node, session_id)
+
+    emit_progress_event(
+        stage="writing",
+        node=node,
+        message="Putting on the final touches & numbering citations...",
+    )
+    reviewed_report = remove_sources_sections(draft_report)
+    rendered_report = _render_report(reviewed_report)
+    report_source_ids = extract_source_ids(rendered_report)
+    unknown_source_ids = [source_id for source_id in report_source_ids if source_id not in sources]
+    if unknown_source_ids:
+        logger.warning(
+            "Unknown or out-of-scope source IDs found in the report: %s.", unknown_source_ids
+        )
+    formatted_report = format_report_citations(
+        rendered_report, report_source_ids=report_source_ids, sources_by_id=sources
+    )
+    update = _finish_report(formatted_report, state=state, events=events)
+    update["draft_report"] = reviewed_report
+    return update
+
+
+async def _review_draft(
+    state: WriterState,
+    config: RunnableConfig,
+    configuration: Configuration,
+    *,
+    session_id: str,
+    node: str,
+) -> tuple[Report, list[RecoveryEvent]]:
+    """Patch the draft with the report reviewer, keeping it unchanged on operational failure."""
     emit_progress_event(
         stage="writing", node=node, message="Verifying report & fact-checking claims..."
     )
@@ -596,26 +638,7 @@ async def review_report(
             )
         else:
             draft_report = _apply_report_review(draft_report, review)
-
-    emit_progress_event(
-        stage="writing",
-        node=node,
-        message="Putting on the final touches & numbering citations...",
-    )
-    reviewed_report = remove_sources_sections(draft_report)
-    rendered_report = _render_report(reviewed_report)
-    report_source_ids = extract_source_ids(rendered_report)
-    unknown_source_ids = [source_id for source_id in report_source_ids if source_id not in sources]
-    if unknown_source_ids:
-        logger.warning(
-            "Unknown or out-of-scope source IDs found in the report: %s.", unknown_source_ids
-        )
-    formatted_report = format_report_citations(
-        rendered_report, report_source_ids=report_source_ids, sources_by_id=sources
-    )
-    update = _finish_report(formatted_report, state=state, events=events)
-    update["draft_report"] = reviewed_report
-    return update
+    return draft_report, events
 
 
 def build_writer_graph(
