@@ -11,14 +11,18 @@ from evals.writer.evaluators import (
     EvaluatorInputError,
     build_code_evaluators,
     build_judge_evaluators,
+    build_suite_code_evaluators,
     duplicate_groups,
     e2e_view,
     gap_statements,
+    headings_match,
     normalize_title,
     normalize_url,
     render_not_found,
+    report_words,
     seeded_sample,
     share_comment,
+    suite_view,
 )
 from evals.writer.report_view import WriterView
 from evals.writer.score_stored import estimate_view
@@ -79,7 +83,7 @@ def _view(
 
 
 def _view_of(view: WriterView) -> Any:
-    def view_of(_outputs: Mapping[str, Any]) -> WriterView:
+    def view_of(_inputs: Mapping[str, Any], _outputs: Mapping[str, Any]) -> WriterView:
         return view
 
     return view_of
@@ -114,14 +118,14 @@ def test_duplicate_groups_find_mirrors_and_same_url_but_not_short_titles() -> No
 def test_no_duplicate_sources_scores_and_counts() -> None:
     (evaluator,) = build_code_evaluators(_view_of(_view()))
 
-    scores = _scores(evaluator({}))
+    scores = _scores(evaluator({}, {}))
 
     assert scores == {"no_duplicate_sources": 0, "duplicate_source_groups": 2}
 
 
 def test_e2e_view_turns_a_missing_run_file_into_an_evaluator_error() -> None:
     with pytest.raises(EvaluatorInputError):
-        e2e_view({})
+        e2e_view({}, {})
 
 
 # --- judges ----------------------------------------------------------------------
@@ -171,7 +175,7 @@ async def test_claims_supported_judges_each_cited_paragraph_with_its_evidence() 
     model = _ScriptedJudgeModel()
     evaluator = _judges(_view(), model, sample_size=None)["claims_supported"]
 
-    result = await evaluator({})
+    result = await evaluator({}, {})
     scores = _scores(result)
 
     # Lead passes, "Prices" paragraph fails, "Ghost" has no evidence and fails without a call.
@@ -197,7 +201,7 @@ async def test_claims_supported_uses_the_fixed_sample() -> None:
     model = _ScriptedJudgeModel()
     evaluator = _judges(_view(), model, sample_size=1)["claims_supported"]
 
-    scores = _scores(await evaluator({}))
+    scores = _scores(await evaluator({}, {}))
 
     assert scores["paragraphs_judged"] == 1
 
@@ -207,7 +211,7 @@ async def test_claims_supported_raises_when_nothing_is_cited() -> None:
     evaluator = _judges(_view(draft=draft), _ScriptedJudgeModel())["claims_supported"]
 
     with pytest.raises(EvaluatorInputError):
-        await evaluator({})
+        await evaluator({}, {})
 
 
 async def test_conflicts_use_their_own_judge_and_read_the_body_without_sources() -> None:
@@ -217,7 +221,7 @@ async def test_conflicts_use_their_own_judge_and_read_the_body_without_sources()
     )
     conflicts = {e.__name__: e for e in evaluators}["no_conflicting_claims"]
 
-    result = await conflicts({})
+    result = await conflicts({}, {})
 
     assert result.key == "no_conflicting_claims"
     assert result.score == 1
@@ -237,7 +241,7 @@ async def test_limitations_judge_each_gap_statement_against_the_report() -> None
         "limitations_accurate"
     ]
 
-    result = await evaluator({})
+    result = await evaluator({}, {})
 
     assert _scores(result) == {
         "limitations_accurate": 0.5,
@@ -256,7 +260,7 @@ async def test_limitations_pass_without_a_call_when_the_report_states_no_gap() -
     model = _ScriptedJudgeModel()
     evaluator = _judges(_view(), model)["limitations_accurate"]
 
-    result = await evaluator({})
+    result = await evaluator({}, {})
 
     assert _scores(result)["limitations_accurate"] == 1
     assert _scores(result)["gap_statements_judged"] == 0
@@ -349,3 +353,146 @@ def test_score_stored_loads_the_env_file_before_anything_else(
     score_stored.main(["some-experiment", "--estimate"])
 
     assert calls == ["env"]
+
+
+# --- Suite view and suite-only code checks ----------------------------------
+
+_SUITE_REPORT = (
+    "# Rail and ferry\n\nLead with 4,000 trips [1].\n\n"
+    "## Who it applies to\n\nEveryone [2].\n\n"
+    "## Next steps\n\nBook early [1].\n\n"
+    "## Sources\n\n- [1] [Rail](<https://rail.example>)\n- [2] [Ferry](<https://ferry.example>)"
+)
+_SUITE_SOURCES = [
+    {"id": "aaaaaaa1", "url": "https://rail.example", "title": "Rail"},
+    {"id": "bbbbbbb2", "url": "https://ferry.example", "title": "Ferry"},
+]
+
+
+def _suite_io(
+    report: str = _SUITE_REPORT, draft_body: str = "Fact [aaaaaaa1]."
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    inputs = {
+        "research_brief": "Brief.",
+        "compressed_researches": [["Task", _FINDINGS]],
+        "sources": _SUITE_SOURCES,
+    }
+    draft = {
+        "title": "T",
+        "lead": "",
+        "sections": [{"id": "s1", "heading": "H", "body": draft_body}],
+    }
+    outputs = {
+        "final_report": report,
+        "draft_report_after_review": draft,
+        "draft_report_before_review": draft,
+    }
+    return inputs, outputs
+
+
+def test_suite_view_reads_brief_and_findings_from_the_example() -> None:
+    inputs, outputs = _suite_io()
+
+    view = suite_view(inputs, outputs)
+
+    assert view.research_brief == "Brief."
+    assert view.findings == (("Task", _FINDINGS),)
+    assert view.final_report == _SUITE_REPORT
+
+
+def test_suite_view_prefers_the_compacted_findings_the_writer_read() -> None:
+    inputs, outputs = _suite_io()
+    outputs["compacted_findings"] = [["Task", "- Short [aaaaaaa1]."]]
+
+    assert suite_view(inputs, outputs).findings == (("Task", "- Short [aaaaaaa1]."),)
+
+
+def test_suite_view_without_a_reviewed_draft_is_an_evaluator_error() -> None:
+    inputs, outputs = _suite_io()
+    outputs["draft_report_after_review"] = None
+
+    with pytest.raises(EvaluatorInputError, match="no reviewed draft"):
+        suite_view(inputs, outputs)
+
+
+def test_citation_integrity_passes_a_clean_report() -> None:
+    citation_integrity = build_suite_code_evaluators()[0]
+    inputs, outputs = _suite_io()
+
+    result = citation_integrity(inputs, outputs)
+
+    assert (result.score, result.comment) == (
+        1,
+        "All 2 cited sources are listed, cited and from the example.",
+    )
+
+
+@pytest.mark.parametrize(
+    ("report", "draft_body", "problem"),
+    [
+        (
+            _SUITE_REPORT.replace("Everyone [2]", "Everyone [3]"),
+            "Fact [aaaaaaa1].",
+            "citations not in Sources: 3",
+        ),
+        (
+            _SUITE_REPORT.replace("https://ferry.example", "https://other.example"),
+            "Fact [aaaaaaa1].",
+            "not an example source: 2",
+        ),
+        (_SUITE_REPORT, "Fact [ccccccc3].", "draft cites source IDs not in the findings: ccccccc3"),
+        (_SUITE_REPORT.split("## Sources")[0], "Fact [aaaaaaa1].", "no `## Sources` list"),
+    ],
+    ids=["dangling", "foreign-url", "invented-id", "no-sources"],
+)
+def test_citation_integrity_names_each_problem(report: str, draft_body: str, problem: str) -> None:
+    citation_integrity = build_suite_code_evaluators()[0]
+    inputs, outputs = _suite_io(report, draft_body)
+
+    result = citation_integrity(inputs, outputs)
+
+    assert result.score == 0
+    assert problem in str(result.comment)
+
+
+@pytest.mark.parametrize(
+    ("expected", "ok"),
+    [
+        (("Who it applies to", "Next steps"), True),
+        (("'who it applies to'", "NEXT STEPS"), True),
+        (("Rail and ferry", "Who it applies to", "Next steps"), True),
+        (("Next steps", "Who it applies to"), False),
+        (("Who it applies to",), False),
+    ],
+    ids=["exact", "case-and-quotes", "title-as-first", "wrong-order", "extra-heading"],
+)
+def test_headings_match_the_request_in_order(expected: tuple[str, ...], ok: bool) -> None:
+    assert headings_match(_SUITE_REPORT, expected) is ok
+
+
+def test_reference_checks_score_only_what_the_brief_sets() -> None:
+    _, _, headings_as_requested, length_in_range = build_suite_code_evaluators()
+    _, outputs = _suite_io()
+
+    assert headings_as_requested(outputs, {}).score is None
+    assert (
+        headings_as_requested(
+            outputs, {"expected_headings": ["Who it applies to", "Next steps"]}
+        ).score
+        == 1
+    )
+    unchecked, words = _scores_of(length_in_range(outputs, {}))
+    assert unchecked is None
+    assert words == report_words(_SUITE_REPORT)
+    assert _scores_of(length_in_range(outputs, {"max_words": words}))[0] == 1
+    assert _scores_of(length_in_range(outputs, {"max_words": words - 1}))[0] == 0
+
+
+def _scores_of(results: Any) -> list[Any]:
+    items = results["results"] if isinstance(results, dict) else results.results
+    return [item.score for item in items]
+
+
+def test_report_words_skip_citations_and_the_sources_list() -> None:
+    # "Rail and ferry Lead with 4,000 trips Who it applies to Everyone Next steps Book early"
+    assert report_words(_SUITE_REPORT) == 16
