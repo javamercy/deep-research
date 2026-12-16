@@ -9,13 +9,17 @@ both filters, the request fails instead of exceeding the cap. This replaced the
 Before that pin, `:floor` sent each call to the cheapest endpoint, which for
 `1017` was an fp4 one, so the fp8 filter stays. Eval runs apply this routing
 themselves, so a later change to the `src` defaults cannot silently change what
-an experiment measures. Which provider served each call is kept in the run
-capture (`response_metadata["provider"]`).
+an experiment measures. `ChatOpenRouter` does not report which provider
+served a call (`response_metadata` has no `provider`); OpenRouter's
+`GET /api/v1/generation?id=<response id>` gives it as `provider_name`.
 
 Routing per OpenRouter's Provider Selection docs: `quantizations` and
 `max_price` (USD per million tokens) filter endpoints; `allow_fallbacks: true`
-lets every endpoint that passes them serve the request. Verified live
-2026-12-16: a numeric `max_price` is enforced. `openrouter_provider` is a
+lets every endpoint that passes them serve the request. The price must be a
+string: the OpenRouter SDK (`openrouter` 1.3.x, used by `ChatOpenRouter`) types
+`max_price` values as strings and silently drops the whole `provider` block
+when one is a number, so no routing reaches OpenRouter (found 2026-12-16: calls
+went to fp4 endpoints). `openrouter_provider` is a
 `ChatOpenRouter` kwarg, so it is set only on `openrouter:` models; other
 providers (OpenAI, Anthropic, Google, Ollama) never receive it.
 """
@@ -34,7 +38,7 @@ if TYPE_CHECKING:
 
 EVAL_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1214"
 EVAL_QUANTIZATIONS: Final[tuple[str, ...]] = ("fp8",)
-EVAL_MAX_COMPLETION_PRICE: Final[float] = 0.30  # $ per 1M output tokens
+EVAL_MAX_COMPLETION_PRICE: Final[str] = "0.30"  # $ per 1M output tokens; str, see above
 _OPENROUTER: Final[str] = "openrouter"
 
 

@@ -5,6 +5,8 @@ Baseline: APPROACH §9; OpenRouter Provider Selection docs (`quantizations`, `ma
 
 from __future__ import annotations
 
+import json
+
 from evals.metadata import agent_llm
 from evals.providers import (
     EVAL_MAX_COMPLETION_PRICE,
@@ -12,13 +14,15 @@ from evals.providers import (
     eval_openrouter_provider,
     route_eval_model,
 )
+from openrouter import components
+from openrouter.utils import serialize_request_body
 
 from delve_anything.configuration import LLM_CONFIG_FIELD_NAMES, Configuration, LLMModelConfig
 
 _EXPECTED_ROUTING = {
     "allow_fallbacks": True,
     "quantizations": ["fp8"],
-    "max_price": {"completion": 0.30},
+    "max_price": {"completion": "0.30"},
     "require_parameters": True,
 }
 
@@ -32,7 +36,23 @@ def test_every_node_runs_the_eval_model_on_fp8_under_the_price_cap() -> None:
         assert ":floor" not in config.model
         assert config.provider_kwargs["openrouter_provider"] == _EXPECTED_ROUTING
         assert config.fallback_models == ()
-    assert EVAL_MAX_COMPLETION_PRICE == 0.30
+    assert EVAL_MAX_COMPLETION_PRICE == "0.30"
+
+
+def test_eval_routing_survives_the_openrouter_sdk_request_body() -> None:
+    # The SDK silently drops the whole `provider` block if a value has the wrong
+    # type (a float `max_price` did), so check the body it would really send.
+    request = components.ChatRequest(
+        model="deepseek/deepseek-v4.1-flash-1214",
+        messages=[{"role": "user", "content": "hi"}],
+        provider=eval_openrouter_provider(),
+    )
+
+    body = json.loads(
+        serialize_request_body(request, False, False, "json", components.ChatRequest).content
+    )
+
+    assert body["provider"] == _EXPECTED_ROUTING
 
 
 def test_eval_routing_prefers_no_provider() -> None:

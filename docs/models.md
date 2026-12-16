@@ -8,12 +8,12 @@ By default, all 11 pipeline roles use `openrouter:deepseek/deepseek-v4.1-flash-1
 "openrouter_provider": {
   "allow_fallbacks": true,
   "quantizations": ["fp8"],
-  "max_price": { "completion": 0.30 },
+  "max_price": { "completion": "0.30" },
   "require_parameters": true
 }
 ```
 
-`max_price` is in US dollars per million tokens. These are OpenRouter routing settings (`ChatOpenRouter` kwargs): they apply only to `openrouter:` models and do not affect OpenAI, Anthropic, Google, Ollama, or other providers. Roles set through `default_model` or your own role config do not get them unless you add `openrouter_provider` to that role's `provider_kwargs`.
+`max_price` is in US dollars per million tokens, written as a string: the OpenRouter SDK behind `ChatOpenRouter` drops the whole `openrouter_provider` block, without an error, if a price is a number. These are OpenRouter routing settings (`ChatOpenRouter` kwargs): they apply only to `openrouter:` models and do not affect OpenAI, Anthropic, Google, Ollama, or other providers. Roles set through `default_model` or your own role config do not get them unless you add `openrouter_provider` to that role's `provider_kwargs`.
 
 ## Use one model for everything
 

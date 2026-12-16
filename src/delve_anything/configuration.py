@@ -32,8 +32,10 @@ _DEFAULT_MODEL: Final[str] = "openrouter:deepseek/deepseek-v4.1-flash-1214"
 # Without the fp8 filter OpenRouter may route to a cheaper 4-bit endpoint; if no
 # endpoint passes both filters the request fails instead of exceeding the cap.
 # These are `ChatOpenRouter` kwargs: they apply only to `openrouter:` models and
-# never reach other providers (OpenAI, Anthropic, Google, Ollama).
-_DEFAULT_OPENROUTER_MAX_COMPLETION_PRICE: Final[float] = 0.30  # $ per 1M output tokens
+# never reach other providers (OpenAI, Anthropic, Google, Ollama). The price is a
+# string because the OpenRouter SDK types `max_price` values as strings: with a
+# float it silently drops the whole `provider` block, and no routing is sent.
+_DEFAULT_OPENROUTER_MAX_COMPLETION_PRICE: Final[str] = "0.30"  # $ per 1M output tokens
 # Any: heterogeneous provider kwargs forwarded verbatim to `init_chat_model`.
 _DEFAULT_OPENROUTER_PROVIDER_KWARGS: Final[Mapping[str, Any]] = {
     "openrouter_provider": {

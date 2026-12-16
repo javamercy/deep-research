@@ -1,8 +1,11 @@
 """Configuration defaults, fallback chains, circuit breaker, and `default_model` validation."""
 
+import json
 from datetime import date
 
 import pytest
+from openrouter import components
+from openrouter.utils import serialize_request_body
 from pydantic import ValidationError
 
 from delve_anything.configuration import (
@@ -187,10 +190,27 @@ def test_builtin_default_routes_every_role_to_fp8_endpoints_under_the_price_cap(
         assert role.provider_kwargs["openrouter_provider"] == {
             "allow_fallbacks": True,
             "quantizations": ["fp8"],
-            "max_price": {"completion": 0.30},
+            "max_price": {"completion": "0.30"},
             "require_parameters": True,
         }
         assert role.fallback_models == ()
+
+
+def test_builtin_default_routing_survives_the_openrouter_sdk_request_body() -> None:
+    # The SDK silently drops the whole `provider` block if a value has the wrong
+    # type (a float `max_price` did), so check the body it would really send.
+    routing = Configuration().writer_llm_config.provider_kwargs["openrouter_provider"]
+    request = components.ChatRequest(
+        model="deepseek/deepseek-v4.1-flash-1214",
+        messages=[{"role": "user", "content": "hi"}],
+        provider=routing,
+    )
+
+    body = json.loads(
+        serialize_request_body(request, False, False, "json", components.ChatRequest).content
+    )
+
+    assert body["provider"] == routing
 
 
 def test_builtin_default_prefers_no_provider() -> None:
@@ -209,7 +229,7 @@ def test_builtin_provider_kwargs_are_isolated_per_role() -> None:
     assert config.researcher_llm_config.provider_kwargs["openrouter_provider"] == {
         "allow_fallbacks": True,
         "quantizations": ["fp8"],
-        "max_price": {"completion": 0.30},
+        "max_price": {"completion": "0.30"},
         "require_parameters": True,
     }
 

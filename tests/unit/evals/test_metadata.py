@@ -81,7 +81,7 @@ def test_agent_llm_lists_every_node_and_detects_constrained_routing() -> None:
             "openrouter_provider": {
                 "allow_fallbacks": True,
                 "quantizations": ["fp8"],
-                "max_price": {"completion": 0.30},
+                "max_price": {"completion": "0.30"},
             }
         },
     }
@@ -92,9 +92,12 @@ def test_agent_llm_lists_every_node_and_detects_constrained_routing() -> None:
         },
         "fallbacks-on": {"openrouter_provider": {"only": ["a/fp8"], "allow_fallbacks": True}},
         "fp8-without-cap": {"openrouter_provider": {"quantizations": ["fp8"]}},
-        "cap-without-quantization": {"openrouter_provider": {"max_price": {"completion": 0.3}}},
+        "cap-without-quantization": {"openrouter_provider": {"max_price": {"completion": "0.3"}}},
+        "numeric-cap-the-sdk-drops": {
+            "openrouter_provider": {"quantizations": ["fp8"], "max_price": {"completion": 0.3}}
+        },
         "prompt-cap-only": {
-            "openrouter_provider": {"quantizations": ["fp8"], "max_price": {"prompt": 0.1}}
+            "openrouter_provider": {"quantizations": ["fp8"], "max_price": {"prompt": "0.1"}}
         },
         "no-routing": {},
     }

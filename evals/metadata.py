@@ -84,12 +84,16 @@ def prompt_hashes() -> dict[str, str]:
 
 # Any: provider settings are arbitrary JSON forwarded to OpenRouter.
 def _is_routing_constrained(provider_kwargs: dict[str, Any]) -> bool:
-    """One endpoint with fallbacks off, or quantization-filtered under a completion price cap."""
+    """One endpoint with fallbacks off, or quantization-filtered under a completion price cap.
+
+    The cap counts only as a string: the OpenRouter SDK drops the whole
+    `provider` block when a `max_price` value is a number.
+    """
     provider = provider_kwargs.get("openrouter_provider") or {}
     chosen = provider.get("only") or provider.get("order") or []
     pinned = len(chosen) == 1 and provider.get("allow_fallbacks") is False
     max_price = provider.get("max_price") or {}
-    filtered = bool(provider.get("quantizations")) and max_price.get("completion") is not None
+    filtered = bool(provider.get("quantizations")) and isinstance(max_price.get("completion"), str)
     return pinned or filtered
 
 
