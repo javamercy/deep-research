@@ -194,6 +194,11 @@ def test_experiment_digests_each_run_and_links_the_trace(tmp_path: Path) -> None
     text = (digests / "run-0.md").read_text(encoding="utf-8")
     assert "- langsmith trace: `trace-0`" in text
     assert "- run file: `batch/a.json`" in text
+    assert sorted(p.name for p in (digests / "run-0").iterdir()) == [
+        td.PART_UNTIL_WRITER,
+        td.PART_WRITER,
+        td.PART_REPORT,
+    ]
 
 
 def test_missing_run_file_fails_loudly(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -210,7 +215,7 @@ def test_missing_run_file_fails_loudly(tmp_path: Path, capsys: pytest.CaptureFix
     assert code == EXIT_INCOMPLETE
     assert partial == EXIT_OK
     assert "run-1" in capsys.readouterr().out
-    assert sorted(p.name for p in digests.iterdir()) == ["run-0.md"]
+    assert sorted(p.name for p in digests.iterdir()) == ["run-0", "run-0.md"]
 
 
 def test_dry_run_writes_nothing(tmp_path: Path) -> None:
@@ -234,3 +239,127 @@ def test_crashed_run_is_reported_by_its_error(
     assert "crashed before saving a run file, nothing to digest: RuntimeError('boom')" in (
         capsys.readouterr().out
     )
+
+
+# Split digest for two-pass trace analysis (owner, 2026-12-16).
+
+
+def _writer_run(**overrides: Any) -> dict:
+    """A run that reaches the writer, with the state part 2 reads."""
+    long_brief = "brief " * 400
+    run = _run(
+        usage_by_node={
+            "conduct_research": {"calls": 2, "errors": 0, "input_tokens": 1, "output_tokens": 1},
+            "write_report": {"calls": 1, "errors": 0, "input_tokens": 9, "output_tokens": 9},
+        },
+        final_state={
+            "research_brief": long_brief,
+            "target_language": "English",
+            "compressed_researches": [
+                ["Research task one", "## Findings\n\n### Prices in 2026\n- a [s1]\n#### Detail\n"],
+            ],
+            "final_report": "# Report\n\n" + "word " * 2000,
+        },
+        artefacts={
+            "draft_report_before_review": "line one\nold claim\n",
+            "draft_report_after_review": "line one\nnew claim\n",
+            "writer_compacted_findings": None,
+        },
+        sources=[{"id": "s1", "url": "https://a.example/x", "title": "A | B"}],
+        citation_map={"1": "s1"},
+    )
+    run.update(overrides)
+    return run
+
+
+def test_parts_split_the_run_at_the_first_writer_step() -> None:
+    parts = td.render_parts(_writer_run(), source={"run file": "x.json"})
+
+    one, two = parts[td.PART_UNTIL_WRITER], parts[td.PART_WRITER]
+    assert all(f"### {seq}." in one for seq in range(4))
+    assert "### 4." not in one
+    assert "write_report" not in one
+    assert "### 4. write_report" in two
+    assert "### 0." not in two
+    assert "| conduct_research |" in one
+    assert "| conduct_research |" not in two
+    assert "| write_report |" in two
+    assert "- run file: `x.json`" in one
+    assert "- run file: `x.json`" in two
+
+
+def test_writer_part_shows_full_brief_findings_outline_diff_and_sources() -> None:
+    two = td.render_parts(_writer_run(), source={})[td.PART_WRITER]
+
+    assert ("brief " * 400).strip() in two
+    assert "task: Research task one" in two
+    assert "- Prices in 2026" in two
+    assert "- Detail" in two
+    assert "- writer compacted the findings (fallback): False" in two
+    assert "1 line(s) added, 1 removed" in two
+    assert "-old claim" in two
+    assert "+new claim" in two
+    assert "- 1 cited of 1 stored." in two
+    assert "| 1 | `s1` | A / B | https://a.example/x |" in two
+    assert f"`{td.PART_REPORT}`" in two
+
+
+def test_report_part_is_the_full_report_uncut() -> None:
+    report = td.render_parts(_writer_run(), source={})[td.PART_REPORT]
+
+    assert ("word " * 2000).strip() in report
+    assert "cut" not in report.split("-->", 1)[1]
+
+
+def test_review_diff_says_when_nothing_changed_or_nothing_was_captured() -> None:
+    same = _writer_run(
+        artefacts={"draft_report_before_review": "a", "draft_report_after_review": "a"}
+    )
+    missing = _writer_run(artefacts={})
+
+    assert "- no change" in td.render_parts(same, source={})[td.PART_WRITER]
+    assert "- not captured" in td.render_parts(missing, source={})[td.PART_WRITER]
+
+
+def test_run_that_never_reached_the_writer_keeps_every_step_in_part_one() -> None:
+    steps = _run()["steps"][:4]
+    parts = td.render_parts(_run(steps=steps), source={})
+
+    assert all(f"### {seq}." in parts[td.PART_UNTIL_WRITER] for seq in range(4))
+    assert "The run never reached the writer." in parts[td.PART_WRITER]
+    assert "(no final report)" in parts[td.PART_REPORT]
+
+
+def test_show_field_prints_one_value_in_full() -> None:
+    run = _writer_run()
+
+    assert td.show_field(run, "final_state.compressed_researches.0.0") == "Research task one"
+    assert json.loads(td.show_field(run, "sources.0")) == run["sources"][0]
+
+
+def test_show_cli_prints_the_value_or_fails_loudly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_file = tmp_path / "a.json"
+    run_file.write_text(json.dumps(_writer_run()), encoding="utf-8")
+
+    ok = td.main(["--show", str(run_file), "final_state.target_language"])
+    shown = capsys.readouterr().out
+    bad = td.main(["--show", str(run_file), "final_state.nope"])
+
+    assert ok == EXIT_OK
+    assert shown == "English\n"
+    assert bad == EXIT_INCOMPLETE
+    assert "no value at 'final_state.nope'" in capsys.readouterr().out
+
+
+def test_run_file_mode_writes_parts_next_to_the_digest(tmp_path: Path) -> None:
+    run_file = tmp_path / "a.json"
+    run_file.write_text(json.dumps(_writer_run()), encoding="utf-8")
+    digests = tmp_path / "d"
+
+    code = td.main(["--run-file", str(run_file)], digests_dir=digests)
+
+    assert code == EXIT_OK
+    assert (digests / "e2e-thread-1.md").exists()
+    assert (digests / "e2e-thread-1" / td.PART_WRITER).exists()
