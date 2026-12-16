@@ -1,7 +1,10 @@
 """Failed-run policy (APPROACH §7): classification, bounded transient retry, 0-score guard, error rate.
 
 Enforces four rules across every experiment run by `evals.run`:
-1. Crashes and timeouts score 0 on every metric and are tagged with their error type.
+1. Crashes and timeouts score 0 on every scored metric and are tagged with their
+   error type. Plain-number metrics (lower or higher is not "good", e.g. cost)
+   get no value, so a failed run never looks best. Evaluators declare which keys
+   are which with `declare_feedback_keys` (APPROACH §6, "every score reads 1 = good").
 2. At most 1 automatic retry, and only for transient provider errors, logged.
 3. Error rate is reported with every experiment via `error_rate_summary_evaluator`.
 4. Environment failures are tagged separately (`is_environment: True`) but still count.
@@ -35,6 +38,49 @@ logger: logging.Logger = logging.getLogger(__name__)
 type FeedbackKeysForExample = Callable[[schemas.Example | None], Sequence[str]]
 
 MAX_TRANSIENT_RETRIES: Final[int] = 1
+_SCORE_KEYS_ATTR: Final[str] = "__eval_score_keys__"
+_MEASUREMENT_KEYS_ATTR: Final[str] = "__eval_measurement_keys__"
+_HANDLES_FAILED_RUNS_ATTR: Final[str] = "__eval_handles_failed_runs__"
+
+
+def declare_feedback_keys[F: Callable[..., Any]](
+    *,
+    scores: Sequence[str] = (),
+    measurements: Sequence[str] = (),
+    handles_failed_runs: bool = False,
+) -> Callable[[F], F]:
+    """Declare an evaluator's feedback keys for the failed-run policy.
+
+    Args:
+        scores: Keys that read 1 = good, 0 = bad; a failed run gets 0.
+        measurements: Plain-number keys (cost, counts, shares); a failed run gets
+            no value, never a 0 that could read as best.
+        handles_failed_runs: The evaluator scores failed runs itself (run health),
+            so the guard passes them through instead of replacing its feedback.
+    """
+
+    def mark(evaluator: F) -> F:
+        setattr(evaluator, _SCORE_KEYS_ATTR, tuple(scores))
+        setattr(evaluator, _MEASUREMENT_KEYS_ATTR, tuple(measurements))
+        setattr(evaluator, _HANDLES_FAILED_RUNS_ATTR, handles_failed_runs)
+        return evaluator
+
+    return mark
+
+
+def declared_keys(evaluator: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """`(score_keys, measurement_keys)` declared with `declare_feedback_keys`, else empty."""
+    return (
+        tuple(getattr(evaluator, _SCORE_KEYS_ATTR, ())),
+        tuple(getattr(evaluator, _MEASUREMENT_KEYS_ATTR, ())),
+    )
+
+
+def handles_failed_runs(evaluator: object) -> bool:
+    """Whether the evaluator scores failed runs itself."""
+    return bool(getattr(evaluator, _HANDLES_FAILED_RUNS_ATTR, False))
+
+
 _TRANSIENT_CATEGORIES: Final[frozenset[str]] = frozenset(
     {"rate_limit", "timeout", "network", "provider_5xx"}
 )
@@ -373,6 +419,26 @@ def wrap_target_with_failure_policy(
     return guarded_target
 
 
+def _failed_run_extra(error: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "failed_run": True,
+        "error_type": error["type"],
+        "error_category": error["category"],
+        "is_environment_error": bool(error["is_environment"]),
+    }
+
+
+def _no_value_for_failed_run(key: str, error: Mapping[str, Any]) -> EvaluationResult:
+    """A measurement on a failed run: no number, so averages and 'best' ignore it."""
+    env_tag = "environment" if error["is_environment"] else "agent"
+    return EvaluationResult(
+        key=key,
+        score=None,
+        comment=f"Not measured: failed run ({env_tag} error: {error['type']}).",
+        extra=_failed_run_extra(error),
+    )
+
+
 def _zero_score_for_failed_run(key: str, error: Mapping[str, Any]) -> EvaluationResult:
     env_tag = "environment" if error["is_environment"] else "agent"
     comment = (
@@ -383,12 +449,7 @@ def _zero_score_for_failed_run(key: str, error: Mapping[str, Any]) -> Evaluation
         score=0,
         value="fail",
         comment=comment,
-        extra={
-            "failed_run": True,
-            "error_type": error["type"],
-            "error_category": error["category"],
-            "is_environment_error": bool(error["is_environment"]),
-        },
+        extra=_failed_run_extra(error),
     )
 
 
@@ -402,17 +463,27 @@ def wrap_evaluator_for_failed_runs(
     Healthy runs are forwarded to `evaluator` unchanged. Failed runs never invoke
     `evaluator` (avoiding wasted judge calls or KeyErrors) and emit `score=0`
     tagged with `error_type`, `error_category`, and `is_environment_error`.
+    Measurement keys declared with `evals.failures.declare_feedback_keys` get no value
+    instead of 0. An evaluator declared `handles_failed_runs` is returned as is.
 
     Args:
         evaluator: The evaluator to guard.
         feedback_keys: The keys a failed run gets a 0 under, so it lands in the
             same columns a healthy run fills. A sequence for fixed keys, or a
             function of the example for keys that differ per example (one per
-            assertion in its reference outputs). Default: the keys LangSmith reads
-            from the evaluator's code, else its name.
+            assertion in its reference outputs). Default: the declared score
+            keys, else the keys LangSmith reads from the evaluator's code, else
+            its name.
     """
+    if handles_failed_runs(evaluator):
+        return evaluator
     inner = run_evaluator(evaluator)
-    default_keys = tuple(inner.feedback_keys) or (getattr(evaluator, "__name__", "evaluation"),)
+    declared_scores, measurement_keys = declared_keys(evaluator)
+    default_keys = (
+        declared_scores
+        or tuple(k for k in inner.feedback_keys if k not in measurement_keys)
+        or (() if measurement_keys else (getattr(evaluator, "__name__", "evaluation"),))
+    )
 
     def keys_for(example: schemas.Example | None) -> tuple[str, ...]:
         if feedback_keys is None:
@@ -431,6 +502,7 @@ def wrap_evaluator_for_failed_runs(
         )
         if error is not None:
             results = [_zero_score_for_failed_run(key, error) for key in keys_for(example)]
+            results += [_no_value_for_failed_run(key, error) for key in measurement_keys]
             if len(results) == 1:
                 return results[0]
             return EvaluationResults(results=results)

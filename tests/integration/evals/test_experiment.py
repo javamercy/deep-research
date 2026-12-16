@@ -112,7 +112,10 @@ async def test_rescore_passes_the_existing_experiment_as_target(
     assert result == "results"
     args, kwargs = calls[0]
     assert args == ("e2e-baseline-v1-abc",)
-    assert kwargs["evaluators"] == [no_error]
+    # Wrapped with the failed-run guard, under the evaluator's own name.
+    [wrapped] = kwargs["evaluators"]
+    assert wrapped is not no_error
+    assert wrapped.__name__ == "no_error"
     assert kwargs["max_concurrency"] == experiment.DEFAULT_SCORING_CONCURRENCY
     assert "data" not in kwargs
     assert "experiment_prefix" not in kwargs

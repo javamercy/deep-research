@@ -17,10 +17,13 @@ from evals.budget import BudgetGuard
 from evals.e2e.target import ClarificationLimitError
 from evals.failures import (
     BudgetExceededError,
+    declare_feedback_keys,
+    declared_keys,
     describe_failed_run_status,
     describe_run_error,
     error_rate_summary_evaluator,
     extract_run_error,
+    handles_failed_runs,
     wrap_evaluator_for_failed_runs,
     wrap_target_with_failure_policy,
 )
@@ -510,3 +513,62 @@ def test_error_rate_summary_evaluator_counts_all_and_environment_failures() -> N
         "environment_errored_runs": 1,
         "agent_errored_runs": 1,
     }
+
+
+# --- declared keys: scores get 0, measurements get no value, run health runs itself -------
+
+
+async def test_failed_run_gets_zero_on_scores_and_no_value_on_measurements() -> None:
+    called = False
+
+    @declare_feedback_keys(scores=("intact",), measurements=("share", "count"))
+    def checks(outputs: dict[str, Any]) -> EvaluationResults:
+        nonlocal called
+        called = True
+        return EvaluationResults(results=[])
+
+    wrapped = wrap_evaluator_for_failed_runs(checks)
+    failed_run = _make_run(outputs={"error": describe_run_error(httpx.ReadTimeout("slow"))})
+
+    result = await wrapped(failed_run, None)
+
+    assert called is False
+    by_key = {r.key: r for r in result["results"]}  # type: ignore[index]
+    assert by_key["intact"].score == 0
+    assert by_key["share"].score is None
+    assert by_key["count"].score is None
+    assert by_key["share"].value is None
+    assert "Not measured" in (by_key["share"].comment or "")
+    assert by_key["share"].extra is not None
+    assert by_key["share"].extra["failed_run"] is True
+
+
+async def test_measurement_only_evaluator_gives_no_zero_on_failed_run() -> None:
+    @declare_feedback_keys(measurements=("cost",))
+    def cost(outputs: dict[str, Any]) -> EvaluationResult:
+        return EvaluationResult(key="cost", score=outputs["cost"])
+
+    failed_run = _make_run(outputs={"error": describe_run_error(httpx.ReadTimeout("slow"))})
+
+    result = await wrap_evaluator_for_failed_runs(cost)(failed_run, None)
+
+    assert isinstance(result, EvaluationResult)
+    assert (result.key, result.score) == ("cost", None)
+
+
+def test_evaluator_that_handles_failed_runs_is_not_wrapped() -> None:
+    @declare_feedback_keys(scores=("run_completed",), handles_failed_runs=True)
+    def run_health(outputs: dict[str, Any]) -> EvaluationResult:
+        return EvaluationResult(key="run_completed", score=0)
+
+    assert wrap_evaluator_for_failed_runs(run_health) is run_health
+    assert handles_failed_runs(run_health) is True
+    assert declared_keys(run_health) == (("run_completed",), ())
+
+
+def test_undeclared_evaluator_has_no_declared_keys() -> None:
+    def plain(outputs: dict[str, Any]) -> bool:
+        return True
+
+    assert declared_keys(plain) == ((), ())
+    assert handles_failed_runs(plain) is False

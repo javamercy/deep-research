@@ -1,8 +1,8 @@
 """The `e2e` suite: the 10-task working set run through the whole agent (APPROACH §3, §7).
 
-No evaluators yet: the E2E evaluator set is decided with the owner later
-(ROADMAP "Decide together"). Until then a run only collects outputs, which can
-be scored afterwards with `rescore_experiment` (run once, score many).
+Evaluators: the five code evaluators in `evals.e2e.evaluators` (APPROACH §6).
+Judges come after the trace analysis. Stored runs can be scored again with
+`rescore_experiment` (run once, score many).
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from typing import Final
 
 from delve_anything.configuration import Configuration
 from delve_anything.schemas.base import BaseAppModel
+from evals.e2e.evaluators import build_e2e_evaluators
 from evals.e2e.experiment import make_e2e_target
 from evals.e2e.search_cache import SearchCache
 from evals.lint import DatasetRules
@@ -58,6 +59,7 @@ def build_e2e_spec() -> EvalSpec:
             # The 10-task mix has 1-example slices by design (simple, format, clarify).
             min_slice_size=1,
         ),
+        evaluators=build_e2e_evaluators(),
         build_target=lambda experiment_name: make_e2e_target(
             configuration=configuration,
             search_cache=search_cache,

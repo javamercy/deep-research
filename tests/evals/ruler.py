@@ -80,6 +80,20 @@ class RulerCase:
 
 
 @dataclass(frozen=True, slots=True)
+class CaseChange:
+    """A change to a whole case (inputs or non-text outputs), for evaluators that don't read a report.
+
+    `apply` returns the changed case, or `None` when the change does not apply to
+    that golden pass (e.g. "drop the turns" on a case with none). A change that
+    applies to no golden pass at all stops the pack: it would prove nothing.
+    """
+
+    name: str
+    kind: Literal["mutation", "invariance"]
+    apply: Callable[[RulerCase], RulerCase | None]
+
+
+@dataclass(frozen=True, slots=True)
 class EdgeCase:
     """An odd input and the result it must give: a verdict or an explicit `error`."""
 
@@ -390,8 +404,8 @@ class Ruler:
         *,
         golden_pass: Sequence[RulerCase],
         golden_fail: Sequence[RulerCase],
-        mutations: Sequence[TextChange] = (),
-        invariances: Sequence[TextChange] = (),
+        mutations: Sequence[TextChange | CaseChange] = (),
+        invariances: Sequence[TextChange | CaseChange] = (),
         edge_cases: Sequence[EdgeCase] = (),
         field_name: str = "final_report",
     ) -> RulerReport:
@@ -406,27 +420,44 @@ class Ruler:
             report.checks.append(await self._check("golden", case, "pass"))
         for case in golden_fail:
             report.checks.append(await self._check("golden", case, "fail"))
-        for change in mutations:
-            if change.kind != "mutation":
-                msg = f"{change.name} is an {change.kind}, not a mutation."
-                raise RulerHarnessError(msg)
-            for case in golden_pass:
-                changed = _apply(change, case, field_name)
-                report.checks.append(await self._check("mutation", changed, "fail"))
-        for change in invariances:
-            if change.kind != "invariance":
-                msg = f"{change.name} is a {change.kind}, not an invariance."
-                raise RulerHarnessError(msg)
-            for case in golden_pass:
-                changed = _apply(change, case, field_name)
-                report.checks.append(await self._check("invariance", changed, "pass"))
+        for group, changes, expected in (
+            ("mutation", mutations, "fail"),
+            ("invariance", invariances, "pass"),
+        ):
+            for change in changes:
+                if change.kind != group:
+                    msg = f"{change.name} is a {change.kind}, not a {group}."
+                    raise RulerHarnessError(msg)
+                applied = 0
+                for case in golden_pass:
+                    changed = _apply(change, case, field_name)
+                    if changed is None:
+                        continue
+                    applied += 1
+                    report.checks.append(await self._check(group, changed, expected))
+                if applied == 0:
+                    msg = f"{change.name} applies to no golden pass; the test would prove nothing."
+                    raise RulerHarnessError(msg)
         for edge in edge_cases:
             report.checks.append(await self._check("edge", edge.case, edge.expect))
         report.contract_problems = sorted(set(self._contract_problems))
         return report
 
 
-def _apply(change: TextChange, case: RulerCase, field_name: str) -> RulerCase:
+def _apply(change: TextChange | CaseChange, case: RulerCase, field_name: str) -> RulerCase | None:
+    if isinstance(change, CaseChange):
+        changed_case = change.apply(case)
+        if changed_case is None:
+            return None
+        if changed_case.fingerprint() == case.fingerprint():
+            msg = f"{change.name} did not change {case.name}; the test would prove nothing."
+            raise RulerHarnessError(msg)
+        return RulerCase(
+            name=f"{case.name}+{change.name}",
+            outputs=changed_case.outputs,
+            inputs=changed_case.inputs,
+            reference_outputs=changed_case.reference_outputs,
+        )
     original = case.outputs.get(field_name)
     if not isinstance(original, str):
         msg = f"{case.name}: outputs[{field_name!r}] is not text."

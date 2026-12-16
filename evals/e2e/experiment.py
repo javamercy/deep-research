@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 from langsmith.evaluation import aevaluate
 
 from evals.e2e.target import RUNS_DIR, run_e2e_task, save_run
+from evals.failures import wrap_evaluator_for_failed_runs
 from evals.simulated_user import Persona, SimulatedUser
 
 if TYPE_CHECKING:
@@ -159,11 +160,12 @@ async def rescore_experiment(
     """Add `evaluators`' scores to an existing experiment without re-running the agent.
 
     Evaluators see each run's compact outputs (only root runs are loaded) and
-    call `load_run(outputs)` for intermediate artefacts.
+    call `load_run(outputs)` for intermediate artefacts. They get the same
+    failed-run guard as `evals.run` (0 on scores, no value on measurements).
     """
     return await aevaluate(
         experiment,
-        evaluators=list(evaluators),
+        evaluators=[wrap_evaluator_for_failed_runs(evaluator) for evaluator in evaluators],
         metadata=dict(metadata) if metadata else None,
         max_concurrency=max_concurrency,
         client=client,
