@@ -1,6 +1,6 @@
 """Failed-run policy: error classification, bounded transient retry, 0-score guard, error rate.
 
-Spec: docs/evals/APPROACH.md §7 (Failed runs).
+Baseline: existing behavior of `evals.failures` (see `docs/evals.md`).
 """
 
 from __future__ import annotations
@@ -261,7 +261,7 @@ async def test_target_wrapper_does_not_retry_non_transient_errors() -> None:
 
 
 async def test_target_wrapper_runs_every_task_whatever_it_costs() -> None:
-    # Owner 2026-12-16: no budget hard stop; real spend is recorded afterwards.
+    # No budget hard stop; real spend is recorded afterwards.
     calls = 0
 
     async def costly_target(_inputs: dict[str, Any]) -> dict[str, Any]:

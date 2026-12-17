@@ -1,6 +1,6 @@
 """export_experiment: one row per run, every feedback kept, gaps reported, stable output.
 
-Baseline: langsmith-engineer §3 contract and §4 definition of done.
+Baseline: existing behavior of `evals.tools.export_experiment` (see `docs/evals.md`).
 """
 
 from __future__ import annotations

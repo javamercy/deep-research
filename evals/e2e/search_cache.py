@@ -1,4 +1,4 @@
-"""Search cache with fetch-on-miss for eval runs (APPROACH §9 Determinism).
+"""Disk-backed search cache with fetch-on-miss for reproducible eval runs.
 
 Every Tavily response is stored on disk, keyed by the query and the search
 parameters. A stored query is answered from disk; a new one is fetched live and

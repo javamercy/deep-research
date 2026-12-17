@@ -5,12 +5,11 @@ Usage: `uv run python -m evals.writer.build_examples [--runs-dir DIR] [--out FIL
 Writes the file, then lints it. The run files are local only (gitignored), so the
 JSONL is committed and this script documents how it was made.
 
-Composition (writer PLAN §4, owner 2026-12-16): 16 examples.
+Composition (16 examples):
 - **Harvested (10):** each stored run's real writer inputs. 7 dev, 3 test.
 - **Fixtures (6):** two research tasks cut from one stored run, verbatim, with a
-  short brief scoped to them. Each keeps one real case from the Phase 1 trace
-  review that the writer got wrong, so the stress is natural evidence, not text
-  written for the test:
+  short brief scoped to them. Each isolates a real writer failure mode using
+  natural evidence rather than synthetic text:
   - `stale_gap`: one task's "Not Found" list names something another task answers;
   - `conflict`: two findings disagree on the same fact;
   - `scenario`: the findings price a situation the user ruled out;
@@ -81,7 +80,7 @@ class Fixture:
         task_numbers: 1-based positions in the run's `compressed_researches`.
         split: Dataset split; the same as the source run's harvested example.
         stress: Slice name (`stale_gap`, `conflict`, `scenario`, `format`).
-        note: The case, with its trace-review finding, for the audit.
+        note: Description of the failure mode exercised by this fixture.
         research_brief: The brief for the cut.
         anchors: Finding text that must be in the cut.
         reference: What the brief fixes, or `None`.

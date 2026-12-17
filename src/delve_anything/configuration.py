@@ -222,9 +222,9 @@ class Configuration(BaseAppModel):
     default_model: str | None = None
     max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
-    enable_research_review: bool = True
+    enable_research_review: bool = False
     enable_report_review: bool = False
-    max_concurrent_researchers: int = Field(default=5, ge=1)
+    max_concurrent_researchers: int = Field(default=4, ge=1)
     max_concurrent_llm_calls: int = Field(default=DEFAULT_LLM_MAX_CONCURRENCY, ge=1)
     max_concurrent_summarizations: int = Field(
         default=DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY, ge=1

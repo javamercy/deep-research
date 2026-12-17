@@ -1,18 +1,17 @@
-"""Judge prompts of the writer loop (owner 2026-12-16, `docs/evals/writer/PLAN.md` §5).
+"""Judge prompts for the `writer` suite (`write_report` and `review_report`).
 
 One `JudgePrompt` per criterion, read by `evals.judges.collect_judge_prompts`
 (this module is listed in `evals.judges.JUDGE_PROMPT_MODULES`) and frozen in
 `evals/judge_prompts.lock.json`. After any edit: bump the prompt's `version`,
 then run `uv run python -m evals.judges --update-lock`.
 
-The criteria come from the Phase 1 trace review of `write_report` and
-`review_report` (`docs/evals/e2e/trace-summary/FINDINGS-BY-NODE.md` §11-12):
-unsupported claims, conflicting claims and limitation misuse.
+Covers three failure modes of report generation and review: unsupported claims,
+unreconciled conflicting claims, and inaccurate statements about missing
+evidence.
 
-Examples are written from the smoke run `eu-ai-act-gpai`
-(`evals/e2e/runs/smoke-1214/`), which is not in any writer dataset, so no
-dataset example leaks into a prompt. FAIL examples are that report with one
-defect added.
+Few-shot examples are adapted from an out-of-dataset `eu-ai-act-gpai` smoke run
+so no dataset example leaks into a prompt. FAIL examples are that report with
+one defect added.
 """
 
 from __future__ import annotations

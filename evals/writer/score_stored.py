@@ -6,9 +6,9 @@
 `--estimate` reads only the local run files and prints the judge calls and an
 approximate cost; nothing is sent anywhere. Without it, the writer evaluators
 are added to the experiment in LangSmith (`rescore_experiment`): no agent call,
-judge calls only. `claims_supported` and `limitations_accurate` judge every
-cited paragraph and gap statement here (no sample), since this is the check of
-the judges on the 10 stored reports (`docs/evals/writer/PLAN.md` §3).
+judge calls only. `claims_supported` and `limitations_accurate` score every
+cited paragraph and gap statement without sampling, providing full-coverage
+scoring of stored E2E reports.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-# Claude Haiku 5.5 on OpenRouter (BUDGET-PLAN.md): $0.10 / M input, ~$0.0004 output per verdict.
+# Claude Haiku 5.5 on OpenRouter: $0.10 / M input, ~$0.0004 output per verdict.
 INPUT_USD_PER_TOKEN: Final[float] = 0.10 / 1_000_000
 OUTPUT_USD_PER_VERDICT: Final[float] = 0.0004
 _CHARS_PER_TOKEN: Final[int] = 4

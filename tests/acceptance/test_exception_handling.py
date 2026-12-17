@@ -364,7 +364,12 @@ async def test_research_review_timeout_is_disclosed(
     """Research review times out after compression."""
     chat_models.script("research_reviewer", TimeoutError())
 
-    output = await _run(run_config)
+    output = await _run(
+        run_config,
+        build_configuration(
+            allow_clarification=False, max_researcher_tool_calls=1, enable_research_review=True
+        ),
+    )
 
     _assert_partial(output, "bypass_research_review")
     assert "source review" in output["final_report"]

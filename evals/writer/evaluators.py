@@ -1,4 +1,4 @@
-"""Evaluators of the writer loop (owner 2026-12-16, `docs/evals/writer/PLAN.md` §5).
+"""Code and LLM-judge evaluators for the `writer` suite.
 
 Every score reads 1 = good, 0 = bad.
 
@@ -12,19 +12,18 @@ Every score reads 1 = good, 0 = bad.
 Evaluators read a `WriterView` through `view_of(inputs, outputs)`, so the same code
 scores stored E2E runs (`e2e_view`) and the writer suite's runs (`suite_view`). Missing
 artefacts raise `EvaluatorInputError`, so LangSmith records an evaluator error
-instead of a silent 0 (APPROACH §6).
+instead of a silent 0.
 
 `claims_supported` judges every cited paragraph when `sample_size` is `None`
-(the one-off check on the 10 stored reports) and a fixed seeded sample per
-report otherwise (the loop, to fit the budget). A paragraph whose source IDs
-have no finding lines fails without a judge call. `limitations_accurate` does
-the same over the report's gap statements (`gap_statements`). Statements about
-missing evidence belong to `limitations_accurate` only; the paragraph judge
-skips them.
+(full scoring of stored reports) and a fixed seeded sample per report otherwise
+(to keep suite runs fast and affordable). A paragraph whose source IDs have no
+finding lines fails without a judge call. `limitations_accurate` does the same
+over the report's gap statements (`gap_statements`). Statements about missing
+evidence belong to `limitations_accurate` only; the paragraph judge skips them.
 
-Comments list at most `_MAX_LISTED_FAILURES` failures and `extra` stays small:
-LangSmith dropped large `extra` payloads (audit 2026-12-16). Every verdict is
-in the trace of its `judge:<name>` child run.
+Comments list at most `_MAX_LISTED_FAILURES` failures and `extra` stays small
+because LangSmith drops oversized `extra` payloads. Every individual verdict is
+recorded in the trace of its `judge:<name>` child run.
 """
 
 from __future__ import annotations
@@ -68,8 +67,8 @@ type ViewOf = Callable[[Mapping[str, Any], Mapping[str, Any]], WriterView]
 
 LOOP_SAMPLE_SIZE: Final[int] = 15
 GAP_SAMPLE_SIZE: Final[int] = 10
-# `no_conflicting_claims` reads a whole 15-46k-token report in one verdict; at "low"
-# it agreed with the trace review on 6/10 reports (audit 2026-12-16).
+# `no_conflicting_claims` reads a whole 15-46k-token report in one verdict and needs
+# medium reasoning effort for reliable contradiction detection.
 CONFLICT_REASONING_EFFORT: Final[str] = "medium"
 # At "medium" the judge reasoned for ~12k tokens on a 26k-token report: 8,192 left no room for the JSON.
 CONFLICT_MAX_OUTPUT_TOKENS: Final[int] = 16_000
@@ -343,8 +342,7 @@ def _final_report(outputs: Mapping[str, Any]) -> str:
 # Gap statements
 
 # Sentences that say evidence is missing: "was not identified", "no study was found",
-# "the sources do not state", "remains unknown". Matched the 28 gap-statement
-# paragraphs of the 2026-12-16 audit.
+# "the sources do not state", "remains unknown".
 _GAP_STATEMENT: Final[re.Pattern[str]] = re.compile(
     r"""\bnot\s+(?:been\s+)?(?:identified|found|documented|located|confirmed|reported|quantified|published|established|verified|retrieved)\b
     |\bno\b[^.;]{0,100}?\b(?:was|were|is|are|has\s+been|have\s+been)\s+(?:identified|found|located|available|documented|reported|published|retrieved)\b

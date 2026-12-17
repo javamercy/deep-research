@@ -1,6 +1,6 @@
 """Judge plumbing: pinned model, binary verdict, versioned prompts, own concurrency, cost.
 
-Spec: docs/evals/APPROACH.md §2 (judge), §6 (one criterion per judge), §7 (separation).
+Baseline: existing behavior of `evals.judges` (see `docs/evals.md`).
 """
 
 from __future__ import annotations

@@ -1,8 +1,8 @@
 """The writer target: real writer graph on example inputs, with scripted models.
 
-Spec: writer PLAN §2 — the target is `write_report` -> `review_report` on frozen
-inputs; the final report is scored, and the draft is kept before and after review
-so writer faults and reviewer faults can be told apart.
+The target runs `write_report` -> `review_report` on frozen inputs; the final
+report is scored, and the draft is kept before and after review so writer
+faults and reviewer faults can be told apart.
 """
 
 from __future__ import annotations

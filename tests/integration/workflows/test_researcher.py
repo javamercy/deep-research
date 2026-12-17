@@ -117,7 +117,9 @@ async def test_overflow_retries_with_same_compact_prefix_for_review(
     review = chat_models.script("research_reviewer", _build_review())
     graph = build_researcher_graph(None, InMemoryStore())
 
-    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        _build_input(), run_config, context=build_configuration(enable_research_review=True)
+    )
 
     original, retry = compression.received_prompts
     assert "Exact quote" in original[1].text
@@ -167,7 +169,9 @@ async def test_review_timeout_preserves_sections_and_source_map(
     chat_models.script("research_reviewer", TimeoutError())
     graph = build_researcher_graph(None, InMemoryStore())
 
-    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        _build_input(), run_config, context=build_configuration(enable_research_review=True)
+    )
 
     assert output["run_status"] == "partial"
     assert output["verified_sections"][0].findings[0].source_ids == ["3c3fa584"]
@@ -252,7 +256,9 @@ async def test_internal_review_error_reaches_branch_boundary(
     graph = build_researcher_graph(None, InMemoryStore())
 
     with pytest.raises(RuntimeError, match="unexpected"):
-        await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+        await graph.ainvoke(
+            _build_input(), run_config, context=build_configuration(enable_research_review=True)
+        )
 
 
 @pytest.mark.usefixtures("evidence")
@@ -266,7 +272,10 @@ async def test_stream_reports_review_bypass_without_credentials(
     chunks = [
         chunk
         async for chunk in graph.astream(
-            _build_input(), run_config, context=build_configuration(), stream_mode="custom"
+            _build_input(),
+            run_config,
+            context=build_configuration(enable_research_review=True),
+            stream_mode="custom",
         )
     ]
 
@@ -362,7 +371,9 @@ async def test_compression_gaps_and_queries_reach_output(
     chat_models.script("research_reviewer", review)
     graph = build_researcher_graph(None, InMemoryStore())
 
-    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        _build_input(), run_config, context=build_configuration(enable_research_review=True)
+    )
 
     assert output["run_status"] == run_status
     assert output["research_gaps"] == [_PARTIAL_GAP]

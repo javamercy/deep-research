@@ -1,20 +1,20 @@
-"""Run one suite as a LangSmith experiment (APPROACH §7).
+"""Run one suite as a LangSmith experiment.
 
 Usage:
     uv run python -m evals.run <suite> --kind baseline [--split dev] [--ids a b]
         [--reps N] [--concurrency N] [--dry-run]
 
-Before anything runs, three gates must pass:
-1. `dataset lint` on the suite's local file (Gate 1);
+Before anything runs, three checks must pass:
+1. `evals.lint` passes on the suite's local dataset file;
 2. the LangSmith dataset version used (the suite's tag, or latest) matches the
    local file exactly, so what was linted is what runs
    (fix with `evals.tools.dataset_sync`);
 3. the selected examples exist.
 
-There is no pre-run cost estimate and no budget hard stop (owner, 2026-12-16):
-real spend is recorded after the run with `evals.tools.spend`.
+There is no pre-run cost estimate and no budget hard stop: real spend is
+recorded after the run with `evals.tools.spend`.
 
-During the run, the failed-run policy (APPROACH §7) applies automatically:
+During the run, the failed-run policy applies automatically:
 - at most 1 retry per run, only for transient provider errors, logged;
 - row evaluators score failed runs 0 and tag them with error type and whether
   the failure was environmental;

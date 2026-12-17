@@ -1,7 +1,7 @@
 """Reading the writer's report: Sources list, citations, sentence units, website names.
 
-Spec: the format `delve_anything.citations` compiles (`[n]` markers, `## Sources`
-list of `- [n] [title](<url>)`), used by the E2E code evaluators (APPROACH §6).
+Covers the format `delve_anything.citations` compiles (`[n]` markers,
+`## Sources` list of `- [n] [title](<url>)`), used by the E2E code evaluators.
 """
 
 from __future__ import annotations

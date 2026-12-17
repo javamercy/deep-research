@@ -1,6 +1,6 @@
 """Simulated user: hidden persona, pinned Hy4 Flash, fixed reply without a persona, cost kept apart.
 
-Spec: docs/evals/APPROACH.md §2 (simulated user), data-steward brief (persona format).
+Baseline: existing behavior of `evals.simulated_user` (see `docs/evals.md`).
 """
 
 from __future__ import annotations

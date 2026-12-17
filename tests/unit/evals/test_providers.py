@@ -1,6 +1,7 @@
 """Eval routing: every node on one model, OpenRouter fp8 endpoints under a price cap, no fallbacks.
 
-Baseline: APPROACH §9; OpenRouter Provider Selection docs (`quantizations`, `max_price`).
+Baseline: existing behavior of `evals.providers` and OpenRouter Provider
+Selection docs (`quantizations`, `max_price`).
 """
 
 from __future__ import annotations

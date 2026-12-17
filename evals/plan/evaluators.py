@@ -1,4 +1,4 @@
-"""Evaluators for the `plan` suite (create_plan node loop, owner 2026-12-16).
+"""Code and LLM-judge evaluators for the `plan` suite (`create_plan`).
 
 Every score reads 1 = good, 0 = bad.
 
@@ -15,7 +15,7 @@ Every score reads 1 = good, 0 = bad.
 
 Reference outputs (`PlanReference`) are validated before use: a missing or
 malformed reference, or outputs without a plan, raise `EvaluatorInputError`, so
-LangSmith records an evaluator error instead of a silent 0 (APPROACH §6).
+LangSmith records an evaluator error instead of a silent 0.
 
 `dependencies_as_expected` gives no score (`None`) when the example leaves
 `expects_dependency` open: there the prompt allows either shape.

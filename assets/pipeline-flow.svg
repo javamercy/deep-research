@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 730" width="1120" height="730" role="img" aria-labelledby="flow-title flow-desc">
   <title id="flow-title">delve-anything end-to-end pipeline flow</title>
-  <desc id="flow-desc">Detailed LangGraph execution flow for deep_research_graph showing scoping_graph (with the clarification loop and optional recon search), supervisor_graph (with parallel researcher_graph loops writing and checking BaseStore), writer_graph (with report review and deterministic citation formatting against BaseStore), and the finalize_failure early-exit branch for fatal scoping or supervision errors.</desc>
+  <desc id="flow-desc">Detailed LangGraph execution flow for deep_research_graph showing scoping_graph (with the clarification loop and optional recon search), supervisor_graph (with parallel researcher_graph loops writing and checking BaseStore), writer_graph (with optional report review and deterministic citation formatting against BaseStore), and the finalize_failure early-exit branch for fatal scoping or supervision errors.</desc>
   <defs>
     <style>
       .sans { font-family: "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
@@ -176,9 +176,9 @@
 
     <line x1="724" y1="351" x2="758" y2="351" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-light)" />
 
-    <rect x="760" y="328" width="212" height="46" rx="6" fill="#262B36" stroke="#475569" stroke-width="1" />
+    <rect x="760" y="328" width="212" height="46" rx="6" fill="#262B36" stroke="#64748B" stroke-width="1.1" stroke-dasharray="4 3" />
     <text x="866" y="347" text-anchor="middle" class="mono-dark">review_research</text>
-    <text x="866" y="363" text-anchor="middle" class="sans dark-sub">Checks claims against BaseStore</text>
+    <text x="866" y="363" text-anchor="middle" class="sans dark-sub">Optional · off by default</text>
 
     <text x="682" y="404" text-anchor="middle" class="sans" font-size="9.5" fill="#94A3B8">Search cap: max_researcher_tool_calls (≤ per-turn)</text>
   </g>
@@ -220,10 +220,10 @@
     <line x1="192" y1="609" x2="216" y2="609" stroke="#4B5563" stroke-width="1.5" marker-end="url(#arr-dark)" />
 
     <!-- review_report -->
-    <rect x="218" y="572" width="148" height="74" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1.1" />
+    <rect x="218" y="572" width="148" height="74" rx="8" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="1.1" stroke-dasharray="4 3" />
     <text x="292" y="595" text-anchor="middle" class="mono-node">review_report</text>
-    <text x="292" y="613" text-anchor="middle" class="sans node-sub">Audits vs. findings &amp;</text>
-    <text x="292" y="628" text-anchor="middle" class="sans node-sub">patches gaps</text>
+    <text x="292" y="613" text-anchor="middle" class="sans node-sub">Optional · off by default</text>
+    <text x="292" y="628" text-anchor="middle" class="sans node-sub">Audits &amp; patches draft</text>
     <line x1="366" y1="609" x2="390" y2="609" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)" />
 
     <!-- Deterministic Citation Formatter -->

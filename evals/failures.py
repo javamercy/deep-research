@@ -1,10 +1,10 @@
-"""Failed-run policy (APPROACH §7): classification, bounded transient retry, 0-score guard, error rate.
+"""Failed-run policy: classification, bounded transient retry, 0-score guard, and error rate.
 
 Enforces four rules across every experiment run by `evals.run`:
 1. Crashes and timeouts score 0 on every scored metric and are tagged with their
    error type. Plain-number metrics (lower or higher is not "good", e.g. cost)
    get no value, so a failed run never looks best. Evaluators declare which keys
-   are which with `declare_feedback_keys` (APPROACH §6, "every score reads 1 = good").
+   are which with `declare_feedback_keys` (every score reads 1 = good).
 2. At most 1 automatic retry, and only for transient provider errors, logged.
 3. Error rate is reported with every experiment via `error_rate_summary_evaluator`.
 4. Environment failures are tagged separately (`is_environment: True`) but still count.

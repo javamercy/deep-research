@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470" role="img" aria-labelledby="arch-title arch-desc">
   <title id="arch-title">delve-anything pipeline architecture</title>
-  <desc id="arch-desc">High-level three-stage LangGraph architecture: Question enters Scoping (Clarify, Brief, Optional Recon, Task Plan), flows to Supervisor and Parallel Researchers (Tavily Search, Summarize, Compress, Source Review) sharing a Source Store, then to Writing and Citations (Writer, Report Reviewer, deterministic Citation Formatter) producing a Markdown Report.</desc>
+  <desc id="arch-desc">High-level three-stage LangGraph architecture: Question enters Scoping (Clarify, Brief, Optional Recon, Task Plan), flows to Supervisor and Parallel Researchers (Tavily Search, Summarize, Compress, Source Review) sharing a Source Store, then to Writing and Citations (Writer, Optional Report Reviewer, deterministic Citation Formatter) producing a Markdown Report.</desc>
   <defs>
     <style>
       .sans { font-family: "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
@@ -124,9 +124,9 @@
 
     <line x1="532" y1="299" x2="544" y2="299" stroke="#94A3B8" stroke-width="1.3" marker-end="url(#arrow-muted)" />
 
-    <rect x="546" y="280" width="122" height="38" rx="6" fill="#262B36" stroke="#374151" stroke-width="1" />
+    <rect x="546" y="280" width="122" height="38" rx="6" fill="#262B36" stroke="#475569" stroke-width="1" stroke-dasharray="4 3" />
     <text x="607" y="296" text-anchor="middle" class="sans mini-title">4. Source Review</text>
-    <text x="607" y="310" text-anchor="middle" class="sans mini-sub">Audit claims vs. store</text>
+    <text x="607" y="310" text-anchor="middle" class="sans mini-sub">Optional · off by default</text>
   </g>
   <line x1="706" y1="214" x2="730" y2="214" stroke="#4B5563" stroke-width="1.75" marker-end="url(#arrow-dark)" />
 
@@ -141,9 +141,9 @@
 
     <line x1="838" y1="160" x2="838" y2="177" stroke="#9CA3AF" stroke-width="1.4" marker-end="url(#arrow-muted)" />
 
-    <rect x="748" y="179" width="180" height="52" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1" />
+    <rect x="748" y="179" width="180" height="52" rx="8" fill="#FFFFFF" stroke="#D5DAE2" stroke-width="1" stroke-dasharray="4 3" />
     <text x="838" y="201" text-anchor="middle" class="sans card-title">Report Reviewer</text>
-    <text x="838" y="218" text-anchor="middle" class="sans card-sub">Audits draft &amp; patches gaps</text>
+    <text x="838" y="218" text-anchor="middle" class="sans card-sub">Optional · off by default</text>
 
     <line x1="838" y1="231" x2="838" y2="248" stroke="#059669" stroke-width="1.5" marker-end="url(#arrow-green)" />
 

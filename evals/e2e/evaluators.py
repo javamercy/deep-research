@@ -1,9 +1,9 @@
-"""E2E code evaluators (APPROACH §6, owner 2026-12-16). No judges: those wait for trace analysis.
+"""Deterministic code evaluators for end-to-end runs.
 
 Every score reads 1 = good, 0 = bad. Amounts where neither direction is "good"
-yet (cost, time, shares, counts) are plain-number measurements until limits are
-set from the collection run. Keys are declared with `evals.failures.declare_feedback_keys`
-so a failed run gets 0 on scores and no value on measurements.
+yet (cost, time, shares, counts) are plain-number measurements. Keys are declared
+with `evals.failures.declare_feedback_keys` so a failed run gets 0 on scores and
+no value on measurements.
 
 | Evaluator | Scores | Measurements |
 | --- | --- | --- |
@@ -13,9 +13,9 @@ so a failed run gets 0 on scores and no value on measurements.
 | `run_health` (also on failed runs) | `run_completed` | `agent_cost_usd`, `elapsed_s`, `repeated_searches` |
 | `clarification_decision` | `clarification_decision` | — |
 
-Evaluators read the compact outputs; `citation_integrity`, `run_health` and
-`clarification_decision` also read the full run file (`load_run`). Missing inputs raise, so LangSmith records
-an evaluator error instead of a silent 0 (APPROACH §6, "fail loudly").
+Evaluators read the compact outputs; `citation_integrity`, `run_health`, and
+`clarification_decision` also read the full run file (`load_run`). Missing inputs
+raise so LangSmith records an evaluator error instead of a silent 0.
 
 Source dates are not checked: Tavily returns no publish date for general
 searches, so "sources dated after `as_of`" cannot be measured from stored data.

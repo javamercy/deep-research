@@ -1,4 +1,4 @@
-"""Judge prompts of the `plan` suite (create_plan node loop, owner 2026-12-16).
+"""Judge prompts for the `plan` suite (`create_plan`).
 
 One `JudgePrompt` per criterion, defined at the top level of this module.
 `evals.judges.collect_judge_prompts` reads this module (it is listed in
@@ -14,13 +14,13 @@ shared `<data_boundaries>` section, and `--check` fails when a section is missin
 (`evals.judges.REQUIRED_SECTIONS`). Prompt text is written as full lines, not
 wrapped: it can be as long as it needs to be.
 
-Rules (APPROACH §6): one criterion per prompt, only the context it needs, PASS
+Design conventions: one criterion per prompt, only the context it needs, PASS
 and FAIL examples written from real outputs, and every filled-in field wrapped
 in an XML-style tag.
 
-The examples come from the plan of the smoke run `eu-ai-act-gpai`
-(`evals/e2e/runs/smoke-1214/`), which is not in the plan dataset, so no dataset
-example leaks into a prompt. FAIL examples are that plan with one defect added.
+The few-shot examples are adapted from an out-of-dataset `eu-ai-act-gpai` smoke
+run so no dataset example leaks into a prompt. FAIL examples are that plan with
+one defect added.
 """
 
 from __future__ import annotations

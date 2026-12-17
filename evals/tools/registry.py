@@ -1,4 +1,4 @@
-"""Experiment registry rows from exports, written to `docs/evals/e2e/EXPERIMENTS.md` (APPROACH §7).
+"""Format and append experiment registry rows from local exports.
 
 Usage:
     uv run python -m evals.tools.registry <experiment>... [--verdict TEXT] [--write] [--dry-run]
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-EXPERIMENTS_REGISTRY: Final[Path] = REPO_ROOT / "docs" / "evals" / "e2e" / "EXPERIMENTS.md"
+EXPERIMENTS_REGISTRY: Final[Path] = REPO_ROOT / "evals" / "EXPERIMENTS.md"
 _SHORT_SHA_LENGTH: Final[int] = 7
 _EMPTY_CELL: Final[str] = "—"
 _DEFAULT_VERDICT: Final[str] = "pending"
@@ -77,7 +77,7 @@ def registry_row(
     *,
     verdict: str = _DEFAULT_VERDICT,
 ) -> dict[str, str]:
-    """Build one `EXPERIMENTS.md` row from an export; gaps are recorded in `check`."""
+    """Build one experiment registry row from an export; gaps are recorded in `check`."""
     experiment = export.header["experiment"]
     name = str(experiment["name"])
     metadata: Mapping[str, Any] = experiment.get("metadata") or {}
@@ -145,14 +145,16 @@ def main(
     registry_path: Path = EXPERIMENTS_REGISTRY,
 ) -> int:
     """CLI entry point."""
-    parser = base_parser("Format or append EXPERIMENTS.md registry rows from exports.")
+    parser = base_parser("Format or append experiment registry rows from exports.")
     parser.add_argument("experiments", nargs="+", help="Experiment names (already exported).")
     parser.add_argument(
         "--verdict",
         default=_DEFAULT_VERDICT,
         help=f"Verdict text for the row (default: {_DEFAULT_VERDICT!r}).",
     )
-    parser.add_argument("--write", action="store_true", help="Append new rows to EXPERIMENTS.md.")
+    parser.add_argument(
+        "--write", action="store_true", help="Append new rows to the experiment registry."
+    )
     args = parser.parse_args(argv)
 
     check = Completeness()

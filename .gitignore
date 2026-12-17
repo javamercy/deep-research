@@ -9,21 +9,17 @@ wheels/
 # Virtual environments
 .venv
 
-.idea/
-.DS_Store
 .env
 
 .langgraph_api/
-/assets/promo
-
-# E2E eval run files (stored agent outputs; kept local, see docs/evals)
-/evals/e2e/runs/
-
 .vscode/
+.idea/
+.DS_Store
 
-# E2E search cache (stored Tavily responses; kept local)
+# Generated eval artefacts (runs, search cache, exports, digests, judge cache)
+/evals/e2e/runs/
 /evals/e2e/search_cache/
-
-# LangSmith experiment exports (kept local for now)
 /evals/exports/
+/evals/digests/
 /tests/evals/.judge_cache/
+

@@ -1,6 +1,6 @@
 """dataset_sync CLI: plan shown first, --diff and --dry-run never write, pull writes JSONL.
 
-Baseline: langsmith-engineer §2 (dataset_sync) and §3 (--dry-run, deterministic output).
+Baseline: existing behavior of `evals.tools.dataset_sync` (`--diff`, `--dry-run`, deterministic output).
 """
 
 from __future__ import annotations

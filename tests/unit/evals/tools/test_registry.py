@@ -1,6 +1,6 @@
 """registry: one EXPERIMENTS.md row per exported experiment, idempotent append, error rate shown.
 
-Spec: docs/evals/APPROACH.md §7 (experiment registry, error rate, environment errors).
+Baseline: existing behavior of `evals.tools.registry` (experiment registry, error rate, environment errors).
 """
 
 from __future__ import annotations

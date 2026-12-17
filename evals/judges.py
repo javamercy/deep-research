@@ -1,8 +1,7 @@
-"""LLM judge plumbing (APPROACH §2, §6, §7): one frozen, versioned, pinned judge.
+"""LLM judge plumbing: one frozen, versioned, pinned judge.
 
 - Model: Claude Haiku 5.5 on OpenRouter, pinned to the Anthropic endpoint with
-  fallbacks off (owner choice 2026-12-15; runner-up GLM 5.3 Flash on Hyperbolic
-  bf16 if calibration fails). Low reasoning effort keeps verdicts short.
+  fallbacks off. Low reasoning effort keeps verdicts short.
 - Verdict: binary `pass` / `fail` with a quoted piece of evidence and a short
   reason, written before the verdict.
 - Prompts: a `JudgePrompt` has a name (its feedback key), a version number and a
@@ -18,8 +17,8 @@
   (retries included), kept apart from agent cost and written to feedback
   `extra["judge_cost_usd"]` so `evals.tools.spend` can total it.
 
-A judge that fails (after its retries) raises: LangSmith records an evaluator
-error, which is never counted as a 0 (APPROACH §7).
+A judge that fails (after its retries) raises so LangSmith records an evaluator
+error rather than counting the failure as a 0.
 
 Usage:
     uv run python -m evals.judges --check        # prompts have every section and match the lock

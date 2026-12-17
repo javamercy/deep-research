@@ -1,8 +1,8 @@
 """Shared contract for the LangSmith tools: CLI flags, env loading, versioned output.
 
-Every tool follows the same rules (langsmith-engineer §3): print counts against
-the source, never hide missing data, exit non-zero on gaps unless
-`--allow-partial`, write deterministic output, and support `--dry-run`.
+Every tool prints counts against the source, reports missing data explicitly,
+exits non-zero on gaps unless `--allow-partial` is set, writes deterministic
+output, and supports `--dry-run`.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 EXPORTS_DIR: Final[Path] = REPO_ROOT / "evals" / "exports"
-DIGESTS_DIR: Final[Path] = REPO_ROOT / "docs" / "evals" / "e2e" / "digests"
+DIGESTS_DIR: Final[Path] = REPO_ROOT / "evals" / "digests"
 
 # Keys that change on every run and are ignored when deciding whether output changed.
 VOLATILE_HEADER_KEYS: Final[frozenset[str]] = frozenset({"exported_at"})

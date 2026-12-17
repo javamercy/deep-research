@@ -67,20 +67,20 @@ All numeric limits below must be positive integers (`>= 1`).
 | --- | --- | --- |
 | `default_model` | `null` | One `provider:model` applied with clean provider defaults to any omitted `*_llm_config` role |
 | `allow_clarification` | `true` | Allow scoping to pause and ask a clarifying question before research starts |
-| `enable_research_review` | `true` | Audit each researcher's compressed findings against its sources with the `research_reviewer` model; when off, findings pass through unreviewed |
-| `enable_report_review` | `false` | Audit the draft report against the findings with the `report_reviewer` model; when off (the default), the draft is only cleaned and its citations numbered |
+| `enable_research_review` | `false` | Audit each researcher's compressed findings against its sources using `research_reviewer_llm_config`; when off (the default), skips that LLM review pass cleanly without logging a recovery event or marking the run `partial` |
+| `enable_report_review` | `false` | Audit the draft report against the findings using `report_reviewer_llm_config`; when off (the default), skips that LLM review pass cleanly (the draft is cleaned and its citations numbered, with no recovery event or `partial` status) |
 | `max_supervisor_iterations` | `5` | Maximum rounds of supervisor delegation |
-| `max_concurrent_researchers` | `5` | Maximum parallel researchers dispatched per round |
+| `max_concurrent_researchers` | `4` | Maximum parallel researchers dispatched per round |
 | `max_researcher_tool_calls` | `5` | Maximum tool calls allowed per researcher |
 | `max_researcher_tool_calls_per_turn` | `2` | Maximum tool calls a researcher can execute in a single turn |
 | `max_added_plan_tasks` | `1` | Maximum new tasks the supervisor can add to the original plan |
 | `max_content_length` | `20000` | Character limit for raw webpage content sent to summarization |
 | `max_structured_output_retries` | `3` | Total attempts for model calls that must return structured output |
 | `circuit_breaker_failure_threshold` | `3` | Consecutive exhausted transient failures before a session circuit breaker skips a provider or Tavily |
-| `max_concurrent_llm_calls` | `10` | Maximum simultaneous LLM calls per run across all roles |
+| `max_concurrent_llm_calls` | `12` | Maximum simultaneous LLM calls per run across all roles |
 | `max_concurrent_summarizations` | `10` | Maximum simultaneous webpage summarization LLM calls per run |
 | `max_concurrent_tavily_calls` | `5` | Maximum simultaneous Tavily search calls per run |
-| `as_of` | `null` (today) | Effective prompt date as `YYYY-MM-DD`; resolved once to today's local date at run start when `null` |
+| `as_of` | `null` (today) | Effective prompt date as `YYYY-MM-DD`; resolved once to today's local date at run start when `null` and pinned across all date-aware prompts, including webpage summarization |
 
 There are also 11 `*_llm_config` fields, one for each model role (including `model`, `reasoning_effort`, `max_output_tokens`, `temperature`, `timeout_seconds`, `max_retries`, `fallback_models`, `provider_kwargs`, and `structured_output_kwargs`). See [Models](models.md).
 
@@ -101,7 +101,7 @@ Three process-wide ceilings can only be set through environment variables. Each 
 
 | Variable | Default | Paired per-run setting |
 | --- | --- | --- |
-| `DELVE_ANYTHING_LLM_MAX_CONCURRENCY` | `10` | `max_concurrent_llm_calls` |
+| `DELVE_ANYTHING_LLM_MAX_CONCURRENCY` | `12` | `max_concurrent_llm_calls` |
 | `DELVE_ANYTHING_LLM_SUMMARIZATION_MAX_CONCURRENCY` | `10` | `max_concurrent_summarizations` |
 | `DELVE_ANYTHING_TAVILY_MAX_CONCURRENCY` | `5` | `max_concurrent_tavily_calls` |
 
@@ -111,17 +111,17 @@ If you hit provider or Tavily rate limits, lower these values.
 
 ## Controlling cost and time
 
-Each research search returns up to five pages, and each uncached page triggers a summarization call. With the defaults (`5 × 5 × 5`), the hard ceiling is 125 research searches, though the plan and supervisor normally finish well before that limit.
+Each research search returns up to five pages, and each uncached page triggers a summarization call. With the defaults (`5 × 4 × 5`), the hard ceiling is 100 research searches, though the plan and supervisor normally finish well before that limit.
 
 Rather than relying on one fixed preset, tune individual parameters based on the behavior you want:
 
 - **`max_supervisor_iterations` (default `5`):** Caps how many delegation rounds the supervisor can run before handing off to the writer, and guides how the supervisor paces convergence.
   - *Lowering it* shortens runtime and caps total spend, but leaves fewer rounds for follow-up questions or multi-step task dependencies. If a plan has a chain of dependent tasks deeper than this cap, downstream tasks will not get a turn before writing starts.
   - *Raising it* gives the supervisor more rounds to execute deep dependency chains, handle deferred tasks, or add follow-up tasks when gaps emerge. Adding new tasks is always disabled on the final iteration.
-- **`max_concurrent_researchers` (default `5`):** Caps how many dependency-ready tasks run in parallel within a single supervisor round. If the supervisor delegates more tasks than this cap in one turn, excess calls are deferred to the next round rather than dropped.
+- **`max_concurrent_researchers` (default `4`):** Caps how many dependency-ready tasks run in parallel within a single supervisor round. If the supervisor delegates more tasks than this cap in one turn, excess calls are deferred to the next round rather than dropped.
   - *Lowering it* reduces peak bursts of Tavily searches and summarization LLM calls (helpful when hitting rate limits), but pushes independent tasks into later rounds, which increases total rounds needed and can interact with `max_supervisor_iterations`.
   - *Raising it* finishes wide plans with many independent tasks in fewer rounds and lower wall-clock latency, at the cost of higher peak concurrency (still bounded by `max_concurrent_tavily_calls`, `max_concurrent_summarizations`, and `max_concurrent_llm_calls`).
-- **`max_researcher_tool_calls` (default `5`):** Caps total `tavily_search` calls per researcher task before the researcher routes to compression and source review.
+- **`max_researcher_tool_calls` (default `5`):** Caps total `tavily_search` calls per researcher task before the researcher routes to compression (and source review when `enable_research_review` is enabled).
   - *Lowering it* directly cuts Tavily usage, page summarizations, and per-task latency, but gives each researcher fewer chances to refine queries, verify edge cases, or recover from weak initial results.
   - *Raising it* allows deeper, multi-step investigation on hard or narrow tasks, at the cost of more searches, summarizations, and longer researcher context.
 - **`max_researcher_tool_calls_per_turn` (default `2`):** Caps how many searches a researcher can execute in a single turn (bounded by remaining `max_researcher_tool_calls`).
@@ -133,6 +133,10 @@ Rather than relying on one fixed preset, tune individual parameters based on the
 - **`max_content_length` (default `20000`):** Caps how many characters of each retrieved webpage are sent to the summarization model.
   - *Lowering it* reduces summarization input tokens and helps avoid context-limit errors on smaller-context models, at the risk of truncating long articles or technical docs.
   - *Raising it* preserves more of each long page for summarization, increasing input token usage per page.
+- **`enable_research_review` (default `false`):** Controls whether each researcher audits its compressed findings against its sources before reporting back.
+  - *Turning it on* adds a per-researcher LLM audit call over its sources to catch unsupported claims or citation issues, increasing latency and token spend.
+- **`enable_report_review` (default `false`):** Controls whether an LLM reviewer audits the drafted report against all collected evidence before final citation cleanup.
+  - *Turning it on* adds a full-evidence review pass over the draft to catch gaps or unsupported statements, increasing latency and writer-stage token spend.
 
 You can also lower cost significantly by assigning a fast, inexpensive model to `summarization_llm_config` while reserving stronger models for planning, supervision, and writing. See [Where to spend](models.md#where-to-spend).
 

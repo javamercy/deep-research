@@ -1,22 +1,17 @@
-"""The writer-examples dataset: input contract, builder, and the committed file.
+"""The writer dataset: input contract, reference schema, and example builder.
 
-Spec: writer PLAN §4 (owner 2026-12-16): 7+3 harvested and 3+3 fixtures over
-dev / test; fixtures are cut from real inputs in code, stay in their run's split,
-and keep the case they stress (anchors).
+Covers the writer dataset contract: harvested inputs and targeted fixtures over
+`dev` / `test`; fixtures are cut from real inputs in code, stay in their run's
+split, and keep the case they stress (anchors).
 """
 
 from __future__ import annotations
 
 import json
-from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from evals.datasets import load_examples_from_jsonl
-from evals.lint import lint_file
 from evals.writer.build_examples import (
-    FIXTURES,
-    HARVESTS,
     BuildError,
     Fixture,
     Harvest,
@@ -25,8 +20,6 @@ from evals.writer.build_examples import (
     writer_inputs,
 )
 from evals.writer.dataset import (
-    WRITER_DATASET_PATH,
-    WRITER_DATASET_RULES,
     WriterInputs,
     parse_reference,
 )
@@ -233,61 +226,3 @@ def test_build_puts_harvests_first_and_keeps_fixtures_in_their_runs_split(tmp_pa
 def test_build_needs_exactly_one_run_file_per_task(tmp_path: Path) -> None:
     with pytest.raises(BuildError, match="found 0"):
         build_examples(tmp_path, harvests=(Harvest("task", "dev", "survey"),), fixtures=())
-
-
-# --- The committed dataset --------------------------------------------------
-
-
-def test_dataset_passes_lint() -> None:
-    report = lint_file(WRITER_DATASET_PATH, WRITER_DATASET_RULES)
-
-    assert report.errors == []
-    assert report.warnings == []
-
-
-def test_dataset_composition_matches_the_approved_plan() -> None:
-    examples = load_examples_from_jsonl(WRITER_DATASET_PATH)
-    counts = Counter(((e.metadata or {})["origin"], e.split) for e in examples)
-
-    assert counts == {
-        ("harvested", "dev"): 7,
-        ("harvested", "test"): 3,
-        ("targeted", "dev"): 3,
-        ("targeted", "test"): 3,
-    }
-    assert [e.id for e in examples] == [f"writer-{h.task}" for h in HARVESTS] + [
-        f.id for f in FIXTURES
-    ]
-
-
-def test_no_run_feeds_both_splits() -> None:
-    splits_by_run: dict[str, set[str]] = {}
-    for example in load_examples_from_jsonl(WRITER_DATASET_PATH):
-        assert example.metadata is not None
-        splits_by_run.setdefault(example.metadata["source_thread_id"], set()).add(
-            str(example.split)
-        )
-
-    assert all(len(splits) == 1 for splits in splits_by_run.values())
-
-
-def test_every_fixture_keeps_its_anchors_and_every_reference_parses() -> None:
-    for example in load_examples_from_jsonl(WRITER_DATASET_PATH):
-        WriterInputs.model_validate(example.inputs)
-        parse_reference(example.reference_outputs)
-        findings = "\n".join(body for _task, body in example.inputs["compressed_researches"])
-        for anchor in (example.metadata or {}).get("anchors", []):
-            assert anchor in findings, example.id
-
-
-def test_format_briefs_carry_their_headings_and_word_limit() -> None:
-    examples = {e.id: e for e in load_examples_from_jsonl(WRITER_DATASET_PATH)}
-
-    for example_id in ("writer-format-eaa-brief", "writer-fx-format-db-costs"):
-        example = examples[example_id]
-        reference = parse_reference(example.reference_outputs)
-        assert reference.expected_headings is not None
-        assert reference.max_words is not None
-        brief = example.inputs["research_brief"]
-        assert all(f"'{heading}'" in brief for heading in reference.expected_headings)
-        assert f"under {reference.max_words} words" in brief

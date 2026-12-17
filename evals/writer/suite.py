@@ -1,17 +1,8 @@
-"""The `writer` suite: `write_report` -> `review_report` on frozen inputs (APPROACH §4C).
+"""The `writer` suite: `write_report` -> `review_report` on frozen inputs.
 
-Dataset: `evals/writer/examples.jsonl`, 10 inputs harvested from `e2e-baseline-v1`
-plus 6 fixtures cut from them, split dev / test (`evals.writer.dataset`).
-
-Evaluators (`docs/evals/writer/PLAN.md` §5, judges v2 after the step-2 audit):
-- code: `citation_integrity`, `uncited_number_share` (measurement),
-  `headings_as_requested` and `length_in_range` (only where the brief sets them),
-  `no_duplicate_sources`;
-- judges: `claims_supported` (seeded sample of 15 cited paragraphs),
-  `no_conflicting_claims` (its own judge at medium effort),
-  `limitations_accurate` (seeded sample of 10 gap statements).
-
-Two repetitions per example (budget plan, owner 2026-12-16).
+Reads a local `evals/writer/examples.jsonl` dataset split into `dev` and `test`
+(`evals.writer.dataset`). Combines deterministic code checks with sampled LLM
+judges (`evals.writer.evaluators`) and runs two repetitions per example.
 """
 
 from __future__ import annotations

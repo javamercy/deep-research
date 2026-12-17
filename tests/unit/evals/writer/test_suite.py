@@ -1,8 +1,8 @@
-"""The writer suite: registered, linted dataset, approved evaluators and judges.
+"""The writer suite: registered, linted dataset, evaluators and judges.
 
-Spec: writer PLAN §5-6 (owner 2026-12-16) and the v2 judges (audit §9): 2
-repetitions, code checks plus three judges, paragraph sample 15, gap sample 10,
-conflicts on their own medium-effort judge.
+Covers the `writer` suite contract: 2 repetitions, code checks plus three
+judges, paragraph sample 15, gap sample 10, and conflicts on their own
+medium-effort judge.
 """
 
 from __future__ import annotations

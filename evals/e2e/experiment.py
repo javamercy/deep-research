@@ -6,7 +6,7 @@ file's path. Evaluators read the compact outputs directly and call `load_run`
 when they need intermediate artefacts (brief, plan, research notes, ...).
 
 An evaluator change never re-runs the agent: `rescore_experiment` adds new
-scores to an existing experiment from its stored outputs (APPROACH §2).
+scores to an existing experiment from its stored outputs.
 
 Dataset example inputs: `{"task_id": str, "question": str, "as_of": "YYYY-MM-DD"}`,
 plus an optional `persona` for clarify tasks (`evals.simulated_user.Persona`).
@@ -70,7 +70,7 @@ def compact_outputs(run: Mapping[str, Any], *, run_file: str) -> dict[str, Any]:
         "as_of": run.get("as_of"),
         "clarification_turns": run.get("clarification_turns") or [],
         "simulated_user": run.get("simulated_user"),
-        # Kept apart from agent cost (APPROACH §7); `None` = unknown.
+        # Kept apart from agent cost; `None` = unknown.
         "sim_user_cost_usd": (run.get("simulated_user") or {}).get("cost_usd", 0.0),
         "elapsed_s": run.get("elapsed_s"),
         "total_cost_usd": (

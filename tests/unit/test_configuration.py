@@ -247,21 +247,23 @@ def test_prompt_date_is_rendered_without_platform_specific_directives(
     assert format_prompt_date(as_of) == expected
 
 
-def test_research_review_is_on_and_report_review_off_by_default() -> None:
-    configuration = Configuration()
-
-    assert configuration.enable_research_review is True
-    assert configuration.enable_report_review is False
-
-
-def test_env_can_switch_research_review_off_and_report_review_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_RESEARCH_REVIEW", "false")
-    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_REPORT_REVIEW", "1")
+def test_reviewers_are_off_by_default() -> None:
     configuration = Configuration()
 
     assert configuration.enable_research_review is False
+    assert configuration.enable_report_review is False
+    assert configuration.max_concurrent_researchers == 4
+    assert configuration.max_concurrent_llm_calls == 12
+
+
+def test_env_can_switch_reviewers_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_RESEARCH_REVIEW", "true")
+    monkeypatch.setenv("DELVE_ANYTHING_ENABLE_REPORT_REVIEW", "1")
+    configuration = Configuration()
+
+    assert configuration.enable_research_review is True
     assert configuration.enable_report_review is True
 
 

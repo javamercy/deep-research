@@ -41,7 +41,7 @@ Clarifies vague prompts up front, runs quick background recon when needed, and b
 <td valign="top" width="50%">
 
 **Parallel researchers that adapt**<br>
-Multiple agents search the web at once while a supervisor reviews verified findings and spins up follow-up tasks whenever gaps appear.
+Multiple agents search the web at once while a supervisor reviews verified findings and dispatches capped, targeted follow-ups for central unresolved gaps.
 
 </td>
 <td valign="top" width="50%">
@@ -120,7 +120,7 @@ delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o
 
 ### Terminal session
 
-Captured on the default OpenRouter model with lighter `2 × 2 × 2` budget limits (`max_supervisor_iterations`, `max_concurrent_researchers`, `max_researcher_tool_calls`):
+Captured in `v0.1.0` (`openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, report review enabled) with lighter `2 × 2 × 2` budget limits (`max_supervisor_iterations`, `max_concurrent_researchers`, `max_researcher_tool_calls`):
 
 ```text
 $ delve-anything run "Compare Rust and Go for my next backend service" -o rust-vs-go.md
@@ -168,7 +168,7 @@ Saved report: rust-vs-go.md
 
 ### Sample reports
 
-Generated with the default OpenRouter configuration (`openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, limits `5 × 5 × 5`, December 2026). Costs are OpenRouter-reported LLM spend and exclude Tavily search usage.
+Generated in `v0.1.0` with `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, report review enabled, and limits `5 × 5 × 5` (December 2026). Costs are OpenRouter-reported LLM spend and exclude Tavily search usage.
 
 | Topic | Domain | Sources | Runtime | Tokens / LLM Cost | Report |
 | --- | --- | --- | --- | --- | --- |
@@ -225,7 +225,7 @@ A deep research run issues multiple LLM calls and web searches, so latency and c
 You can tune the trade-off between thoroughness, speed, and cost in `./delve-anything.json`, `~/.config/delve-anything/config.json`, `DELVE_ANYTHING_*` environment variables, or LangGraph Studio's configuration panel:
 
 - **`max_supervisor_iterations` (default `5`):** Limits how many delegation rounds the supervisor can run. Lower values finish sooner with fewer follow-up waves, while higher values allow deeper dependency chains and gap-filling rounds.
-- **`max_concurrent_researchers` (default `5`):** Limits how many independent tasks run in parallel per round. Lower values reduce burst API load and spread work across more rounds; higher values complete wide plans in fewer rounds.
+- **`max_concurrent_researchers` (default `4`):** Limits how many independent tasks run in parallel per round. Lower values reduce burst API load and spread work across more rounds; higher values complete wide plans in fewer rounds.
 - **`max_researcher_tool_calls` (default `5`):** Limits how many web searches each researcher can run per task. Since each search can return up to 5 pages for summarization, lowering this directly reduces search and summarization spend at the cost of shallower investigation.
 
 See [Controlling cost and time](docs/configuration.md#controlling-cost-and-time) for how every budget and concurrency setting affects run behavior, and [Where to spend](docs/models.md#where-to-spend) for per-role model choices.
@@ -237,7 +237,7 @@ Every run executes three LangGraph stages: **scoping**, **research**, and **writ
 ![delve-anything pipeline architecture: scoping, supervisor-led parallel research, and writing with code-verified citations](assets/pipeline-architecture.svg)
 
 1. **Scope & plan:** Evaluates whether clarification is needed, distills a structured research brief, optionally runs up to 3 quick reconnaissance searches, and generates a dependency-aware task plan.
-2. **Parallel research:** A supervisor dispatches ready tasks to parallel researchers. Each researcher queries Tavily, summarizes pages under deduplicated source IDs, compresses findings, and runs a source-checking review pass before returning results to the supervisor.
+2. **Parallel research:** A supervisor dispatches ready tasks to parallel researchers. Each researcher queries Tavily, summarizes pages under deduplicated source IDs, compresses findings, and can optionally run a source-checking review pass (`enable_research_review`, off by default) before returning results to the supervisor.
 3. **Write & verify citations:** A writer synthesizes all verified findings, and deterministic code drops unknown source IDs, numbers remaining citations, and appends the source list. An optional reviewer (`enable_report_review`, off by default) can patch gaps or unsupported statements against the evidence first.
 
 Every run finishes with an explicit status: `completed`, `partial` (delivered with a **Limitations and recovery** header explaining what degraded), or `failed` (no report written; actionable error on `stderr`).
@@ -267,6 +267,7 @@ Any selected model must support tool calling and structured output. See [Models]
 | [Command line](docs/cli.md) | Subcommands (`run`, `config`, `doctor`), flags, stream behavior, and exit codes |
 | [Configuration](docs/configuration.md) | Precedence rules, JSON config, `.env` files, concurrency, cost control, and LangSmith tracing |
 | [Models](docs/models.md) | Provider setup, the 11 model roles, role options, and fallback chains |
+| [Evaluations](docs/evals.md) | Eval workflow, suites (`e2e`, `plan`, `writer`), creating datasets, judges, and best practices |
 | [Troubleshooting](docs/troubleshooting.md) | Common setup, runtime, output, and Windows issues |
 | [Contributing](CONTRIBUTING.md) | Dev setup, offline tests, linting/type-checking, LangGraph Studio, and evals |
 | [Changelog](CHANGELOG.md) | Version history and release notes |
@@ -295,7 +296,7 @@ uv sync
 uv run python scripts/check.py   # format, lint (ruff), type-check (pyrefly), and offline tests (pytest)
 ```
 
-See [Run in LangGraph Studio](#run-in-langgraph-studio) to step through the graphs locally, and [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor workflow.
+See [Run in LangGraph Studio](#run-in-langgraph-studio) to step through the graphs locally, [Evaluations](docs/evals.md) for the LangSmith evaluation suites, dataset workflow, and best practices, and [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor workflow.
 
 ## Acknowledgments
 

@@ -1,7 +1,7 @@
 """The ruler harness itself: a worked example that is ready, and broken rulers it must block.
 
-The example evaluator (`citation_integrity`) is a demo for the harness, not an
-agreed E2E evaluator; the evaluator set is decided with the owner (APPROACH §6).
+The example evaluator (`citation_integrity`) is a self-contained demo for the
+harness, independent of the production E2E evaluators.
 """
 
 from __future__ import annotations
