@@ -232,7 +232,7 @@ class Configuration(BaseAppModel):
     max_concurrent_tavily_calls: int = Field(default=DEFAULT_TAVILY_MAX_CONCURRENCY, ge=1)
     max_supervisor_iterations: int = Field(default=5, ge=1)
     max_added_plan_tasks: int = Field(default=1, ge=1)
-    max_researcher_tool_calls: int = Field(default=5, ge=1)
+    max_researcher_tool_calls: int = Field(default=6, ge=1)
     max_researcher_tool_calls_per_turn: int = Field(default=2, ge=1)
     max_content_length: int = Field(default=20_000, ge=1)
     circuit_breaker_failure_threshold: int = Field(default=3, ge=1)
@@ -273,7 +273,7 @@ class Configuration(BaseAppModel):
         default_factory=partial(
             _build_default_llm_config,
             reasoning_effort="low",
-            max_output_tokens=16_000,
+            max_output_tokens=32_000,
         )
     )
     summarization_llm_config: LLMModelConfig = Field(
@@ -288,7 +288,7 @@ class Configuration(BaseAppModel):
         default_factory=partial(
             _build_default_llm_config,
             reasoning_effort="low",
-            max_output_tokens=32_000,
+            max_output_tokens=64_000,
             is_structured=True,
         )
     )

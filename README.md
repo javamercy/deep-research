@@ -1,24 +1,23 @@
 <div align="center">
 
+<img src="assets/logo.png" alt="delve-anything logo" width="112" height="112">
+
 # delve-anything
 
 [![CI](https://github.com/javamercy/delve-anything/actions/workflows/ci.yml/badge.svg)](https://github.com/javamercy/delve-anything/actions/workflows/ci.yml)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776ab)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)](CHANGELOG.md)
+[![Status: Beta](https://img.shields.io/badge/status-beta-blue)](CHANGELOG.md)
 
-**One question in. A _COMPREHENSIVE_ source-verified research _REPORT_ out.**
+**PhD-grade research reports from one prompt. Pennies, not subscriptions.**
 
-`delve-anything` turns a single prompt into a parallel web investigation. It clarifies what matters, maps out a research plan, sends specialist agents to hunt and fact-check live sources, and compiles one comprehensive Markdown report where every numbered citation is verified. Bring any model provider and run it from your terminal or visually in [LangGraph Studio](#run-in-langgraph-studio).
+`delve-anything` is an open-source multi-agent researcher built on LangGraph. Give it a complex question and it plans the investigation, sends parallel agents to gather and compress live web evidence, and writes a cited Markdown report (10K–30K words) with deterministic citation verification, for roughly \$0.15–\$0.35 in default model spend. Plug in OpenRouter, OpenAI, Anthropic, Gemini, or Ollama, and run from the terminal or [LangGraph Studio](#run-in-langgraph-studio).
 
 [Quick Start](#quick-start) · [Examples](#examples--sample-reports) · [Usage](#usage) · [How It Works](#how-it-works) · [Models](#models--providers) · [Documentation](#documentation)
 
 <img src="assets/readme-loop.webp" alt="A question becomes a clarified plan, parallel researchers search and check their findings, and one report comes out with numbered sources" width="100%">
 
 </div>
-
-> [!NOTE]
-> **Alpha release (`v0.1.0`).** Configuration schema, CLI flags, and report formatting may change between minor releases.
 
 ## Why `delve-anything`?
 
@@ -27,7 +26,7 @@
 <td valign="top" width="50%">
 
 **Citations you can trust**<br>
-Every claim is checked against retrieved pages, and code—not the LLM—numbers the final references, automatically dropping any ungrounded citation.
+Every claim is checked against retrieved pages, and code (not the LLM) numbers the final references, automatically dropping any ungrounded citation.
 
 </td>
 <td valign="top" width="50%">
@@ -83,7 +82,7 @@ Install globally as a `uv` tool:
 uv tool install git+https://github.com/javamercy/delve-anything
 ```
 
-To pin a specific release tag, append `@v0.1.0` to the URL.
+To pin a specific release tag, append `@v0.2.0` to the URL.
 
 Or run once without installing:
 
@@ -120,61 +119,88 @@ delve-anything run "Compare masked diffusion LLMs with autoregressive models" -o
 
 ### Terminal session
 
-Captured in `v0.1.0` (`openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, report review enabled) with lighter `2 × 2 × 2` budget limits (`max_supervisor_iterations`, `max_concurrent_researchers`, `max_researcher_tool_calls`):
+Captured on the run from the table below ([Japan's elderly consumer market, DeepResearch Bench #51](examples/japan-elderly-market-2020-2050.md))
 
-```text
-$ delve-anything run "Compare Rust and Go for my next backend service" -o rust-vs-go.md
-
-Scoping
-  Clarification needed
-  Happy to compare Rust and Go for your backend service—a few quick details will make the
-  comparison actually useful for your situation:
-
-  - **Workload:** What kind of service is it (e.g., high-throughput API, CPU-heavy processing,
-    low-latency real-time, simple CRUD)?
-  - **Scale/latency needs:** Rough throughput or latency targets, if known.
-  - **Team:** Your team's current experience with Rust and/or Go, and how much ramp-up time you
-    have.
-  - **Priorities:** What matters most—raw performance, development speed, memory footprint,
-    hiring pool, safety/security, ecosystem maturity?
-
-  Even partial answers (or "not sure" on any) will let me focus the comparison.
-  (Press Enter to skip and proceed with assumptions)
-  Your answer: High-throughput JSON API (~20k req/s, p99 < 30ms), small team of 4 Python/TS devs, prioritizing dev speed and predictable tail latency.
-  [00:35] ✓ Brief ready
-  [00:41] ✓ Recon complete (3 searches)
-  [00:51] ✓ Plan ready · 4 tasks (concurrency_runtime_and_tail_latency,
-          http_json_libraries_and_service_architecture,
-          developer_productivity_and_rampup_python_ts, ecosystem_maturity_hiring_and_footprint)
-
-Supervisor
-  [01:00] → Round 1 · sent 2 sub-agents (concurrency_runtime_and_tail_latency,
-          http_json_libraries_and_service_architecture)
-  [02:01] ✓ http_json_libraries_and_service_architecture checked in (1/2)
-  [02:18] ✓ concurrency_runtime_and_tail_latency checked in (2/2)
-  [02:54] → Round 2 · sent 2 sub-agents (concurrency_runtime_and_tail_latency,
-          developer_productivity_and_rampup_python_ts)
-  [03:49] ✓ developer_productivity_and_rampup_python_ts checked in (1/2)
-  [04:32] ✓ concurrency_runtime_and_tail_latency checked in (2/2)
-  [04:32] ✓ Research wrapped · 3 tasks verified
-
-Writer
-  [06:15] ✓ First draft written (40 sources)
-  [07:27] ✓ Report verified & citations polished (39 cited)
-
-Completed in 7m 27.4s · 61 calls · 395.2K in (21.1% cached) · 162.9K out · $0.0889
-Saved report: rust-vs-go.md
-```
+![delve-anything terminal session for Japan's elderly consumer market (DeepResearch Bench #51): 4 supervisor rounds, 220 sources gathered, 125 cited, completed in 63m 17.1s at $0.3380](assets/terminal-session.svg)
 
 ### Sample reports
 
-Generated in `v0.1.0` with `openrouter:deepseek/deepseek-v4.1-flash-1017:floor`, report review enabled, and limits `5 × 5 × 5` (December 2026). Costs are OpenRouter-reported LLM spend and exclude Tavily search usage.
+Generated with default settings (`openrouter:deepseek/deepseek-v4.1-flash-1214`, `fp8` capped at $0.30/M output, limits `5 × 4 × 6`, `max_concurrent_llm_calls = 12`, both reviewers off, `--no-clarify`; December 2026) on 5 English prompts from [DeepResearch Bench](https://github.com/Ayanami0730/deep_research_bench). Costs are OpenRouter-reported LLM spend and exclude Tavily search usage.
 
-| Topic | Domain | Sources | Runtime | Tokens / LLM Cost | Report |
-| --- | --- | --- | --- | --- | --- |
-| Microplastics in blood and brain: proven health evidence vs. practical home swaps | Health | 178 | 12m 12s | 2.61M (33% cached) / $0.32 | [View report](examples/microplastics-health-evidence.md) |
-| Why Argentina fell behind: competing economic-history explanations and unresolved debates | Economic History | 142 | 12m 34s | 3.25M (34% cached) / $0.33 | [View report](examples/argentina-economic-puzzle.md) |
-| Renting vs. buying for 5–7 years in a high-rate US market: amortization, taxes, and opportunity cost | Personal Finance | 135 | 16m 27s | 3.79M (35% cached) / $0.46 | [View report](examples/rent-vs-buy-high-rate-market.md) |
+<table>
+  <thead>
+    <tr>
+      <th align="left">Report</th>
+      <th align="right">Length</th>
+      <th align="right">Input Tokens</th>
+      <th align="right">Output Tokens</th>
+      <th align="right">LLM Cost</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        <a href="examples/a2a-vs-mcp-protocols.md"><strong>Google A2A vs. MCP: architecture, governance &amp; interoperability</strong></a><br>
+        <sub>Software Development · DeepResearch Bench #69</sub>
+      </td>
+      <td align="right">10.4K words</td>
+      <td align="right">1.12M<br><sub>25.1% cached</sub></td>
+      <td align="right">327.4K</td>
+      <td align="right">$0.18</td>
+    </tr>
+    <tr>
+      <td>
+        <a href="examples/scaling-ion-trap-quantum-computing.md"><strong>Scaling trapped-ion quantum computing to large-scale systems</strong></a><br>
+        <sub>Science &amp; Technology · DeepResearch Bench #62</sub>
+      </td>
+      <td align="right">14.9K words</td>
+      <td align="right">767.7K<br><sub>24.5% cached</sub></td>
+      <td align="right">289.6K</td>
+      <td align="right">$0.14</td>
+    </tr>
+    <tr>
+      <td>
+        <a href="examples/japan-elderly-market-2020-2050.md"><strong>Japan's elderly population &amp; consumer market (2020–2050)</strong></a><br>
+        <sub>Finance &amp; Business · DeepResearch Bench #51</sub>
+      </td>
+      <td align="right">9.5K words</td>
+      <td align="right">2.24M<br><sub>25.8% cached</sub></td>
+      <td align="right">588.5K</td>
+      <td align="right">$0.34</td>
+    </tr>
+    <tr>
+      <td>
+        <a href="examples/adas-shared-driving-liability.md"><strong>Liability allocation in ADAS shared human–machine driving</strong></a><br>
+        <sub>Crime &amp; Law · DeepResearch Bench #90</sub>
+      </td>
+      <td align="right">15.7K words</td>
+      <td align="right">2.17M<br><sub>28.7% cached</sub></td>
+      <td align="right">679.1K</td>
+      <td align="right">$0.35</td>
+    </tr>
+    <tr>
+      <td>
+        <a href="examples/gut-microbiota-colorectal-cancer.md"><strong>Gut microbiota, probiotics, pathobionts &amp; colorectal cancer</strong></a><br>
+        <sub>Health · DeepResearch Bench #76</sub>
+      </td>
+      <td align="right">29.1K words</td>
+      <td align="right">2.08M<br><sub>28.8% cached</sub></td>
+      <td align="right">632.6K</td>
+      <td align="right">$0.34</td>
+    </tr>
+  </tbody>
+</table>
+
+<details>
+<summary>Exact DeepResearch Bench prompts</summary>
+
+- **#69 (Software Development):** *"Please provide a detailed explanation of the differences and connections between Google's recently released A2A protocol and the MCP protocol. Furthermore, elaborate on the innovative aspects of the A2A protocol and the specific problems it is designed to address."*
+- **#62 (Science & Technology):** *"What are the most effective approaches to scaling ion trap quantum computing from small-scale demonstration projects to large-scale systems capable of solving real-world problems? This research should investigate the various proposed scaling strategies, assess their feasibility, and evaluate which approaches are most likely to succeed based on current technological advancements and practical implementation challenges."*
+- **#51 (Finance & Business):** *"From 2020 to 2050, how many elderly people will there be in Japan? What is their consumption potential across various aspects such as clothing, food, housing, and transportation? Based on population projections, elderly consumer willingness, and potential changes in their consumption habits, please produce a market size analysis report for the elderly demographic."*
+- **#90 (Crime & Law):** *"Analyze the complex issue of liability allocation in accidents involving vehicles with advanced driver-assistance systems (ADAS) operating in a shared human-machine driving context. Your analysis should integrate technical principles of ADAS, existing legal frameworks, and relevant case law to systematically examine the boundaries of responsibility between the driver and the system. Conclude with proposed regulatory guidelines or recommendations."*
+- **#76 (Health):** *"The significance of the gut microbiota in maintaining normal intestinal function has emerged as a prominent focus in contemporary research, revealing both beneficial and detrimental impacts on the equilibrium of gut health. Disruption of microbial homeostasis can precipitate intestinal inflammation and has been implicated in the pathogenesis of colorectal cancer. Conversely, probiotics have demonstrated the capacity to mitigate inflammation and retard the progression of colorectal cancer. Within this domain, key questions arise: What are the predominant types of gut probiotics? What precisely constitutes prebiotics and their mechanistic role? Which pathogenic bacteria warrant concern, and what toxic metabolites do they produce? How might these findings inform and optimize our daily dietary choices?"*
+
+</details>
 
 ## Usage
 
@@ -226,7 +252,7 @@ You can tune the trade-off between thoroughness, speed, and cost in `./delve-any
 
 - **`max_supervisor_iterations` (default `5`):** Limits how many delegation rounds the supervisor can run. Lower values finish sooner with fewer follow-up waves, while higher values allow deeper dependency chains and gap-filling rounds.
 - **`max_concurrent_researchers` (default `4`):** Limits how many independent tasks run in parallel per round. Lower values reduce burst API load and spread work across more rounds; higher values complete wide plans in fewer rounds.
-- **`max_researcher_tool_calls` (default `5`):** Limits how many web searches each researcher can run per task. Since each search can return up to 5 pages for summarization, lowering this directly reduces search and summarization spend at the cost of shallower investigation.
+- **`max_researcher_tool_calls` (default `6`):** Limits how many web searches each researcher can run per task. Since each search can return up to 5 pages for summarization, lowering this directly reduces search and summarization spend at the cost of shallower investigation.
 
 See [Controlling cost and time](docs/configuration.md#controlling-cost-and-time) for how every budget and concurrency setting affects run behavior, and [Where to spend](docs/models.md#where-to-spend) for per-role model choices.
 

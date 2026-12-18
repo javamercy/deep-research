@@ -253,6 +253,7 @@ def test_reviewers_are_off_by_default() -> None:
     assert configuration.enable_research_review is False
     assert configuration.enable_report_review is False
     assert configuration.max_concurrent_researchers == 4
+    assert configuration.max_researcher_tool_calls == 6
     assert configuration.max_concurrent_llm_calls == 12
 
 
@@ -272,9 +273,11 @@ def test_writer_has_a_larger_output_limit_than_the_other_high_effort_roles() -> 
 
     assert configuration.writer_llm_config.max_output_tokens == 80_000
     assert configuration.writer_llm_config.reasoning_effort == "high"
-    # Only the writer was raised; the other 64k roles keep their limit.
+    assert configuration.researcher_llm_config.max_output_tokens == 32_000
+    # Only the writer was raised to 80k; the 64k roles keep their limit.
     for field_name in (
         "research_plan_llm_config",
+        "compression_llm_config",
         "supervisor_llm_config",
         "report_reviewer_llm_config",
     ):

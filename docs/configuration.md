@@ -71,7 +71,7 @@ All numeric limits below must be positive integers (`>= 1`).
 | `enable_report_review` | `false` | Audit the draft report against the findings using `report_reviewer_llm_config`; when off (the default), skips that LLM review pass cleanly (the draft is cleaned and its citations numbered, with no recovery event or `partial` status) |
 | `max_supervisor_iterations` | `5` | Maximum rounds of supervisor delegation |
 | `max_concurrent_researchers` | `4` | Maximum parallel researchers dispatched per round |
-| `max_researcher_tool_calls` | `5` | Maximum tool calls allowed per researcher |
+| `max_researcher_tool_calls` | `6` | Maximum tool calls allowed per researcher |
 | `max_researcher_tool_calls_per_turn` | `2` | Maximum tool calls a researcher can execute in a single turn |
 | `max_added_plan_tasks` | `1` | Maximum new tasks the supervisor can add to the original plan |
 | `max_content_length` | `20000` | Character limit for raw webpage content sent to summarization |
@@ -111,7 +111,7 @@ If you hit provider or Tavily rate limits, lower these values.
 
 ## Controlling cost and time
 
-Each research search returns up to five pages, and each uncached page triggers a summarization call. With the defaults (`5 × 4 × 5`), the hard ceiling is 100 research searches, though the plan and supervisor normally finish well before that limit.
+Each research search returns up to five pages, and each uncached page triggers a summarization call. With the defaults (`5 × 4 × 6`), the hard ceiling is 120 research searches, though the plan and supervisor normally finish well before that limit.
 
 Rather than relying on one fixed preset, tune individual parameters based on the behavior you want:
 
@@ -121,7 +121,7 @@ Rather than relying on one fixed preset, tune individual parameters based on the
 - **`max_concurrent_researchers` (default `4`):** Caps how many dependency-ready tasks run in parallel within a single supervisor round. If the supervisor delegates more tasks than this cap in one turn, excess calls are deferred to the next round rather than dropped.
   - *Lowering it* reduces peak bursts of Tavily searches and summarization LLM calls (helpful when hitting rate limits), but pushes independent tasks into later rounds, which increases total rounds needed and can interact with `max_supervisor_iterations`.
   - *Raising it* finishes wide plans with many independent tasks in fewer rounds and lower wall-clock latency, at the cost of higher peak concurrency (still bounded by `max_concurrent_tavily_calls`, `max_concurrent_summarizations`, and `max_concurrent_llm_calls`).
-- **`max_researcher_tool_calls` (default `5`):** Caps total `tavily_search` calls per researcher task before the researcher routes to compression (and source review when `enable_research_review` is enabled).
+- **`max_researcher_tool_calls` (default `6`):** Caps total `tavily_search` calls per researcher task before the researcher routes to compression (and source review when `enable_research_review` is enabled).
   - *Lowering it* directly cuts Tavily usage, page summarizations, and per-task latency, but gives each researcher fewer chances to refine queries, verify edge cases, or recover from weak initial results.
   - *Raising it* allows deeper, multi-step investigation on hard or narrow tasks, at the cost of more searches, summarizations, and longer researcher context.
 - **`max_researcher_tool_calls_per_turn` (default `2`):** Caps how many searches a researcher can execute in a single turn (bounded by remaining `max_researcher_tool_calls`).

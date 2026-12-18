@@ -85,9 +85,9 @@ Each role can have its own model and tuning options. Built-in reasoning levels a
 | `recon_queries_llm_config` | Choose up to 3 background searches | Structured | `low` | `8,000` |
 | `research_plan_llm_config` | Build the dependency-aware task plan | Structured | `high` | `64,000` |
 | `supervisor_llm_config` | Delegate tasks, update the plan, and decide when to stop | Tool calling | `high` | `64,000` |
-| `researcher_llm_config` | Choose web searches for a task | Tool calling | `low` | `16,000` |
+| `researcher_llm_config` | Choose web searches for a task | Tool calling | `low` | `32,000` |
 | `summarization_llm_config` | Summarize each retrieved web page for the query | Structured | `none` | `16,000` |
-| `compression_llm_config` | Condense a researcher's notes with source IDs | Structured | `low` | `32,000` |
+| `compression_llm_config` | Condense a researcher's notes with source IDs | Structured | `low` | `64,000` |
 | `research_reviewer_llm_config` | Check findings against stored sources (off by default; enable with `enable_research_review`) | Structured | `low` | `32,000` |
 | `writer_llm_config` | Draft the final report | Plain text | `high` | `80,000` |
 | `report_reviewer_llm_config` | Review the draft and patch gaps or unsupported claims (only when `enable_report_review` is on; off by default) | Tool-backed structured | `high` | `64,000` |
