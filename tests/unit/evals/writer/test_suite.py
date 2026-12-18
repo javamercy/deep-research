@@ -1,4 +1,4 @@
-"""The writer suite: registered, linted dataset, evaluators and judges.
+"""The writer suite: registration, evaluators, judge prompt lock, and dataset rules.
 
 Covers the `writer` suite contract: 2 repetitions, code checks plus three
 judges, paragraph sample 15, gap sample 10, and conflicts on their own
@@ -7,15 +7,21 @@ medium-effort judge.
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import TYPE_CHECKING, Any
 
+from evals.datasets import load_examples_from_jsonl
 from evals.judges import Judge, JudgeVerdict, collect_judge_prompts
 from evals.lint import lint_file
 from evals.suites import SUITES
+from evals.writer.dataset import WriterInputs, parse_reference
 from evals.writer.evaluators import CONFLICT_MAX_OUTPUT_TOKENS, CONFLICT_REASONING_EFFORT
 from evals.writer.judge_prompts import WRITER_NO_CONFLICTING_CLAIMS
 from evals.writer.suite import WRITER_JUDGE_PROMPTS, build_writer_spec, conflict_judge_llm_config
 from langchain_core.runnables import Runnable
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class _NeverCalled(Runnable[Any, JudgeVerdict]):
@@ -73,7 +79,36 @@ def test_judge_prompts_are_registered_for_the_lock_file() -> None:
         assert registered[prompt.name] is prompt
 
 
-def test_dataset_passes_the_suite_lint() -> None:
-    spec = _spec()
+def test_writer_dataset_rules_accept_valid_jsonl(tmp_path: Path) -> None:
+    dataset = tmp_path / "examples.jsonl"
+    row = {
+        "id": "writer-sample-report",
+        "inputs": {
+            "research_brief": "Summarize option A with a brief overview.",
+            "target_language": "English",
+            "compressed_researches": [
+                [
+                    "Option A overview",
+                    "## Fully Comprehensive Findings\n\n"
+                    "- Option A reduced latency by 30% [aaaaaaaa].\n\n"
+                    "### Sources\n- [aaaaaaaa] Benchmark: https://example.com/a",
+                ]
+            ],
+            "sources": [{"id": "aaaaaaaa", "url": "https://example.com/a", "title": "Benchmark"}],
+            "as_of": "2026-12-16",
+        },
+        "reference_outputs": {"expected_headings": ["Overview"], "max_words": 500},
+        "metadata": {"origin": "harvested", "slice": "overview", "as_of": "2026-12-16"},
+        "split": "dev",
+    }
+    dataset.write_text(json.dumps(row) + "\n", encoding="utf-8")
 
-    assert lint_file(spec.dataset_path, spec.rules).errors == []
+    report = lint_file(dataset, _spec().rules)
+    examples = load_examples_from_jsonl(dataset)
+
+    assert report.errors == []
+    assert len(examples) == 1
+    WriterInputs.model_validate(examples[0].inputs)
+    reference = parse_reference(examples[0].reference_outputs)
+    assert reference.expected_headings == ("Overview",)
+    assert reference.max_words == 500
