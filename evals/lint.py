@@ -1,4 +1,4 @@
-"""Dataset lint (Gate 1, APPROACH §5): code checks that block a dataset before any run.
+"""Dataset lint: automated checks that validate a dataset before any experiment runs.
 
 Usage: `uv run python -m evals.lint <suite> [--path FILE]`
 
@@ -299,7 +299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from evals.suites import SUITES
 
-    parser = argparse.ArgumentParser(description="Lint a suite's dataset file (Gate 1).")
+    parser = argparse.ArgumentParser(description="Lint a suite's dataset file.")
     parser.add_argument("suite", choices=sorted(SUITES), help="Suite whose rules apply.")
     parser.add_argument("--path", type=Path, help="Dataset file (default: the suite's file).")
     args = parser.parse_args(argv)

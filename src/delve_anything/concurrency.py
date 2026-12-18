@@ -11,7 +11,7 @@ from weakref import WeakKeyDictionary, WeakValueDictionary
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-DEFAULT_LLM_MAX_CONCURRENCY: Final[int] = 10
+DEFAULT_LLM_MAX_CONCURRENCY: Final[int] = 12
 DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY: Final[int] = 10
 DEFAULT_TAVILY_MAX_CONCURRENCY: Final[int] = 5
 

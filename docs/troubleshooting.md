@@ -38,11 +38,13 @@ If `doctor` passes, run again with `--verbose` to see search queries, plan updat
 
 **Out of credits or quota exhausted.** Check your balance and usage limits with your model provider and Tavily. Retrying will not succeed until quota is restored.
 
+**OpenRouter routing or price-cap errors.** The default OpenRouter configuration restricts routing to `fp8` endpoints capped at `"0.30"` per million output tokens (`provider_kwargs.openrouter_provider`). If no matching endpoint is available, raise `max_price.completion` (it must be a JSON string, e.g., `"0.50"`, because a JSON number causes the SDK to silently drop the routing block), relax `quantizations`, or switch models. See [Models](models.md).
+
 **Context limit errors.** Use a model with a larger context window for the role that failed (or raise `provider_kwargs.num_ctx` for Ollama), lower `max_content_length`, or reduce research limits in [Configuration](configuration.md#controlling-cost-and-time).
 
 **Structured output or tool call errors.** The selected model may not support tool calling or strict schemas reliably. Try another model for that role, or check whether `structured_output_kwargs` needs adjustment for your provider.
 
-**The run takes too long or costs too much.** Lower `max_supervisor_iterations`, `max_concurrent_researchers`, and `max_researcher_tool_calls`, or use a faster, cheaper model for `summarization_llm_config`. See [Controlling cost and time](configuration.md#controlling-cost-and-time).
+**The run takes too long or costs too much.** Lower `max_supervisor_iterations`, `max_concurrent_researchers`, and `max_researcher_tool_calls`, use a faster, cheaper model for `summarization_llm_config`, and keep `enable_research_review` and `enable_report_review` set to `false`. See [Controlling cost and time](configuration.md#controlling-cost-and-time).
 
 **Could not save the report with `-o`.** The CLI checks destination writability before starting. If saving still fails at the end of the run, the raw report is printed to standard output instead so finished research is not lost, and the exit code is `1`.
 
@@ -54,7 +56,7 @@ If `doctor` passes, run again with `--verbose` to see search queries, plan updat
 
 **The run was interrupted.** CLI runs keep state in memory and cannot be resumed; start the run again. For persistent threads and step-by-step inspection, run in LangGraph Studio.
 
-**A citation doesn't support the claim.** Code guarantees that every numbered citation points to a page the run actually retrieved, and a reviewer checks claims against findings, but models can still misread sources. Verify important claims yourself and report clear cases with the question you asked.
+**A citation doesn't support the claim.** Code guarantees that every numbered citation points to a page the run actually retrieved, but the writer can still misread or overstate sources (an optional report reviewer, `enable_report_review`, is off by default). Verify important claims yourself and report clear cases with the question you asked.
 
 ## Windows
 

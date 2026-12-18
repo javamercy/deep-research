@@ -18,12 +18,12 @@ first), so every number traces back to the same exported LangSmith runs.
   was recorded. Never mixed into agent cost.
 - Tavily calls: search-cache misses (live fetches); cache hits cost nothing.
 
-Prints one `e2e/SPEND.md` row per experiment and the cost per node.
-`--write` adds rows to `docs/evals/e2e/SPEND.md`, skipping experiments already
+Prints one spend-ledger row per experiment and the cost per node.
+`--write` appends new rows to the spend ledger, skipping experiments already
 listed. `--estimate-tasks` prints a pre-run estimate from these experiments'
 mean cost per completed run.
 
-No LangSmith calls: works offline on exports (langsmith-engineer §3).
+Works offline on exports with no LangSmith API calls.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-SPEND_LEDGER: Final[Path] = REPO_ROOT / "docs" / "evals" / "e2e" / "SPEND.md"
+SPEND_LEDGER: Final[Path] = REPO_ROOT / "evals" / "SPEND.md"
 NOT_TRACKED: Final[str] = "not tracked"
 
 
@@ -134,7 +134,7 @@ def spend_row(export: ExportData, check: Completeness) -> dict[str, Any]:
 
 
 def markdown_row(row: Mapping[str, Any]) -> str:
-    """The row as it appears in `SPEND.md`."""
+    """Format one spend row as a Markdown table row for the spend ledger."""
     agent = "unknown" if row["agent_usd"] is None else f"{row['agent_usd']:.4f}"
     judge = row["judge_usd"]
     judge = "unknown" if judge is None else judge if isinstance(judge, str) else f"{judge:.4f}"
@@ -206,9 +206,9 @@ def append_to_ledger(ledger: Path, rows: Sequence[Mapping[str, Any]]) -> list[st
 
 def main(argv: Sequence[str] | None = None, *, exports_dir: Path | None = None) -> int:
     """CLI entry point."""
-    parser = base_parser("Spend per experiment from its export, as SPEND.md rows.")
+    parser = base_parser("Report spend per experiment from exports as spend-ledger rows.")
     parser.add_argument("experiments", nargs="+", help="Experiment names (already exported).")
-    parser.add_argument("--write", action="store_true", help="Add new rows to SPEND.md.")
+    parser.add_argument("--write", action="store_true", help="Append new rows to the spend ledger.")
     parser.add_argument("--estimate-tasks", type=int, help="Estimate agent cost for N tasks.")
     parser.add_argument("--reps", type=int, default=1, help="Repetitions for the estimate.")
     args = parser.parse_args(argv)

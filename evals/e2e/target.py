@@ -14,7 +14,7 @@ One call to `run_e2e_task` returns an `E2ERun` record (schema `e2e-run/v1`) hold
   `usage_by_node`).
 
 A crash is caught and stored as `error` together with everything captured until then,
-so a failed run is kept and scored as a fail rather than dropped (APPROACH §7).
+so a failed run is kept and scored as a fail rather than dropped.
 
 Node results come from the documented `tasks` stream mode (`version="v2"`,
 `subgraphs=True`), not from `updates`: in the installed LangGraph, a subgraph's

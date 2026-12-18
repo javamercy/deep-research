@@ -1,8 +1,7 @@
-"""The `e2e` suite: the 10-task working set run through the whole agent (APPROACH §3, §7).
+"""The `e2e` suite: end-to-end tasks run through the full research pipeline.
 
-Evaluators: the five code evaluators in `evals.e2e.evaluators` (APPROACH §6).
-Judges come after the trace analysis. Stored runs can be scored again with
-`rescore_experiment` (run once, score many).
+Uses the deterministic code evaluators in `evals.e2e.evaluators`. Stored runs
+can be scored again with `rescore_experiment` without re-running the agent.
 """
 
 from __future__ import annotations
@@ -50,7 +49,7 @@ def build_e2e_spec() -> EvalSpec:
         rules=DatasetRules(
             input_model=E2ETaskInputs,
             text_fields=("question",),
-            # The 10-task mix has 1-example slices by design (simple, format, clarify).
+            # Allow single-example slices (for example simple, format, clarify).
             min_slice_size=1,
         ),
         evaluators=build_e2e_evaluators(),

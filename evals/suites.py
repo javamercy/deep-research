@@ -22,4 +22,14 @@ def _plan() -> EvalSpec:
     return build_plan_spec()
 
 
-SUITES: Final[Mapping[str, Callable[[], EvalSpec]]] = {"e2e": _e2e, "plan": _plan}
+def _writer() -> EvalSpec:
+    from evals.writer.suite import build_writer_spec
+
+    return build_writer_spec()
+
+
+SUITES: Final[Mapping[str, Callable[[], EvalSpec]]] = {
+    "e2e": _e2e,
+    "plan": _plan,
+    "writer": _writer,
+}

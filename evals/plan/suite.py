@@ -1,9 +1,8 @@
-"""The `plan` suite: the create_plan node on frozen inputs (APPROACH §4C node loop).
+"""The `plan` suite: evaluates `create_plan` on frozen briefs and recon context.
 
-Dataset: `evals/plan/examples.jsonl`, 10 inputs harvested from `e2e-baseline-v1`
-plus 12 targeted fixtures, split dev / test. Evaluators: four code checks and
-four one-criterion judges (`evals.plan.evaluators`). Two repetitions per example
-(budget plan, owner 2026-12-16).
+Reads a local `evals/plan/examples.jsonl` dataset split into `dev` and `test`.
+Evaluators: code checks and one-criterion judges (`evals.plan.evaluators`).
+Runs two repetitions per example.
 """
 
 from __future__ import annotations
@@ -67,7 +66,7 @@ def build_plan_spec(judge: Judge | None = None) -> EvalSpec:
             input_model=PlanInputs,
             splits=PLAN_SPLITS,
             text_fields=("research_brief",),
-            # The injection fixture is the only adversarial example by design.
+            # Allow small targeted slices such as single adversarial fixtures.
             min_slice_size=1,
         ),
         build_target=lambda _experiment_name: make_plan_target(configuration),

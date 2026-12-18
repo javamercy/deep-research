@@ -1,0 +1,1398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JSONL Eval Viewer</title>
+<style>
+:root {
+  --fs: 17px;
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --surface-2: #f1f1ee;
+  --border: #e3e2de;
+  --border-strong: #cfcdc7;
+  --text: #1d1d1b;
+  --text-2: #55544f;
+  --muted: #7d7c76;
+  --accent: #3b5bdb;
+  --accent-soft: #e8ecfd;
+  --pass: #1f7a4d;
+  --pass-soft: #e2f3ea;
+  --warn: #9a6400;
+  --warn-soft: #fbf0d9;
+  --fail: #b42318;
+  --fail-soft: #fde8e6;
+  --human: #f1f1ee;
+  --ai: #eef2fd;
+  --code-bg: #f3f2ef;
+  --shadow: 0 1px 2px rgba(0,0,0,.05);
+  --c-inputs: #3b5bdb;
+  --c-reference_outputs: #1f7a4d;
+  --c-golden: #b7791f;
+  --c-outputs: #7c3aed;
+  --c-metadata: #8a8983;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141413; --surface: #1c1c1a; --surface-2: #242422; --border: #2f2f2c; --border-strong: #3d3d39;
+    --text: #ecebe6; --text-2: #b9b8b2; --muted: #98978f; --accent: #8ea2ff; --accent-soft: #252b45;
+    --pass: #5cc98f; --pass-soft: #17301f; --warn: #e3b45a; --warn-soft: #33290f; --fail: #ff8a7e; --fail-soft: #3a1b18;
+    --human: #242422; --ai: #1f2438; --code-bg: #232321; --shadow: none; color-scheme: dark;
+    --c-inputs: #8ea2ff; --c-reference_outputs: #5cc98f; --c-golden: #e3b45a; --c-outputs: #b79bff; --c-metadata: #98978f;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141413; --surface: #1c1c1a; --surface-2: #242422; --border: #2f2f2c; --border-strong: #3d3d39;
+  --text: #ecebe6; --text-2: #b9b8b2; --muted: #98978f; --accent: #8ea2ff; --accent-soft: #252b45;
+  --pass: #5cc98f; --pass-soft: #17301f; --warn: #e3b45a; --warn-soft: #33290f; --fail: #ff8a7e; --fail-soft: #3a1b18;
+  --human: #242422; --ai: #1f2438; --code-bg: #232321; --shadow: none; color-scheme: dark;
+  --c-inputs: #8ea2ff; --c-reference_outputs: #5cc98f; --c-golden: #e3b45a; --c-outputs: #b79bff; --c-metadata: #98978f;
+}
+
+* { box-sizing: border-box; }
+html { font-size: var(--fs); }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font: 1rem/1.6 var(--sans); }
+button, input, select, textarea { font: inherit; color: inherit; }
+code, .mono { font-family: var(--mono); font-size: .88rem; }
+
+.app { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; }
+
+/* Header */
+header.top { display: flex; align-items: center; gap: .6rem; padding: .55rem .9rem; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
+header.top h1 { font-size: 1.1rem; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+header.top .src { color: var(--muted); font-size: .82rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header.top .spacer { flex: 1; }
+.btn { border: 1px solid var(--border-strong); background: var(--surface); border-radius: 6px; padding: .2rem .65rem; cursor: pointer; font-size: .85rem; line-height: 1.5; }
+.btn:hover { background: var(--surface-2); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { color: var(--fail); }
+.btn.sm { padding: .05rem .5rem; font-size: .78rem; }
+.btn.icon { padding: .2rem .5rem; font-size: 1rem; }
+.btn:focus-visible, .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: .2rem .65rem; cursor: pointer; font-size: .85rem; line-height: 1.5; }
+.seg button:hover { background: var(--surface-2); }
+.seg button + button { border-left: 1px solid var(--border-strong); }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.unsaved { font-size: .82rem; font-weight: 600; color: var(--warn); background: var(--warn-soft); border-radius: 999px; padding: .1rem .7rem; white-space: nowrap; }
+
+/* Metric strip */
+.metrics { display: flex; gap: .5rem; padding: .6rem .9rem; border-bottom: 1px solid var(--border); background: var(--surface); overflow-x: auto; }
+.metrics:empty { display: none; }
+.metric { flex: 0 0 auto; min-width: 9rem; border: 1px solid var(--border); border-radius: 8px; padding: .35rem .65rem; cursor: pointer; background: var(--surface); }
+.metric:hover { border-color: var(--border-strong); }
+.metric.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.metric .name { font-family: var(--mono); font-size: .76rem; color: var(--text-2); white-space: nowrap; }
+.metric .val { display: flex; align-items: baseline; gap: .4rem; }
+.metric .val b { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.metric .val span { font-size: .78rem; color: var(--muted); }
+.bar { height: 4px; background: var(--fail-soft); border-radius: 2px; overflow: hidden; margin-top: 4px; }
+.bar i { display: block; height: 100%; background: var(--pass); }
+
+/* Main layout */
+.main { display: grid; grid-template-columns: 21rem minmax(0, 1fr); min-height: 0; }
+.app.sb-off .main { grid-template-columns: minmax(0, 1fr); }
+.app.sb-off aside { display: none; }
+aside { border-right: 1px solid var(--border); display: grid; grid-template-rows: auto 1fr; min-height: 0; background: var(--surface); }
+.filters { padding: .7rem; border-bottom: 1px solid var(--border); display: grid; gap: .5rem; }
+.filters input[type=search] { width: 100%; padding: .35rem .65rem; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg); font-size: .9rem; }
+.frow { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; }
+.frow label { display: grid; gap: 2px; font-size: .72rem; color: var(--muted); font-family: var(--mono); min-width: 0; }
+.frow select { padding: .15rem .35rem; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--bg); font-size: .82rem; min-width: 0; width: 100%; font-family: var(--sans); }
+.count { font-size: .8rem; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.count a { color: var(--accent); cursor: pointer; }
+
+.list { overflow-y: auto; min-height: 0; }
+.item { padding: .55rem .75rem; border-bottom: 1px solid var(--border); cursor: pointer; border-left: 3px solid transparent; }
+.item:hover { background: var(--surface-2); }
+.item.sel { background: var(--accent-soft); border-left-color: var(--accent); }
+.item .l1 { display: flex; gap: .4rem; align-items: baseline; }
+.item .id { font-family: var(--mono); font-size: .8rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.item .rep { font-size: .72rem; color: var(--muted); white-space: nowrap; }
+.item .dmark { display: none; color: var(--warn); font-size: .8rem; line-height: 1; }
+.item.dirty .dmark { display: inline; }
+.item.dirty { border-left-color: var(--warn); }
+.item.dirty.sel { border-left-color: var(--accent); }
+.item .pv { font-size: .85rem; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; line-height: 1.45; }
+.dots { display: flex; gap: 3px; margin-top: 5px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 2px; background: var(--border-strong); }
+.dot.p { background: var(--pass); } .dot.w { background: var(--warn); } .dot.f { background: var(--fail); }
+.dots .err { font-size: .72rem; color: var(--fail); margin-left: 4px; }
+
+.content { overflow-y: auto; min-height: 0; }
+.detail { max-width: 70rem; margin: 0 auto; padding: 1.2rem 1.5rem 4rem; }
+.app.sb-off .detail { max-width: none; }
+
+/* Record header */
+.rhead { display: flex; align-items: flex-start; gap: .75rem; flex-wrap: wrap; margin-bottom: .5rem; }
+.rhead h2 { margin: 0; font-family: var(--mono); font-size: 1.35rem; font-weight: 600; word-break: break-all; flex: 1; min-width: 12rem; line-height: 1.3; }
+.rhead h2 .idk { font-size: .72rem; font-weight: 500; color: var(--muted); margin-right: .5rem; text-transform: uppercase; letter-spacing: .05em; }
+.rhead h2 .dirtytag { font-size: .72rem; font-weight: 600; color: var(--warn); background: var(--warn-soft); border-radius: 999px; padding: 0 .55rem; margin-left: .5rem; vertical-align: middle; font-family: var(--sans); }
+.rhead .nav { display: flex; gap: .4rem; align-items: center; }
+.ractions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .8rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+.chip { font-size: .85rem; padding: .05rem .6rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.chip b { font-weight: 500; color: var(--muted); font-family: var(--mono); font-size: .74rem; margin-right: .4rem; }
+.chip.tag { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.chip.ok { background: var(--pass-soft); color: var(--pass); border-color: transparent; }
+.chip.bad { background: var(--fail-soft); color: var(--fail); border-color: transparent; }
+.chip.num { font-variant-numeric: tabular-nums; }
+
+.errorbox { border: 1px solid var(--fail); background: var(--fail-soft); color: var(--fail); border-radius: 8px; padding: .6rem .8rem; margin-bottom: 1rem; white-space: pre-wrap; font-family: var(--mono); font-size: .85rem; }
+.notice { border: 1px solid var(--warn); background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: .5rem .8rem; margin-bottom: 1rem; font-size: .9rem; }
+
+/* Sections */
+.toolrow { display: flex; gap: .4rem; justify-content: flex-end; margin: -.2rem 0 .5rem; }
+details.section { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--border-strong); border-radius: 10px; margin-bottom: 1rem; box-shadow: var(--shadow); }
+details.section.sec-inputs { border-left-color: var(--c-inputs); }
+details.section.sec-reference_outputs { border-left-color: var(--c-reference_outputs); }
+details.section.sec-golden { border-left-color: var(--c-golden); }
+details.section.sec-outputs { border-left-color: var(--c-outputs); }
+details.section.sec-metadata { border-left-color: var(--c-metadata); }
+details.section > summary { list-style: none; cursor: pointer; padding: .6rem .9rem; display: flex; align-items: center; gap: .5rem; font-weight: 600; user-select: none; }
+details.section > summary::-webkit-details-marker { display: none; }
+details.section > summary::before { content: "▸"; color: var(--muted); font-size: .8rem; transition: transform .12s; }
+details.section[open] > summary::before { transform: rotate(90deg); }
+details.section > summary .key { font-family: var(--mono); font-size: 1rem; }
+details.section.sec-inputs > summary .key { color: var(--c-inputs); }
+details.section.sec-reference_outputs > summary .key { color: var(--c-reference_outputs); }
+details.section.sec-golden > summary .key { color: var(--c-golden); }
+details.section.sec-outputs > summary .key { color: var(--c-outputs); }
+details.section > summary .meta { font-weight: 400; color: var(--muted); font-size: .8rem; }
+.section-body { padding: .3rem .9rem .9rem; border-top: 1px solid var(--border); }
+
+/* Nested collapsibles */
+details.nest > summary { cursor: pointer; color: var(--muted); font-size: .8rem; font-family: var(--mono); list-style: none; user-select: none; padding: .1rem 0; }
+details.nest > summary::-webkit-details-marker { display: none; }
+details.nest > summary::before { content: "▸ "; }
+details.nest[open] > summary::before { content: "▾ "; }
+details.nest[open] > summary { margin-bottom: .25rem; }
+
+/* Key-value grid */
+.kv { display: grid; grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr); }
+.kv > .k { font-family: var(--mono); font-size: .82rem; color: var(--text-2); padding: .55rem .75rem .55rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.kv > .v { padding: .4rem 0; border-top: 1px solid var(--border); min-width: 0; overflow-x: auto; }
+.kv > .k:first-child, .kv > .k:first-child + .v { border-top: 0; }
+.kv .kv { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0 .65rem; grid-template-columns: fit-content(13rem) minmax(0, 1fr); column-gap: .25rem; }
+.kv .kv > .k { padding: .4rem .65rem .4rem 0; }
+.kv .kv .kv { padding: 0 .5rem; }
+.kv .kv > .v { padding: .25rem 0; }
+
+.null, .empty { color: var(--muted); font-style: italic; font-size: .85rem; }
+.bool { font-family: var(--mono); font-size: .82rem; padding: 0 .4rem; border-radius: 4px; }
+.bool.t { background: var(--pass-soft); color: var(--pass); }
+.bool.f { background: var(--surface-2); color: var(--text-2); }
+.num { font-family: var(--mono); font-size: .88rem; font-variant-numeric: tabular-nums; }
+.short { word-break: break-word; }
+
+/* Lists + tables */
+ol.items { margin: 0; padding-left: 1.6rem; max-width: 80ch; }
+ol.items li { padding: .15rem 0; }
+ol.items li::marker { color: var(--muted); font-size: .8rem; font-family: var(--mono); }
+.inline-tags { display: flex; flex-wrap: wrap; gap: .3rem; }
+.tblwrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+table.rtable { border-collapse: collapse; width: 100%; font-size: .92rem; }
+table.rtable th { background: var(--surface-2); text-align: left; font-family: var(--mono); font-weight: 500; font-size: .76rem; color: var(--text-2); padding: .4rem .6rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+table.rtable td { padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; min-width: 4rem; }
+table.rtable tr:last-child td { border-bottom: 0; }
+table.rtable td.ix, table.rtable th.ix { color: var(--muted); width: 2.5rem; font-family: var(--mono); font-size: .78rem; }
+table.rtable td.n { text-align: right; }
+table.rtable td .md p { margin: .1em 0; }
+table.rtable td .md { max-width: 60ch; }
+
+/* Chat */
+.chat { display: grid; gap: .6rem; padding-top: .25rem; }
+.msg { border-radius: 8px; padding: .5rem .8rem; border: 1px solid var(--border); }
+.msg.human { background: var(--human); }
+.msg.ai { background: var(--ai); }
+.msg .role { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 2px; }
+.msg.ai .role { color: var(--accent); }
+
+/* Cards */
+.cards { display: grid; gap: .6rem; padding-top: .25rem; }
+.card { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.card > .ct { padding: .35rem .65rem; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: .85rem; font-weight: 600; display: flex; gap: .5rem; }
+.card > .ct .ix { color: var(--muted); font-weight: 400; }
+.card > .cb { padding: .1rem .65rem .35rem; }
+.card .kv .kv { background: var(--surface); }
+
+/* Scorecard */
+.scores { display: grid; gap: 0; }
+.score { display: grid; grid-template-columns: 3.5rem minmax(9rem, 14rem) 1fr; gap: .75rem; padding: .55rem 0; border-top: 1px solid var(--border); align-items: start; }
+.score:first-child { border-top: 0; }
+.badge { font-family: var(--mono); font-size: .82rem; font-weight: 600; text-align: center; padding: 1px 0; border-radius: 5px; }
+.badge.p { background: var(--pass-soft); color: var(--pass); }
+.badge.w { background: var(--warn-soft); color: var(--warn); }
+.badge.f { background: var(--fail-soft); color: var(--fail); }
+.badge.n { background: var(--surface-2); color: var(--muted); }
+.score .mname { font-family: var(--mono); font-size: .82rem; color: var(--text-2); word-break: break-word; padding-top: 1px; }
+.score .cmt { font-size: .93rem; min-width: 0; }
+.score .cmt.clamp { max-height: 5em; overflow: hidden; position: relative; cursor: pointer; }
+.score .cmt.clamp::after { content: ""; position: absolute; inset: auto 0 0 0; height: 1.6em; background: linear-gradient(transparent, var(--surface)); }
+.score .extra { grid-column: 3; }
+
+/* Markdown */
+.md { word-wrap: break-word; max-width: 80ch; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: .5em 0; }
+.md ul, .md ol { margin: .45em 0; padding-left: 1.5em; }
+.md li { margin: .2em 0; }
+.md h1, .md h2, .md h3, .md h4 { margin: .9em 0 .35em; line-height: 1.3; }
+.md h1 { font-size: 1.25em; } .md h2 { font-size: 1.12em; } .md h3, .md h4 { font-size: 1em; }
+.md code { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+.md pre { background: var(--code-bg); padding: .65rem; border-radius: 6px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md blockquote { margin: .5em 0; padding-left: .7rem; border-left: 3px solid var(--border-strong); color: var(--text-2); }
+.md a { color: var(--accent); }
+.md hr { border: 0; border-top: 1px solid var(--border); }
+.plain { white-space: pre-wrap; word-wrap: break-word; max-width: 80ch; }
+
+.pre-wrap { position: relative; }
+pre.raw { margin: 0; background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; padding: .65rem; font-family: var(--mono); font-size: .86rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 18rem; overflow: auto; }
+pre.raw.full { max-height: none; }
+.pre-wrap .expand { position: absolute; right: .5rem; top: .4rem; }
+
+/* Edit mode */
+.ed-root { display: grid; gap: .7rem; }
+.ed-row { border-left: 2px solid var(--border); padding-left: .6rem; }
+.ed-root > .ed-row { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--border-strong); border-radius: 10px; padding: .55rem .8rem; box-shadow: var(--shadow); }
+.ed-root > .ed-row.sec-inputs { border-left-color: var(--c-inputs); }
+.ed-root > .ed-row.sec-reference_outputs { border-left-color: var(--c-reference_outputs); }
+.ed-root > .ed-row.sec-golden { border-left-color: var(--c-golden); }
+.ed-root > .ed-row.sec-outputs { border-left-color: var(--c-outputs); }
+.ed-root > .ed-row.sec-metadata { border-left-color: var(--c-metadata); }
+.ed-body > .ed-row { margin-top: .5rem; }
+.ed-head { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.ed-head .ed-key { font-family: var(--mono); font-size: .88rem; font-weight: 600; border: 1px solid transparent; background: transparent; border-radius: 5px; padding: .1rem .35rem; min-width: 6rem; width: 14rem; max-width: 100%; }
+.ed-head .ed-key:hover, .ed-head .ed-key:focus { border-color: var(--border-strong); background: var(--bg); }
+.ed-idx { font-family: var(--mono); font-size: .8rem; color: var(--muted); min-width: 2.2rem; }
+.ed-type { font-size: .76rem; font-family: var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; background: var(--bg); padding: .05rem .2rem; }
+.ed-tools { margin-left: auto; display: flex; gap: .25rem; }
+.ed-tools .btn { padding: 0 .4rem; font-size: .8rem; line-height: 1.4; }
+.ed-tg { border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0 .25rem; font-size: .9rem; }
+.ed-tg:hover { color: var(--text); }
+.ed-row.closed > .ed-body { display: none; }
+.ed-row.closed > .ed-head .ed-tg { transform: rotate(-90deg); }
+.ed-head .meta { color: var(--muted); font-size: .76rem; }
+.ed-str { display: block; width: 100%; margin-top: .3rem; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg); padding: .4rem .6rem; font-size: .95rem; line-height: 1.55; resize: vertical; min-height: 2.4rem; overflow: hidden; }
+.ed-num { border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg); padding: .1rem .5rem; font-family: var(--mono); font-size: .9rem; width: 12rem; }
+.ed-num.invalid { border-color: var(--fail); background: var(--fail-soft); }
+.ed-bool { display: inline-flex; align-items: center; gap: .35rem; font-family: var(--mono); font-size: .88rem; }
+.ed-bool input { width: 1.05rem; height: 1.05rem; }
+.ed-str:focus, .ed-num:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+.ed-add { margin-top: .5rem; }
+.jsonbox { width: 100%; min-height: 28rem; height: 60vh; resize: vertical; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--code-bg); padding: .7rem; font-family: var(--mono); font-size: .88rem; line-height: 1.5; white-space: pre; tab-size: 2; }
+.jsonbox.invalid { border-color: var(--fail); outline: 1px solid var(--fail); }
+.jsonbar { display: flex; gap: .6rem; align-items: center; margin-top: .5rem; flex-wrap: wrap; }
+.jsonstatus { font-size: .88rem; font-family: var(--mono); flex: 1; min-width: 12rem; }
+.jsonstatus.ok { color: var(--pass); }
+.jsonstatus.err { color: var(--fail); white-space: pre-wrap; }
+
+/* Table view */
+.tablewrap { padding: 1rem; overflow-x: auto; }
+table.grid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .88rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+table.grid th { position: sticky; top: 0; background: var(--surface-2); text-align: left; font-family: var(--mono); font-weight: 500; font-size: .76rem; color: var(--text-2); padding: .45rem .55rem; border-bottom: 1px solid var(--border); cursor: pointer; white-space: nowrap; z-index: 1; vertical-align: bottom; }
+table.grid th.m { white-space: normal; min-width: 4.5rem; max-width: 8rem; text-align: center; line-height: 1.3; }
+table.grid td { padding: .4rem .55rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.grid tr:hover td { background: var(--surface-2); cursor: pointer; }
+table.grid td.idc { font-family: var(--mono); max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.grid td.pv { color: var(--text-2); max-width: 28rem; }
+table.grid td.sc { text-align: center; padding: .4rem .2rem; }
+table.grid td.sc .badge { display: inline-block; min-width: 2.2rem; }
+table.grid tfoot td { font-weight: 600; background: var(--surface-2); position: sticky; bottom: 0; }
+
+/* Empty / loader */
+.empty-state { display: grid; place-items: center; padding: 2.5rem 1rem; height: 100%; overflow-y: auto; }
+.loader { width: min(48rem, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.3rem; box-shadow: var(--shadow); }
+.loader h2 { margin: 0 0 .25rem; font-size: 1.2rem; }
+.loader p { margin: 0 0 .8rem; color: var(--text-2); }
+.loader textarea { width: 100%; min-height: 15rem; resize: vertical; border: 1px solid var(--border-strong); border-radius: 8px; padding: .65rem; font-family: var(--mono); font-size: .85rem; background: var(--bg); }
+.loader .row { display: flex; gap: .5rem; align-items: center; margin-top: .65rem; flex-wrap: wrap; }
+.loader .msg-err { color: var(--fail); font-size: .88rem; }
+.loader .hint { color: var(--muted); font-size: .82rem; }
+dialog { border: 0; padding: 0; background: transparent; width: min(50rem, calc(100% - 2rem)); color: var(--text); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+.dropping::after { content: "Drop JSONL file to load"; position: fixed; inset: 12px; border: 2px dashed var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent-soft) 85%, transparent); display: grid; place-items: center; font-size: 1.2rem; font-weight: 600; color: var(--accent); z-index: 100; }
+
+.kbd { font-family: var(--mono); font-size: .72rem; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 .25rem; color: var(--muted); }
+.help { color: var(--muted); font-size: .8rem; display: flex; flex-wrap: wrap; gap: .3rem .8rem; margin-top: 1.4rem; align-items: center; }
+.toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: .4rem .8rem; border-radius: 6px; font-size: .88rem; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; z-index: 200; }
+.toast.show { opacity: 1; }
+
+@media (max-width: 820px) {
+  .main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 42vh) 1fr; }
+  .app.sb-off .main { grid-template-rows: 1fr; }
+  aside { border-right: 0; border-bottom: 1px solid var(--border); }
+  .detail { padding: 1rem 1rem 3rem; }
+  .kv { grid-template-columns: 1fr; }
+  .kv > .k { padding-bottom: 0; }
+  .kv > .k + .v { border-top: 0; }
+  .score { grid-template-columns: 3.2rem 1fr; }
+  .score .cmt, .score .extra { grid-column: 1 / -1; }
+  header.top .hide-sm { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <button class="btn icon" id="sbBtn" title="Toggle sidebar (Ctrl/Cmd+B)" aria-label="Toggle sidebar" aria-expanded="true" hidden>&#9776;</button>
+    <h1>JSONL Eval Viewer</h1>
+    <span class="src" id="src"></span>
+    <span class="spacer"></span>
+    <span class="unsaved" id="unsaved" hidden></span>
+    <button class="btn" id="addBtn" title="Add a new record after the selected one" hidden>+ Add record</button>
+    <button class="btn primary" id="saveBtn" title="Save (Ctrl/Cmd+S)" hidden>Save</button>
+    <button class="btn" id="saveAsBtn" title="Save as a new file (Ctrl/Cmd+Shift+S)" hidden>Save as…</button>
+    <div class="seg" id="viewSeg" hidden>
+      <button data-view="detail" class="on">Records</button>
+      <button data-view="table">Table</button>
+    </div>
+    <div class="seg hide-sm" id="mdSeg" title="Markdown rendering">
+      <button data-md="1" class="on">Rendered</button>
+      <button data-md="0">Raw text</button>
+    </div>
+    <div class="seg" id="fsSeg" title="Font size">
+      <button id="fsDown" aria-label="Smaller text">A&minus;</button>
+      <button id="fsVal" title="Reset font size" aria-label="Reset font size">17</button>
+      <button id="fsUp" aria-label="Larger text">A+</button>
+    </div>
+    <button class="btn" id="themeBtn" title="Toggle theme">&#9680;</button>
+    <button class="btn" id="loadBtn" hidden>Load data</button>
+  </header>
+  <div class="metrics" id="metrics"></div>
+  <div class="main" id="main"></div>
+</div>
+
+<dialog id="loadDialog"><div id="dialogLoader"></div></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+"use strict";
+
+/* ---------- state ---------- */
+const S = {
+  records: [], meta: [], source: "", handle: null, eol: "\n", deleted: 0, fileOpen: false,
+  view: "detail", md: true, mode: "view", // mode: view | raw | edit | json
+  q: "", facets: [], facetSel: {}, failMetric: "", sort: "file",
+  fbKey: null, metrics: [], metricMax: {}, metricPrefix: "",
+  ids: [], reps: [], previews: [], searchText: [], filtered: [], sel: -1,
+  forceShow: -1, collapsed: new Set(), jsonDraft: null, pendingFocus: null,
+};
+const STORE = "jsonlViewer.v1";
+const KEY_FS = "jsonlViewer.fontSize", KEY_SB = "jsonlViewer.sidebarCollapsed";
+const ID_KEYS = ["example_id", "id", "run_id", "uuid", "name", "key"];
+const PREVIEW_PATHS = [["inputs","question"],["inputs","messages",0,"content"],["inputs","query"],["inputs","input"],["inputs","prompt"],["question"],["input"],["prompt"],["query"]];
+const SECTION_ORDER = ["inputs", "reference_outputs", "golden", "outputs"];
+const KNOWN_SECTIONS = ["inputs", "reference_outputs", "golden", "outputs", "metadata"];
+const BAD_KEY = "_unparsed_line";
+
+/* ---------- utils ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
+};
+function getPath(o, p) { for (const k of p) { if (o == null) return undefined; o = o[k]; } return o; }
+function toast(t, ms = 1800) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), ms); }
+function fmtNum(n, key = "") {
+  if (!Number.isFinite(n)) return String(n);
+  if (/(latency|duration|seconds|time)/i.test(key)) return (Math.round(n * 100) / 100) + "s";
+  if (/cost/i.test(key)) return "$" + n.toFixed(4);
+  if (Number.isInteger(n)) return n.toLocaleString();
+  return String(Math.round(n * 1000) / 1000);
+}
+function setOwn(o, k, v) { Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true }); }
+const slug = (k) => KNOWN_SECTIONS.includes(k) ? " sec-" + k : "";
+
+/* ---------- tiny markdown (no external libs; input is escaped first) ---------- */
+function mdInline(s) {
+  let h = esc(s);
+  const codes = [];
+  h = h.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  h = h.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+  h = h.replace(/(^|[^*])\*([^*\s][^*\n]*?)\*(?!\*)/g, "$1<em>$2</em>");
+  h = h.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  return h.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
+}
+function mdBlock(src) {
+  const lines = src.replace(/\r\n?/g, "\n").split("\n"), out = [];
+  const UL = /^\s*[-*+]\s+/, OL = /^\s*\d+[.)]\s+/;
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i]; let m;
+    if (/^\s*```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue; }
+    if (!l.trim()) { i++; continue; }
+    if ((m = /^(#{1,4})\s+(.*)$/.exec(l))) { out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push("<hr>"); i++; continue; }
+    if (/^\s*>/.test(l)) { const buf = []; while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, "")); out.push(`<blockquote>${buf.map(mdInline).join("<br>")}</blockquote>`); continue; }
+    if (UL.test(l) || OL.test(l)) { const ord = OL.test(l), re = ord ? OL : UL, items = []; while (i < lines.length && re.test(lines[i])) items.push(lines[i++].replace(re, "")); out.push(`<${ord ? "ol" : "ul"}>${items.map((x) => `<li>${mdInline(x)}</li>`).join("")}</${ord ? "ol" : "ul"}>`); continue; }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|>)/.test(lines[i]) && !UL.test(lines[i]) && !OL.test(lines[i])) buf.push(lines[i++]);
+    if (!buf.length) buf.push(lines[i++]);
+    out.push(`<p>${buf.map(mdInline).join("<br>")}</p>`);
+  }
+  return out.join("");
+}
+function md(s, inline = false) {
+  if (!S.md) return `<div class="plain">${esc(s)}</div>`;
+  return inline ? mdInline(s).replace(/\n/g, "<br>") : mdBlock(s);
+}
+
+/* ---------- parsing ---------- */
+function parseText(text) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const t = text.trim();
+  if (!t) return { entries: [], errors: [], eol };
+  if (t[0] === "[") { try { const a = JSON.parse(t); if (Array.isArray(a)) return { entries: a.map((r) => ({ rec: r, raw: null })), errors: [], eol: "\n" }; } catch {} }
+  const entries = [], errors = [];
+  text.split(/\r?\n/).forEach((l, i) => {
+    if (!l.trim()) return;
+    try { entries.push({ rec: JSON.parse(l), raw: l }); }
+    catch { errors.push(i + 1); entries.push({ rec: { [BAD_KEY]: l, _line_number: i + 1 }, raw: l, bad: true }); }
+  });
+  if (errors.length && errors.length === entries.length) {
+    try { const o = JSON.parse(t); return { entries: (Array.isArray(o) ? o : [o]).map((r) => ({ rec: r, raw: null })), errors: [], eol }; } catch {}
+    return { entries: [], errors, eol };
+  }
+  return { entries, errors, eol };
+}
+
+function unsavedCount() { return S.meta.reduce((n, m) => n + (m.dirty ? 1 : 0), 0) + S.deleted + (draftDirty() ? 1 : 0); }
+function confirmDiscard() { return unsavedCount() === 0 || confirm(`You have ${unsavedCount()} unsaved change(s). Discard them and load other data?`); }
+
+function load(text, source, handle) {
+  const { entries, errors, eol } = parseText(text);
+  if (!entries.length) return { ok: false, msg: errors.length ? `Could not parse any lines (bad lines: ${errors.slice(0, 8).join(", ")}${errors.length > 8 ? "…" : ""}).` : "Nothing to load." };
+  S.records = entries.map((e) => (isObj(e.rec) ? e.rec : { value: e.rec }));
+  S.meta = entries.map((e, i) => ({ raw: e.raw, bad: !!e.bad, isNew: false, dirty: false, base: JSON.stringify(S.records[i]) }));
+  S.eol = eol; S.deleted = 0; S.handle = handle || null; S.fileOpen = true;
+  S.source = source || "pasted data";
+  S.q = ""; S.facetSel = {}; S.failMetric = ""; S.sort = "file"; S.sel = 0; S.mode = "view";
+  S.forceShow = -1; S.collapsed.clear(); S.jsonDraft = null;
+  analyze();
+  store.set(STORE, JSON.stringify({ text, source: S.source }));
+  render();
+  if (errors.length) toast(`${errors.length} line(s) are not valid JSON (${errors.slice(0, 5).join(", ")}); kept verbatim, fix them via the JSON tab.`, 4500);
+  return { ok: true };
+}
+
+/* ---------- analysis ---------- */
+function recordId(r, i) { for (const k of ID_KEYS) if (r[k] != null && typeof r[k] !== "object") return String(r[k]); return "#" + (i + 1); }
+function idKeyOf(r) { return ID_KEYS.find((k) => r[k] != null && typeof r[k] !== "object"); }
+function preview(r) {
+  for (const p of PREVIEW_PATHS) { const v = getPath(r, p); if (typeof v === "string" && v.trim()) return v; }
+  let found = "";
+  (function walk(v, d) { if (found || d > 4) return; if (typeof v === "string" && v.length > 40) { found = v; return; } if (Array.isArray(v)) v.forEach((x) => walk(x, d + 1)); else if (isObj(v)) Object.values(v).forEach((x) => walk(x, d + 1)); })(r, 0);
+  return found;
+}
+function isFeedbackObj(v) {
+  if (!isObj(v)) return false;
+  const vals = Object.values(v);
+  return vals.length > 0 && vals.some((x) => isObj(x) && "score" in x) && vals.every((x) => isObj(x) || x == null);
+}
+function scoreOf(fbEntry) {
+  if (!isObj(fbEntry)) return null;
+  let s = fbEntry.score;
+  if (typeof s === "boolean") return s ? 1 : 0;
+  if (typeof s === "number") return s;
+  if (s == null && typeof fbEntry.value === "number") return fbEntry.value;
+  if (s == null && typeof fbEntry.value === "boolean") return fbEntry.value ? 1 : 0;
+  return null;
+}
+function grade(score, max) {
+  if (score == null) return "n";
+  const m = max > 1 ? max : 1;
+  if (score >= m) return "p";
+  if (score <= 0) return "f";
+  return "w";
+}
+
+function analyze() {
+  const R = S.records;
+  S.ids = R.map(recordId);
+  const groups = {};
+  S.ids.forEach((id, i) => (groups[id] = groups[id] || []).push(i));
+  S.reps = S.ids.map((id, i) => { const g = groups[id]; return g.length > 1 ? `run ${g.indexOf(i) + 1}/${g.length}` : ""; });
+  S.previews = R.map(preview);
+  S.searchText = R.map((r) => JSON.stringify(r).toLowerCase());
+
+  S.fbKey = null;
+  const candidates = {};
+  R.forEach((r) => Object.entries(r).forEach(([k, v]) => { if (isFeedbackObj(v)) candidates[k] = (candidates[k] || 0) + 1; }));
+  const best = Object.entries(candidates).sort((a, b) => b[1] - a[1])[0];
+  S.metrics = []; S.metricMax = {};
+  if (best) {
+    S.fbKey = best[0];
+    const set = new Set();
+    R.forEach((r) => isObj(r[S.fbKey]) && Object.keys(r[S.fbKey]).forEach((m) => set.add(m)));
+    S.metrics = [...set];
+    S.metrics.forEach((m) => { let mx = 0; R.forEach((r) => { const s = scoreOf(r[S.fbKey]?.[m]); if (s != null && s > mx) mx = s; }); S.metricMax[m] = mx; });
+  }
+  S.metricPrefix = commonPrefix(S.metrics);
+
+  const paths = {};
+  const consider = (path, v) => {
+    const key = path.join(".");
+    const last = path[path.length - 1];
+    if (ID_KEYS.includes(last) || /_id$/.test(last)) return;
+    let vals;
+    if (typeof v === "string" && v.length <= 40) vals = [v];
+    else if (typeof v === "boolean") vals = [String(v)];
+    else if (Array.isArray(v) && v.length && v.every((x) => typeof x === "string" && x.length <= 40)) vals = v;
+    else return;
+    const p = (paths[key] = paths[key] || { path, multi: false, counts: {}, n: 0 });
+    if (Array.isArray(v)) p.multi = true;
+    p.n++;
+    vals.forEach((x) => (p.counts[x] = (p.counts[x] || 0) + 1));
+  };
+  R.forEach((r) => Object.entries(r).forEach(([k, v]) => {
+    if (k === S.fbKey) return;
+    if (isObj(v)) Object.entries(v).forEach(([k2, v2]) => consider([k, k2], v2));
+    else consider([k], v);
+  }));
+  S.facets = Object.values(paths)
+    .filter((p) => { const d = Object.keys(p.counts).length; return d >= 2 && d <= 24 && p.n >= R.length * 0.3; })
+    .sort((a, b) => a.path.length - b.path.length || Object.keys(a.counts).length - Object.keys(b.counts).length)
+    .slice(0, 8);
+}
+function commonPrefix(arr) {
+  if (arr.length < 2) return "";
+  let p = arr[0];
+  for (const s of arr) while (!s.startsWith(p)) p = p.slice(0, -1);
+  const cut = p.lastIndexOf("_");
+  return cut > 0 ? p.slice(0, cut + 1) : "";
+}
+const mLabel = (m) => (S.metricPrefix && m.startsWith(S.metricPrefix) ? m.slice(S.metricPrefix.length) : m);
+
+/* ---------- filtering ---------- */
+function meanScore(r) {
+  const fb = r[S.fbKey]; if (!isObj(fb)) return null;
+  const xs = S.metrics.map((m) => { const s = scoreOf(fb[m]); return s == null ? null : s / (S.metricMax[m] > 1 ? S.metricMax[m] : 1); }).filter((x) => x != null);
+  return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+}
+function applyFilters() {
+  const q = S.q.trim().toLowerCase();
+  let idx = S.records.map((_, i) => i).filter((i) => {
+    const r = S.records[i];
+    if (q && !S.searchText[i].includes(q) && !S.ids[i].toLowerCase().includes(q)) return false;
+    for (const f of S.facets) {
+      const want = S.facetSel[f.path.join(".")]; if (!want) continue;
+      const v = getPath(r, f.path);
+      const vals = Array.isArray(v) ? v.map(String) : v == null ? [] : [String(v)];
+      if (!vals.includes(want)) return false;
+    }
+    if (S.failMetric) {
+      const fb = r[S.fbKey];
+      if (S.failMetric === "__any") { if (!S.metrics.some((m) => grade(scoreOf(fb?.[m]), S.metricMax[m]) !== "p")) return false; }
+      else if (S.failMetric === "__error") { if (!r.error) return false; }
+      else if (grade(scoreOf(fb?.[S.failMetric]), S.metricMax[S.failMetric]) === "p") return false;
+    }
+    return true;
+  });
+  const lat = (r) => r.latency_seconds ?? r.outputs?.duration ?? null;
+  if (S.sort === "id") idx.sort((a, b) => S.ids[a].localeCompare(S.ids[b], undefined, { numeric: true }) || a - b);
+  else if (S.sort === "score") idx.sort((a, b) => (meanScore(S.records[a]) ?? 2) - (meanScore(S.records[b]) ?? 2) || a - b);
+  else if (S.sort === "latency") idx.sort((a, b) => (lat(S.records[b]) ?? -1) - (lat(S.records[a]) ?? -1));
+  // keep a just-added / being-edited record visible even if it no longer matches the filters
+  if (S.forceShow >= 0 && S.forceShow < S.records.length && !idx.includes(S.forceShow)) idx.unshift(S.forceShow);
+  S.filtered = idx;
+  if (!idx.includes(S.sel)) S.sel = idx.length ? idx[0] : -1;
+}
+
+/* ---------- value rendering (read-only view) ---------- */
+const looksMarkup = (s) => /^\s*<([a-zA-Z_][\w.-]*)[\s>]/.test(s) && /<\/[a-zA-Z_][\w.-]*>\s*$/.test(s);
+const looksJson = (s) => { const t = s.trim(); if (!/^[\[{]/.test(t) || t.length < 3) return false; try { JSON.parse(t); return true; } catch { return false; } };
+function preBlock(text, label) {
+  const long = text.length > 1200 || text.split("\n").length > 16;
+  return `<div class="pre-wrap">${long ? `<button class="btn sm expand" data-act="expand">expand</button>` : ""}<pre class="raw" ${label ? `aria-label="${esc(label)}"` : ""}>${esc(text)}</pre></div>`;
+}
+function renderString(s, key) {
+  if (s === "") return `<span class="empty">empty string</span>`;
+  if (looksMarkup(s)) return preBlock(s, key);
+  if (looksJson(s)) return preBlock(JSON.stringify(JSON.parse(s), null, 2), key);
+  if (s.length <= 80 && !/\n|\*\*|`|\]\(/.test(s)) return `<span class="short">${esc(s)}</span>`;
+  return `<div class="md">${md(s)}</div>`;
+}
+function isMessage(x) { return isObj(x) && typeof x.role === "string" && ("content" in x); }
+function roleClass(role) { const r = role.toLowerCase(); if (["human", "user"].includes(r)) return "human"; if (["ai", "assistant"].includes(r)) return "ai"; return "other"; }
+function cardTitle(o) { for (const k of ["id", "name", "title", "key", "label", "type"]) if (typeof o[k] === "string" || typeof o[k] === "number") return [k, String(o[k])]; return null; }
+const flat = (x) => x === null || typeof x !== "object" || (Array.isArray(x) && x.every((y) => y === null || typeof y !== "object"));
+function tableCols(v) {
+  if (!v.every(isObj) || v.some(isMessage)) return null;
+  const cols = [];
+  v.forEach((o) => Object.keys(o).forEach((k) => { if (!cols.includes(k)) cols.push(k); }));
+  if (!cols.length || cols.length > 8) return null;
+  if (!v.every((o) => Object.values(o).every(flat))) return null;
+  const fill = v.reduce((a, o) => a + Object.keys(o).length, 0) / (v.length * cols.length);
+  return fill >= 0.6 ? cols : null;
+}
+function renderTableArr(v, cols) {
+  const head = `<tr><th class="ix">#</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>`;
+  const rows = v.map((o, i) => `<tr><td class="ix">${i + 1}</td>${cols.map((c) => {
+    const x = o[c];
+    return `<td class="${typeof x === "number" ? "n" : ""}">${c in o ? renderValue(x, c, 3) : `<span class="null">–</span>`}</td>`;
+  }).join("")}</tr>`).join("");
+  return `<div class="tblwrap"><table class="rtable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function renderValue(v, key = "", depth = 0) {
+  if (v === null || v === undefined) return `<span class="null">null</span>`;
+  if (typeof v === "boolean") return `<span class="bool ${v ? "t" : "f"}">${v}</span>`;
+  if (typeof v === "number") return `<span class="num">${esc(fmtNum(v, key))}</span>`;
+  if (typeof v === "string") return renderString(v, key);
+  if (Array.isArray(v)) {
+    if (!v.length) return `<span class="empty">empty list</span>`;
+    if (v.every((x) => typeof x === "number" || typeof x === "boolean")) return `<span class="num">[${v.map(esc).join(", ")}]</span>`;
+    if (v.every((x) => typeof x === "string")) {
+      if (v.every((x) => x.length <= 32 && !/\s{2}/.test(x)) && v.length <= 12) return `<div class="inline-tags">${v.map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>`;
+      return `<ol class="items">${v.map((x) => `<li>${S.md && x.length < 600 && !x.includes("\n") ? `<span class="md">${md(x, true)}</span>` : renderString(x, key)}</li>`).join("")}</ol>`;
+    }
+    if (v.every(isMessage)) {
+      return `<div class="chat">${v.map((m) => {
+        const { role, content, ...rest } = m;
+        const body = typeof content === "string" ? (content ? `<div class="md">${md(content)}</div>` : `<span class="empty">empty</span>`) : renderValue(content, "content", depth + 1);
+        const extra = Object.keys(rest).length ? `<div style="margin-top:6px">${renderKV(rest, depth + 1)}</div>` : "";
+        return `<div class="msg ${roleClass(role)}"><div class="role">${esc(role)}</div>${body}${extra}</div>`;
+      }).join("")}</div>`;
+    }
+    const cols = tableCols(v);
+    if (cols) return renderTableArr(v, cols);
+    return `<div class="cards">${v.map((x, i) => {
+      if (!isObj(x)) return `<div class="card"><div class="ct"><span class="ix">[${i}]</span></div><div class="cb">${renderValue(x, key, depth + 1)}</div></div>`;
+      const t = cardTitle(x);
+      const rest = t ? Object.fromEntries(Object.entries(x).filter(([k]) => k !== t[0])) : x;
+      return `<div class="card"><div class="ct"><span class="ix">[${i}]</span>${t ? esc(t[1]) : ""}</div><div class="cb">${renderKV(rest, depth + 1)}</div></div>`;
+    }).join("")}</div>`;
+  }
+  if (isObj(v)) {
+    if (!Object.keys(v).length) return `<span class="empty">empty object</span>`;
+    if (isFeedbackObj(v)) return renderScores(v);
+    return renderKV(v, depth + 1);
+  }
+  return esc(String(v));
+}
+function nestable(v) {
+  if (isObj(v)) return Object.keys(v).length > 0 && !isFeedbackObj(v);
+  return Array.isArray(v) && v.length > 0 && v.some((x) => x !== null && typeof x === "object");
+}
+function renderKV(o, depth) {
+  const entries = Object.entries(o);
+  if (!entries.length) return `<span class="empty">empty object</span>`;
+  return `<div class="kv">${entries.map(([k, v]) => {
+    let val;
+    if (nestable(v)) {
+      const n = Array.isArray(v) ? v.length : Object.keys(v).length;
+      const label = Array.isArray(v) ? `${n} item${n === 1 ? "" : "s"}` : `${n} field${n === 1 ? "" : "s"}`;
+      val = `<details class="nest" ${depth <= 2 && n <= 12 ? "open" : ""}><summary>${label}</summary>${renderValue(v, k, depth)}</details>`;
+    } else val = renderValue(v, k, depth);
+    return `<div class="k">${esc(k)}</div><div class="v">${val}</div>`;
+  }).join("")}</div>`;
+}
+function renderScores(fb) {
+  const keys = S.fbKey && S.metrics.length ? [...new Set([...S.metrics.filter((m) => m in fb), ...Object.keys(fb)])] : Object.keys(fb);
+  return `<div class="scores">${keys.map((m) => {
+    const e = fb[m]; const s = scoreOf(e); const g = grade(s, S.metricMax[m] ?? 1);
+    const { score, comment, value, ...rest } = isObj(e) ? e : {};
+    const c = typeof comment === "string" && comment ? comment : "";
+    const valueHtml = value != null && typeof value !== "number" ? `<div class="extra">${renderKV({ value }, 2)}</div>` : "";
+    const restHtml = Object.keys(rest).length ? `<div class="extra">${renderKV(rest, 2)}</div>` : "";
+    return `<div class="score"><span class="badge ${g}">${s == null ? "n/a" : esc(fmtNum(s))}</span><span class="mname" title="${esc(m)}">${esc(mLabel(m))}</span>
+      <div class="cmt md ${c.length > 260 ? "clamp" : ""}" data-act="unclamp">${c ? md(c) : `<span class="empty">no comment</span>`}</div>${valueHtml}${restHtml}</div>`;
+  }).join("")}</div>`;
+}
+
+/* ---------- editing model ---------- */
+const TYPES = ["string", "number", "boolean", "null", "object", "array"];
+const typeOf = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v);
+const pj = (p) => esc(JSON.stringify(p));
+const NUM_RE = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
+
+function isDirty(i) { const m = S.meta[i]; return m.isNew || JSON.stringify(S.records[i]) !== m.base; }
+function isBadLine(i) { const m = S.meta[i]; return !!(m && m.bad && !m.dirty && !m.isNew); }
+function recAt(path) { let o = S.records[S.sel]; for (const k of path) o = o[k]; return o; }
+function convert(v, to) {
+  if (typeOf(v) === to) return v;
+  switch (to) {
+    case "string": return v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+    case "number": { if (typeof v === "string") { const t = v.trim(); return NUM_RE.test(t) ? Number(t) : 0; } return typeof v === "boolean" ? (v ? 1 : 0) : 0; }
+    case "boolean": return typeof v === "string" ? /^(true|1|yes)$/i.test(v.trim()) : typeof v === "number" ? v !== 0 : false;
+    case "null": return null;
+    case "object": if (typeof v === "string") { try { const p = JSON.parse(v); if (isObj(p)) return p; } catch {} } return {};
+    default: if (typeof v === "string") { try { const p = JSON.parse(v); if (Array.isArray(p)) return p; } catch {} } return [];
+  }
+}
+function blank(v) {
+  if (Array.isArray(v)) return v.some((x) => x !== null && typeof x === "object") ? [blank(v.find((x) => x !== null && typeof x === "object"))] : [];
+  if (isObj(v)) { const o = {}; for (const k of Object.keys(v)) setOwn(o, k, blank(v[k])); return o; }
+  if (typeof v === "string") return ""; if (typeof v === "number") return 0; if (typeof v === "boolean") return false; return null;
+}
+function renameKey(parent, oldK, newK) {
+  const entries = Object.entries(parent);
+  for (const k of Object.keys(parent)) delete parent[k];
+  entries.forEach(([k, v]) => setOwn(parent, k === oldK ? newK : k, v));
+}
+function uniqueKey(o, base) { if (!has(o, base)) return base; let n = 2; while (has(o, base + "_" + n)) n++; return base + "_" + n; }
+
+function touch(i) {
+  const r = S.records[i];
+  S.ids[i] = recordId(r, i); S.previews[i] = preview(r); S.searchText[i] = JSON.stringify(r).toLowerCase();
+  S.meta[i].dirty = isDirty(i);
+  paintItem(i); updateUnsaved();
+  clearTimeout(touch._t); touch._t = setTimeout(reanalyze, 700);
+}
+function paintItem(i) {
+  const el = document.querySelector(`.item[data-i="${i}"]`);
+  if (el) {
+    el.classList.toggle("dirty", !!S.meta[i].dirty);
+    const id = $(".id", el); if (id) { id.textContent = S.ids[i]; id.title = S.ids[i]; }
+    const pv = $(".pv", el); if (pv) pv.textContent = (S.previews[i] || "").slice(0, 240);
+  }
+  if (i === S.sel) { const h = $("#rid"); if (h) h.textContent = S.ids[i]; const t = $("#dtag"); if (t) t.hidden = !S.meta[i].dirty; const rv = $('[data-act="revert"]'); if (rv) rv.hidden = !S.meta[i].dirty || S.meta[i].isNew; }
+}
+function reanalyze() {
+  clearTimeout(touch._t); touch._t = null;
+  if (!S.records.length) return;
+  const sel = S.sel;
+  analyze();
+  const fr = $("#frow"); if (fr) fr.innerHTML = frowHtml();
+  renderMetricsStrip();
+  S.sel = sel;
+}
+function updateUnsaved() {
+  const n = unsavedCount();
+  const u = $("#unsaved"); u.hidden = n === 0; u.textContent = `${n} unsaved change${n === 1 ? "" : "s"}`;
+  $("#saveBtn").classList.toggle("primary", true);
+  document.title = (n ? "● " : "") + "JSONL Eval Viewer";
+}
+
+/* ---------- edit-mode rendering ---------- */
+function typeSel(v, path) { const t = typeOf(v); return `<select class="ed-type" data-path="${pj(path)}" title="Change type" aria-label="Type">${TYPES.map((x) => `<option ${x === t ? "selected" : ""}>${x}</option>`).join("")}</select>`; }
+function eScalarInline(v, path) {
+  const p = pj(path);
+  if (typeof v === "number") return `<input class="ed-num" data-path="${p}" type="text" inputmode="decimal" value="${esc(String(v))}" aria-label="number value">`;
+  if (typeof v === "boolean") return `<label class="ed-bool"><input type="checkbox" class="ed-boolc" data-path="${p}" ${v ? "checked" : ""}> <span>${v}</span></label>`;
+  return `<span class="null">null</span>`;
+}
+function eRow(label, v, path, parentKind, idx, count) {
+  const t = typeOf(v), container = t === "object" || t === "array";
+  const pstr = JSON.stringify(path), closed = S.collapsed.has(pstr);
+  const n = container ? (t === "array" ? v.length : Object.keys(v).length) : 0;
+  const lead = parentKind === "object" ? `<input class="ed-key" data-path="${pj(path)}" value="${esc(label)}" aria-label="Key name" spellcheck="false">` : `<span class="ed-idx">[${idx}]</span>`;
+  const tools = parentKind === "array"
+    ? `<button class="btn" data-act="emove" data-dir="-1" data-path="${pj(path)}" title="Move up" ${idx === 0 ? "disabled" : ""}>&uarr;</button><button class="btn" data-act="emove" data-dir="1" data-path="${pj(path)}" title="Move down" ${idx === count - 1 ? "disabled" : ""}>&darr;</button>`
+    : "";
+  const del = `<button class="btn danger" data-act="edel" data-path="${pj(path)}" title="Remove">&#10005;</button>`;
+  const top = path.length === 1 ? slug(path[0]) : "";
+  return `<div class="ed-row${top}${container && closed ? " closed" : ""}">
+    <div class="ed-head">${container ? `<button class="ed-tg" data-act="etoggle" data-path="${pj(path)}" aria-label="Collapse/expand">&#9662;</button>` : ""}${lead}${typeSel(v, path)}
+      ${container ? `<span class="meta">${n} ${t === "array" ? "item" : "field"}${n === 1 ? "" : "s"}</span>` : (t === "string" ? "" : eScalarInline(v, path))}
+      <span class="ed-tools">${tools}${del}</span></div>
+    ${container ? `<div class="ed-body">${eContainer(v, path)}</div>` : t === "string" ? `<textarea class="ed-str" data-path="${pj(path)}" rows="1" spellcheck="false" aria-label="${esc(String(label))}">${esc(v)}</textarea>` : ""}
+  </div>`;
+}
+function eContainer(v, path) {
+  const pstr = pj(path);
+  if (Array.isArray(v)) return v.map((x, i) => eRow(String(i), x, [...path, i], "array", i, v.length)).join("") + `<button class="btn sm ed-add" data-act="eadditem" data-path="${pstr}">+ add item</button>`;
+  return Object.keys(v).map((k) => eRow(k, v[k], [...path, k], "object")).join("") + `<button class="btn sm ed-add" data-act="eaddkey" data-path="${pstr}">+ add key</button>`;
+}
+function renderEditor(r) {
+  const rows = Object.keys(r).map((k) => eRow(k, r[k], [k], "object")).join("");
+  return `<div class="ed-root">${rows}</div><button class="btn ed-add" data-act="eaddkey" data-path="[]">+ add field</button>`;
+}
+function autosizeAll(root) {
+  root.querySelectorAll("textarea.ed-str").forEach((t) => { t.style.height = "auto"; if (t.scrollHeight > 0) t.style.height = (t.scrollHeight + 2) + "px"; });
+}
+
+/* JSON mode */
+function jsonErr(e, text) {
+  let m = e.message; const p = /position (\d+)/.exec(m);
+  if (p && !/line \d+/.test(m)) { const before = text.slice(0, +p[1]); m += ` (line ${before.split("\n").length}, column ${+p[1] - before.lastIndexOf("\n")})`; }
+  return m;
+}
+function validateJson(text) {
+  try { const v = JSON.parse(text); if (!isObj(v)) return { ok: false, err: "A record must be a JSON object ({ ... })." }; return { ok: true, value: v }; }
+  catch (e) { return { ok: false, err: jsonErr(e, text) }; }
+}
+function jsonPristine() { const i = S.sel; return isBadLine(i) ? S.meta[i].raw : JSON.stringify(S.records[i], null, 2); }
+function draftDirty() { return !!(S.jsonDraft && S.jsonDraft.i === S.sel && S.mode === "json" && S.jsonDraft.text !== S.jsonDraft.pristine); }
+function guardJson() {
+  if (!draftDirty()) { S.jsonDraft = null; return true; }
+  if (confirm("Discard the unapplied JSON edits for this record?")) { S.jsonDraft = null; return true; }
+  return false;
+}
+function renderJsonEditor() {
+  const pristine = jsonPristine();
+  if (!S.jsonDraft || S.jsonDraft.i !== S.sel) S.jsonDraft = { i: S.sel, text: pristine, pristine };
+  return `<textarea class="jsonbox" id="jsonbox" spellcheck="false" aria-label="Record JSON">${esc(S.jsonDraft.text)}</textarea>
+    <div class="jsonbar"><span class="jsonstatus" id="jstatus"></span>
+      <button class="btn" data-act="jreset">Reset</button>
+      <button class="btn" data-act="jformat">Format</button>
+      <button class="btn primary" data-act="japply" id="japply">Apply</button></div>`;
+}
+function updateJsonStatus() {
+  const box = $("#jsonbox"); if (!box) return;
+  const res = validateJson(box.value);
+  const st = $("#jstatus"), ap = $("#japply");
+  box.classList.toggle("invalid", !res.ok);
+  ap.disabled = !res.ok || !draftDirty();
+  st.className = "jsonstatus " + (res.ok ? "ok" : "err");
+  st.textContent = res.ok ? (draftDirty() ? "Valid JSON. Not applied yet." : "Valid JSON.") : "Invalid JSON: " + res.err;
+}
+function applyJson() {
+  const box = $("#jsonbox"); if (!box) return true;
+  const res = validateJson(box.value);
+  if (!res.ok) { updateJsonStatus(); toast("Cannot apply: invalid JSON"); return false; }
+  const i = S.sel;
+  S.records[i] = res.value;
+  S.jsonDraft = null;
+  touch(i); reanalyze(); renderDetail({ keep: true });
+  toast("Applied");
+  return true;
+}
+
+/* ---------- views ---------- */
+function renderMetricsStrip() {
+  const el = $("#metrics");
+  if (!S.metrics.length || !S.records.length) { el.innerHTML = ""; return; }
+  const recs = S.filtered.map((i) => S.records[i]);
+  el.innerHTML = S.metrics.map((m) => {
+    const mx = S.metricMax[m] > 1 ? S.metricMax[m] : 1;
+    const ss = recs.map((r) => scoreOf(r[S.fbKey]?.[m])).filter((x) => x != null);
+    const mean = ss.length ? ss.reduce((a, b) => a + b, 0) / ss.length : null;
+    const pass = ss.filter((x) => x >= mx).length;
+    return `<div class="metric ${S.failMetric === m ? "on" : ""}" data-metric="${esc(m)}" title="${esc(m)} — click to show non-perfect records">
+      <div class="name">${esc(mLabel(m))}</div>
+      <div class="val"><b>${mean == null ? "—" : (mean / mx * 100).toFixed(0) + "%"}</b><span>${pass}/${ss.length} pass</span></div>
+      <div class="bar"><i style="width:${ss.length ? (pass / ss.length) * 100 : 0}%"></i></div></div>`;
+  }).join("");
+}
+
+function frowHtml() {
+  const facetsHtml = S.facets.map((f) => {
+    const k = f.path.join(".");
+    const opts = Object.entries(f.counts).sort((a, b) => b[1] - a[1]);
+    return `<label>${esc(f.path[f.path.length - 1])}<select data-facet="${esc(k)}"><option value="">All</option>${opts.map(([v, c]) => `<option value="${esc(v)}" ${S.facetSel[k] === v ? "selected" : ""}>${esc(v)} (${c})</option>`).join("")}</select></label>`;
+  }).join("");
+  const metricOpts = S.metrics.length || S.records.some((r) => r.error)
+    ? `<label>needs review<select data-fail><option value="">All</option><option value="__any" ${S.failMetric === "__any" ? "selected" : ""}>Any non-perfect score</option>${S.records.some((r) => r.error) ? `<option value="__error" ${S.failMetric === "__error" ? "selected" : ""}>Has error</option>` : ""}${S.metrics.map((m) => `<option value="${esc(m)}" ${S.failMetric === m ? "selected" : ""}>✗ ${esc(mLabel(m))}</option>`).join("")}</select></label>` : "";
+  const sortHtml = `<label>sort<select data-sort>
+    <option value="file" ${S.sort === "file" ? "selected" : ""}>File order</option>
+    <option value="id" ${S.sort === "id" ? "selected" : ""}>ID</option>
+    ${S.metrics.length ? `<option value="score" ${S.sort === "score" ? "selected" : ""}>Lowest score first</option>` : ""}
+    ${S.records.some((r) => typeof r.latency_seconds === "number" || typeof r.outputs?.duration === "number") ? `<option value="latency" ${S.sort === "latency" ? "selected" : ""}>Slowest first</option>` : ""}
+  </select></label>`;
+  return sortHtml + metricOpts + facetsHtml;
+}
+function renderSidebar() {
+  return `<aside>
+    <div class="filters">
+      <input type="search" id="q" placeholder="Search all fields…  ( / )" value="${esc(S.q)}" aria-label="Search">
+      <div class="frow" id="frow">${frowHtml()}</div>
+      <div class="count"><span id="countTxt"></span><a data-act="reset">reset filters</a></div>
+    </div>
+    <div class="list" id="list"></div>
+  </aside>`;
+}
+function renderList() {
+  const list = $("#list"); if (!list) return;
+  $("#countTxt").textContent = `${S.filtered.length} of ${S.records.length} records`;
+  list.innerHTML = S.filtered.map((i) => {
+    const r = S.records[i];
+    const dots = S.metrics.length ? S.metrics.map((m) => `<span class="dot ${grade(scoreOf(r[S.fbKey]?.[m]), S.metricMax[m])}" title="${esc(mLabel(m))}: ${scoreOf(r[S.fbKey]?.[m]) ?? "n/a"}"></span>`).join("") : "";
+    const err = r.error ? `<span class="err">error</span>` : "";
+    return `<div class="item ${i === S.sel ? "sel" : ""} ${S.meta[i].dirty ? "dirty" : ""}" data-i="${i}">
+      <div class="l1"><span class="dmark" title="Unsaved changes" aria-label="Unsaved changes">&#9679;</span><span class="id" title="${esc(S.ids[i])}">${esc(S.ids[i])}</span><span class="rep">${esc(S.reps[i])}</span></div>
+      ${S.previews[i] ? `<div class="pv">${esc(S.previews[i].slice(0, 240))}</div>` : ""}
+      ${dots || err ? `<div class="dots">${dots}${err}</div>` : ""}</div>`;
+  }).join("") || `<div style="padding:1rem" class="empty">No records match.</div>`;
+}
+
+const shortScalar = (v) => v === null || typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 48 && !v.includes("\n"));
+const shortTags = (v) => Array.isArray(v) && v.length > 0 && v.length <= 10 && v.every((x) => typeof x === "string" && x.length <= 40 && !x.includes("\n"));
+function chipsFor(r, used) {
+  const chips = [];
+  const add = (label, val, cls = "") => chips.push(`<span class="chip ${cls}">${label ? `<b>${esc(label)}</b>` : ""}${esc(val)}</span>`);
+  const scalar = (k, v) => {
+    if (Array.isArray(v)) v.forEach((x) => add(k, x, "tag"));
+    else if (v === null) add(k, "null");
+    else {
+      const cls = k === "status" && typeof v === "string" ? (/success|ok|pass/i.test(v) ? "ok" : /error|fail/i.test(v) ? "bad" : "") : typeof v === "number" ? "num" : "";
+      add(k, typeof v === "number" ? fmtNum(v, k) : String(v), cls);
+    }
+  };
+  // preferred ones first, in this order, then other short scalars in file order
+  const pref = ["split", "slice", "status", "tags"];
+  const keys = Object.keys(r);
+  const order = [...pref.filter((k) => k in r), ...keys.filter((k) => !pref.includes(k))];
+  for (const k of order) {
+    if (used.has(k) || k === "error") continue;
+    const v = r[k];
+    if (shortScalar(v) || shortTags(v)) { used.add(k); scalar(k, v); }
+  }
+  // Short metadata also shows as chips, but the metadata section is always kept.
+  if (isObj(r.metadata) && Object.keys(r.metadata).length && Object.values(r.metadata).every((v) => shortScalar(v) || shortTags(v))) {
+    Object.entries(r.metadata).forEach(([k, v]) => scalar(k, v));
+  }
+  return chips;
+}
+
+function renderDetail(opts = {}) {
+  const box = $("#content"); if (!box) return;
+  const prevScroll = box.scrollTop;
+  if (S.sel < 0) { box.innerHTML = `<div class="detail"><p class="empty">No record selected.</p></div>`; return; }
+  const r = S.records[S.sel], m = S.meta[S.sel];
+  const pos = S.filtered.indexOf(S.sel);
+  const idKey = idKeyOf(r);
+  const bad = isBadLine(S.sel);
+
+  const used = new Set([idKey]);
+  const chips = S.mode === "view" || S.mode === "raw" ? chipsFor(r, used) : [];
+  if (S.reps[S.sel]) chips.unshift(`<span class="chip">${esc(S.reps[S.sel])}</span>`);
+  const errHtml = (S.mode === "view" || S.mode === "raw") && r.error ? `<div class="errorbox">${esc(typeof r.error === "string" ? r.error : JSON.stringify(r.error, null, 2))}</div>` : "";
+  used.add("error");
+  const notice = bad ? `<div class="notice">Line ${esc(r._line_number)} of the file is not valid JSON. It is kept verbatim when you save. Open the <b>JSON</b> tab to fix it.</div>` : "";
+
+  let body;
+  if (S.mode === "raw") {
+    body = `<details class="section" open><summary><span class="key">raw JSON</span></summary><div class="section-body"><pre class="raw full">${esc(JSON.stringify(r, null, 2))}</pre></div></details>`;
+  } else if (S.mode === "edit") {
+    body = renderEditor(r);
+  } else if (S.mode === "json") {
+    body = renderJsonEditor();
+  } else {
+    const rest = Object.keys(r).filter((k) => !used.has(k));
+    const fbFirst = rest.filter((k) => isFeedbackObj(r[k]));
+    const ordered = [...fbFirst, ...SECTION_ORDER.filter((k) => rest.includes(k) && !fbFirst.includes(k)), ...rest.filter((k) => !fbFirst.includes(k) && !SECTION_ORDER.includes(k) && k !== "metadata"), ...(rest.includes("metadata") && !fbFirst.includes("metadata") ? ["metadata"] : [])];
+    body = (ordered.length > 1 ? `<div class="toolrow"><button class="btn sm" data-act="collapseall">Collapse all</button><button class="btn sm" data-act="expandall">Expand all</button></div>` : "") + ordered.map((k) => {
+      const v = r[k];
+      const meta = Array.isArray(v) ? `${v.length} item${v.length === 1 ? "" : "s"}` : isObj(v) ? `${Object.keys(v).length} field${Object.keys(v).length === 1 ? "" : "s"}` : "";
+      const isEmpty = (Array.isArray(v) && !v.length) || (isObj(v) && !Object.keys(v).length) || v == null || v === "";
+      return `<details class="section${slug(k)}" ${isEmpty ? "" : "open"}><summary><span class="key">${esc(k)}</span><span class="meta">${meta}${isFeedbackObj(v) ? " · scores" : ""}</span></summary>
+        <div class="section-body">${renderValue(v, k, 0)}</div></details>`;
+    }).join("");
+  }
+
+  const modeBtn = (mode, label, title) => `<button data-mode="${mode}" class="${S.mode === mode ? "on" : ""}" title="${title}">${label}</button>`;
+  box.innerHTML = `<div class="detail">
+    <div class="rhead"><h2><span class="idk">${esc(idKey || "record")}</span><span id="rid">${esc(S.ids[S.sel])}</span><span class="dirtytag" id="dtag" ${m.dirty ? "" : "hidden"}>unsaved</span></h2>
+      <div class="nav">
+        <button class="btn" data-act="prev" title="Previous (k)">&uarr;</button>
+        <span class="count" style="align-self:center">${pos + 1} / ${S.filtered.length}</span>
+        <button class="btn" data-act="next" title="Next (j)">&darr;</button>
+      </div></div>
+    <div class="ractions">
+      <div class="seg" id="modeSeg">${modeBtn("view", "View", "Structured view")}${modeBtn("raw", "Raw", "Read-only raw JSON (r)")}${modeBtn("edit", "Edit", "Edit fields (e)")}${modeBtn("json", "JSON", "Edit the whole record as JSON")}</div>
+      <button class="btn" data-act="dup" title="Duplicate this record">Duplicate</button>
+      <button class="btn danger" data-act="del" title="Delete this record">Delete</button>
+      <button class="btn" data-act="revert" title="Discard unsaved changes to this record" ${m.dirty && !m.isNew ? "" : "hidden"}>Revert</button>
+      <button class="btn" data-act="copy" title="Copy record JSON">Copy</button>
+    </div>
+    ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
+    ${notice}${errHtml}${body}
+    <div class="help"><span><span class="kbd">j</span>/<span class="kbd">k</span> next/prev</span><span><span class="kbd">/</span> search</span><span><span class="kbd">e</span> edit</span><span><span class="kbd">r</span> raw</span><span><span class="kbd">Ctrl/Cmd+S</span> save</span><span><span class="kbd">Ctrl/Cmd+B</span> sidebar</span></div>
+  </div>`;
+  if (S.mode === "edit") autosizeAll(box);
+  if (S.mode === "json") updateJsonStatus();
+  box.scrollTop = opts.keep ? prevScroll : 0;
+  if (S.pendingFocus) {
+    const p = S.pendingFocus; S.pendingFocus = null;
+    const el = [...box.querySelectorAll(".ed-key, .ed-str, .ed-num")].find((x) => x.dataset.path === p);
+    if (el) { el.focus({ preventScroll: false }); if (el.select) el.select(); }
+  }
+}
+
+function renderTable() {
+  const box = $("#content");
+  const facetCols = S.facets.slice(0, S.metrics.length ? 1 : 3);
+  const hasLat = S.records.some((r) => typeof r.latency_seconds === "number");
+  const rows = S.filtered.map((i) => {
+    const r = S.records[i];
+    const fcells = facetCols.map((f) => { const v = getPath(r, f.path); return `<td>${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}</td>`; }).join("");
+    const mcells = S.metrics.map((m) => { const s = scoreOf(r[S.fbKey]?.[m]); return `<td class="sc"><span class="badge ${grade(s, S.metricMax[m])}">${s == null ? "–" : esc(fmtNum(s))}</span></td>`; }).join("");
+    return `<tr data-i="${i}"><td class="num">${i + 1}</td><td class="idc" title="${esc(S.ids[i])}">${S.meta[i].dirty ? `<span style="color:var(--warn)">&#9679;</span> ` : ""}${esc(S.ids[i])} <span class="rep" style="color:var(--muted)">${esc(S.reps[i])}</span></td>${fcells}
+      ${hasLat ? `<td class="num">${typeof r.latency_seconds === "number" ? esc(fmtNum(r.latency_seconds, "latency")) : ""}</td>` : ""}
+      ${S.metrics.length ? mcells : `<td class="pv">${esc((S.previews[i] || "").slice(0, 160))}</td>`}</tr>`;
+  }).join("");
+  const foot = S.metrics.length ? `<tfoot><tr><td></td><td>mean (${S.filtered.length})</td>${facetCols.map(() => "<td></td>").join("")}${hasLat ? "<td></td>" : ""}${S.metrics.map((m) => {
+    const ss = S.filtered.map((i) => scoreOf(S.records[i][S.fbKey]?.[m])).filter((x) => x != null);
+    return `<td class="sc num">${ss.length ? fmtNum(ss.reduce((a, b) => a + b, 0) / ss.length) : "–"}</td>`;
+  }).join("")}</tr></tfoot>` : "";
+  box.innerHTML = `<div class="tablewrap"><table class="grid"><thead><tr><th>#</th><th>id</th>${facetCols.map((f) => `<th title="${esc(f.path.join("."))}">${esc(f.path[f.path.length - 1])}</th>`).join("")}${hasLat ? "<th>latency</th>" : ""}
+    ${S.metrics.length ? S.metrics.map((m) => `<th class="m" title="${esc(m)}">${esc(mLabel(m)).replace(/_/g, "_<wbr>")}</th>`).join("") : "<th>preview</th>"}</tr></thead><tbody>${rows}</tbody>${foot}</table></div>`;
+}
+
+function renderContent() { S.view === "table" ? renderTable() : renderDetail(); }
+function refresh() { applyFilters(); renderMetricsStrip(); renderList(); renderContent(); }
+
+function updateHeader() {
+  const open = S.fileOpen, hasRecs = S.records.length > 0;
+  $("#loadBtn").hidden = !open;
+  $("#viewSeg").hidden = !hasRecs;
+  $("#sbBtn").hidden = !hasRecs;
+  $("#addBtn").hidden = !open; $("#saveBtn").hidden = !open; $("#saveAsBtn").hidden = !open;
+  $("#saveBtn").textContent = S.handle ? "Save" : (typeof window.showSaveFilePicker === "function" ? "Save…" : "Save (download)");
+  $("#src").textContent = hasRecs ? `${S.source} · ${S.records.length} records${S.fbKey ? ` · ${S.metrics.length} metrics` : ""}` : open ? S.source : "";
+  updateUnsaved();
+}
+function render() {
+  const hasRecs = S.records.length > 0;
+  updateHeader();
+  const main = $("#main");
+  if (!hasRecs) {
+    $("#metrics").innerHTML = "";
+    main.style.display = "block";
+    if (S.fileOpen) {
+      main.innerHTML = `<div class="empty-state"><div class="loader"><h2>No records</h2><p>Every record was removed. Add a new one, or Save to write an empty file.</p><div class="row"><button class="btn primary" data-act="addrec">+ Add record</button></div></div></div>`;
+    } else {
+      main.innerHTML = `<div class="empty-state"><div class="loader" id="mainLoader"></div></div>`;
+      mountLoader($("#mainLoader"), false);
+    }
+    return;
+  }
+  main.style.display = "";
+  main.innerHTML = renderSidebar() + `<div class="content" id="content"></div>`;
+  document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === S.view));
+  refresh();
+}
+
+/* ---------- loader ---------- */
+async function openFile(onDone) {
+  if (typeof window.showOpenFilePicker === "function") {
+    try {
+      const [h] = await showOpenFilePicker({ multiple: false, types: [{ description: "JSON Lines", accept: { "application/x-ndjson": [".jsonl", ".ndjson"], "application/json": [".json"], "text/plain": [".txt"] } }] });
+      const f = await h.getFile();
+      onDone(load(await f.text(), f.name, h));
+    } catch (e) { if (e?.name !== "AbortError") toast("Could not open file: " + e.message); }
+    return true;
+  }
+  return false;
+}
+function mountLoader(el, inDialog) {
+  el.classList.add("loader");
+  el.innerHTML = `<h2>Load records</h2>
+    <p>Paste JSONL (one JSON object per line) or a JSON array, open a file, or drop a file anywhere on the page.</p>
+    <textarea spellcheck="false" placeholder='{"id": "ex-1", "inputs": {...}, "reference_outputs": {...}}'></textarea>
+    <div class="row">
+      <button class="btn primary" data-l="load">Load</button>
+      <button class="btn" data-l="open">Open file…</button><input type="file" accept=".jsonl,.json,.ndjson,.txt" hidden>
+      ${inDialog ? `<button class="btn" data-l="cancel">Cancel</button>` : ""}
+      <span class="hint">Data stays in this browser. Saving needs a Chromium browser to overwrite the opened file.</span>
+      <span class="msg-err"></span>
+    </div>`;
+  const ta = $("textarea", el), err = $(".msg-err", el), fi = $("input[type=file]", el);
+  const done = (res) => { if (!res.ok) { err.textContent = res.msg; return; } if (inDialog && $("#loadDialog").open) $("#loadDialog").close(); };
+  const guarded = (fn) => { if (!inDialog || confirmDiscard()) fn(); };
+  $('[data-l="load"]', el).onclick = () => guarded(() => done(load(ta.value, "pasted data")));
+  $('[data-l="open"]', el).onclick = () => guarded(async () => { if (!(await openFile(done))) fi.click(); });
+  fi.onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) done(load(await f.text(), f.name)); };
+  const c = $('[data-l="cancel"]', el); if (c) c.onclick = () => $("#loadDialog").close();
+  ta.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") guarded(() => done(load(ta.value, "pasted data"))); });
+  setTimeout(() => ta.focus(), 0);
+}
+
+/* ---------- saving ---------- */
+function buildLines() {
+  return S.records.map((r, i) => { const m = S.meta[i]; return m.raw != null && !isDirty(i) ? m.raw : JSON.stringify(r); });
+}
+function serialize(lines = buildLines()) { return lines.length ? lines.join(S.eol) + S.eol : ""; }
+function suggestName() {
+  const s = S.source || "";
+  if (/\.(jsonl|ndjson)$/i.test(s)) return s;
+  if (!s || s === "pasted data") return "records.jsonl";
+  return s.replace(/\.(json|txt)$/i, "") + ".jsonl";
+}
+async function ensureWritable(h) {
+  if (!h.queryPermission) return true;
+  if ((await h.queryPermission({ mode: "readwrite" })) === "granted") return true;
+  return (await h.requestPermission({ mode: "readwrite" })) === "granted";
+}
+async function writeHandle(h, text) { const w = await h.createWritable(); try { await w.write(text); } finally { await w.close(); } }
+function download(text, name) {
+  const blob = new Blob([text], { type: "application/x-ndjson;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function markSaved(lines, text) {
+  S.records.forEach((r, i) => { const m = S.meta[i]; m.raw = lines[i]; m.base = JSON.stringify(r); m.isNew = false; m.dirty = false; });
+  S.deleted = 0; S.jsonDraft = null;
+  store.set(STORE, JSON.stringify({ text, source: S.source }));
+  if (S.records.length) { renderList(); if (S.view === "detail") renderDetail({ keep: true }); }
+  updateHeader();
+}
+async function save(as) {
+  if (!S.fileOpen) return;
+  if (S.mode === "json" && draftDirty()) { if (!applyJson()) return; }
+  if (document.activeElement && document.activeElement.blur && document.activeElement.classList.contains("ed-key")) document.activeElement.blur();
+  const lines = buildLines(), text = serialize(lines);
+  let how = "";
+  try {
+    if (S.handle && !as) {
+      if (!(await ensureWritable(S.handle))) throw new Error("write permission was denied");
+      await writeHandle(S.handle, text); how = `Saved ${S.handle.name}`;
+    } else if (typeof window.showSaveFilePicker === "function") {
+      try {
+        const h = await showSaveFilePicker({ suggestedName: suggestName(), types: [{ description: "JSON Lines", accept: { "application/x-ndjson": [".jsonl", ".ndjson"] } }] });
+        await writeHandle(h, text); S.handle = h; S.source = h.name; how = `Saved ${h.name}`;
+      } catch (e) {
+        if (e?.name === "AbortError") { toast("Save cancelled"); return; }
+        if (e?.name !== "SecurityError" && e?.name !== "TypeError") throw e;
+        download(text, suggestName()); how = `Downloaded ${suggestName()}`; // picker blocked (e.g. sandboxed iframe)
+      }
+    } else {
+      let name = suggestName();
+      if (as) { const n = prompt("File name", name); if (!n) { toast("Save cancelled"); return; } name = /\.[A-Za-z0-9]+$/.test(n) ? n : n + ".jsonl"; S.source = name; }
+      download(text, name); how = `Downloaded ${name}`;
+    }
+  } catch (e) {
+    if (e?.name === "AbortError") { toast("Save cancelled"); return; }
+    console.error(e); toast("Save failed: " + (e?.message || e) + (S.handle ? " (try Save as…)" : ""), 4500); return;
+  }
+  markSaved(lines, text);
+  toast(how);
+}
+
+/* ---------- record operations ---------- */
+function flushEditFocus() { const a = document.activeElement; if (a && a.classList && a.classList.contains("ed-key")) a.blur(); }
+function addRecord(dup) {
+  if (!guardJson()) return;
+  flushEditFocus();
+  let rec; const cur = S.sel >= 0 ? S.records[S.sel] : null;
+  if (dup && cur) rec = JSON.parse(JSON.stringify(cur));
+  else if (cur) rec = blank(cur);
+  else if (S.records.length) rec = blank(S.records[S.records.length - 1]);
+  else rec = { id: "new-1", inputs: {}, reference_outputs: {}, metadata: {} };
+  const k = idKeyOf(rec) || (has(rec, "id") && rec.id === "" ? "id" : null);
+  if (k) {
+    const taken = new Set(S.ids);
+    const stem = dup && typeof rec[k] === "string" ? rec[k] + "-copy" : "new";
+    if (typeof rec[k] === "string" && (!dup || taken.has(rec[k]))) { let n = 1, c = dup ? stem : `${stem}-${S.records.length + 1}`; while (taken.has(c)) c = `${stem}${dup ? "-" : "-"}${++n}`; rec[k] = c; }
+  }
+  const at = S.sel >= 0 ? S.sel + 1 : S.records.length;
+  S.records.splice(at, 0, rec);
+  S.meta.splice(at, 0, { raw: null, bad: false, isNew: true, dirty: true, base: null });
+  S.sel = at; S.forceShow = at; S.mode = "edit"; S.jsonDraft = null; S.collapsed.clear(); S.view = "detail";
+  analyze();
+  if (S.records.length === 1) render(); else { document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === "detail")); refresh(); updateHeader(); }
+  const li = document.querySelector(`.item[data-i="${at}"]`); li && li.scrollIntoView({ block: "nearest" });
+  toast(dup ? "Record duplicated" : "Record added");
+}
+function deleteRecord() {
+  if (S.sel < 0) return;
+  if (!confirm(`Delete record "${S.ids[S.sel]}"? This is applied to the file when you save.`)) return;
+  const i = S.sel;
+  if (!S.meta[i].isNew) S.deleted++;
+  S.records.splice(i, 1); S.meta.splice(i, 1);
+  S.jsonDraft = null; S.forceShow = -1; S.collapsed.clear();
+  S.sel = Math.min(i, S.records.length - 1);
+  analyze();
+  render();
+  toast("Record deleted (unsaved)");
+}
+function revertRecord() {
+  const i = S.sel, m = S.meta[i];
+  if (m.isNew || !m.dirty) return;
+  if (!confirm("Discard your unsaved changes to this record?")) return;
+  S.records[i] = JSON.parse(m.base); S.jsonDraft = null;
+  touch(i); reanalyze(); renderDetail({ keep: true });
+}
+function setMode(mode) {
+  if (mode === S.mode) return;
+  if (!guardJson()) return;
+  flushEditFocus();
+  S.mode = mode; S.jsonDraft = null;
+  if (mode === "edit" || mode === "json") S.forceShow = S.sel;
+  if (S.view === "table") { S.view = "detail"; document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === "detail")); }
+  renderDetail();
+  if (mode === "json") $("#jsonbox")?.focus();
+}
+function toggleEdit() { setMode(S.mode === "edit" ? "view" : "edit"); }
+
+/* ---------- events ---------- */
+function select(i) {
+  if (i !== S.sel && !guardJson()) return;
+  if (i !== S.sel) { S.forceShow = -1; S.collapsed.clear(); S.jsonDraft = null; flushEditFocus(); }
+  S.sel = i;
+  if (S.view === "table") { S.view = "detail"; document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === "detail")); }
+  if (touch._t) reanalyze();
+  renderList(); renderDetail();
+  const el = document.querySelector(`.item[data-i="${i}"]`); el && el.scrollIntoView({ block: "nearest" });
+}
+function step(d) { const p = S.filtered.indexOf(S.sel); const n = S.filtered[p + d]; if (n !== undefined) select(n); }
+
+function structural(focusPath) {
+  touch(S.sel);
+  S.pendingFocus = focusPath ? JSON.stringify(focusPath) : null;
+  renderDetail({ keep: true });
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  const item = t.closest(".item[data-i], tr[data-i]"); if (item) return select(+item.dataset.i);
+  const metric = t.closest(".metric[data-metric]"); if (metric) { S.failMetric = S.failMetric === metric.dataset.metric ? "" : metric.dataset.metric; S.forceShow = -1; const sel = $("select[data-fail]"); if (sel) sel.value = S.failMetric; return refresh(); }
+  const vb = t.closest("#viewSeg button"); if (vb) { S.view = vb.dataset.view; document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b === vb)); return renderContent(); }
+  const mb = t.closest("#mdSeg button"); if (mb) { S.md = mb.dataset.md === "1"; document.querySelectorAll("#mdSeg button").forEach((b) => b.classList.toggle("on", b === mb)); return renderContent(); }
+  const modeB = t.closest("#modeSeg button"); if (modeB) return setMode(modeB.dataset.mode);
+  const actEl = t.closest("[data-act]");
+  const act = actEl?.dataset.act;
+  if (!act) return;
+  const path = actEl.dataset.path ? JSON.parse(actEl.dataset.path) : null;
+  switch (act) {
+    case "prev": step(-1); break;
+    case "next": step(1); break;
+    case "copy": navigator.clipboard?.writeText(JSON.stringify(S.records[S.sel], null, 2)).then(() => toast("Record JSON copied"), () => toast("Copy failed")); break;
+    case "expand": { const pre = t.closest(".pre-wrap").querySelector("pre"); pre.classList.toggle("full"); t.textContent = pre.classList.contains("full") ? "collapse" : "expand"; break; }
+    case "unclamp": actEl.classList.toggle("clamp"); break;
+    case "reset": S.q = ""; S.facetSel = {}; S.failMetric = ""; S.sort = "file"; S.forceShow = -1; render(); break;
+    case "collapseall": document.querySelectorAll("#content details").forEach((d) => (d.open = false)); break;
+    case "expandall": document.querySelectorAll("#content details").forEach((d) => (d.open = true)); break;
+    case "dup": addRecord(true); break;
+    case "addrec": addRecord(false); break;
+    case "del": deleteRecord(); break;
+    case "revert": revertRecord(); break;
+    case "etoggle": { const row = actEl.closest(".ed-row"), k = JSON.stringify(path); row.classList.toggle("closed"); row.classList.contains("closed") ? S.collapsed.add(k) : S.collapsed.delete(k); break; }
+    case "eadditem": {
+      const arr = recAt(path); const last = arr[arr.length - 1];
+      arr.push(arr.length ? blank(last) : ""); structural([...path, arr.length - 1]); break;
+    }
+    case "eaddkey": {
+      const obj = path.length ? recAt(path) : S.records[S.sel];
+      const k = uniqueKey(obj, "new_key"); setOwn(obj, k, ""); S.collapsed.delete(JSON.stringify([...path, k])); structural([...path, k]); break;
+    }
+    case "edel": {
+      const parent = recAt(path.slice(0, -1)), k = path[path.length - 1];
+      if (Array.isArray(parent)) parent.splice(k, 1); else delete parent[k];
+      structural(); break;
+    }
+    case "emove": {
+      const arr = recAt(path.slice(0, -1)), i = path[path.length - 1], j = i + +actEl.dataset.dir;
+      if (j < 0 || j >= arr.length) break;
+      [arr[i], arr[j]] = [arr[j], arr[i]]; S.collapsed.clear(); structural(); break;
+    }
+    case "jreset": { const box = $("#jsonbox"); S.jsonDraft = { i: S.sel, text: jsonPristine(), pristine: jsonPristine() }; box.value = S.jsonDraft.text; updateJsonStatus(); break; }
+    case "jformat": { const box = $("#jsonbox"); const res = validateJson(box.value); if (res.ok) { box.value = JSON.stringify(res.value, null, 2); S.jsonDraft.text = box.value; } updateJsonStatus(); break; }
+    case "japply": applyJson(); break;
+  }
+});
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t.id === "q") { S.q = t.value; S.forceShow = -1; refresh(); return; }
+  if (t.id === "jsonbox") { S.jsonDraft.text = t.value; updateJsonStatus(); updateUnsaved(); return; }
+  if (!t.dataset || t.dataset.path === undefined) return;
+  const path = JSON.parse(t.dataset.path), key = path[path.length - 1];
+  if (t.classList.contains("ed-str")) {
+    recAt(path.slice(0, -1))[key] = t.value; t.style.height = "auto"; t.style.height = (t.scrollHeight + 2) + "px"; touch(S.sel);
+  } else if (t.classList.contains("ed-num")) {
+    const s = t.value.trim();
+    if (NUM_RE.test(s) && Number.isFinite(Number(s))) { t.classList.remove("invalid"); t.title = ""; recAt(path.slice(0, -1))[key] = Number(s); touch(S.sel); }
+    else { t.classList.add("invalid"); t.title = "Not a valid JSON number; the previous value is kept"; }
+  }
+});
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.facet !== undefined) { S.facetSel[t.dataset.facet] = t.value; S.forceShow = -1; refresh(); return; }
+  if (t.dataset.fail !== undefined) { S.failMetric = t.value; S.forceShow = -1; refresh(); return; }
+  if (t.dataset.sort !== undefined) { S.sort = t.value; S.forceShow = -1; refresh(); return; }
+  if (t.dataset.path === undefined) return;
+  const path = JSON.parse(t.dataset.path), key = path[path.length - 1];
+  if (t.classList.contains("ed-boolc")) { recAt(path.slice(0, -1))[key] = t.checked; t.nextElementSibling.textContent = String(t.checked); touch(S.sel); }
+  else if (t.classList.contains("ed-num")) { if (t.classList.contains("invalid")) { t.value = String(recAt(path.slice(0, -1))[key]); t.classList.remove("invalid"); t.title = ""; } }
+  else if (t.classList.contains("ed-type")) {
+    const parent = recAt(path.slice(0, -1)), old = parent[key], to = t.value;
+    if (old !== null && typeof old === "object" && (Array.isArray(old) ? old.length : Object.keys(old).length) && !confirm("Changing the type discards the contents of this " + typeOf(old) + ". Continue?")) { t.value = typeOf(old); return; }
+    parent[key] = convert(old, to); structural(to === "string" || to === "number" ? path : null);
+  } else if (t.classList.contains("ed-key")) {
+    const parent = recAt(path.slice(0, -1)), nk = t.value;
+    if (nk === key) return;
+    if (nk === "" || nk === "__proto__" || has(parent, nk)) { toast(nk === "" ? "Key cannot be empty" : has(parent, nk) ? `Key "${nk}" already exists` : "Key not allowed"); t.value = key; return; }
+    renameKey(parent, key, nk); S.collapsed.delete(JSON.stringify(path)); structural();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && !e.altKey && e.key.toLowerCase() === "s") { e.preventDefault(); if (!$("#loadDialog").open) save(e.shiftKey); return; }
+  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") { e.preventDefault(); if (S.records.length) toggleSidebar(); return; }
+  if ($("#loadDialog").open) return;
+  const tag = document.activeElement?.tagName;
+  if (e.target.id === "jsonbox" && mod && e.key === "Enter") { e.preventDefault(); applyJson(); return; }
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) { if (e.key === "Escape") document.activeElement.blur(); return; }
+  if (!S.records.length || mod || e.altKey) return;
+  if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); step(1); }
+  else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); step(-1); }
+  else if (e.key === "/") { e.preventDefault(); $("#q")?.focus(); }
+  else if (e.key === "r") { if (S.view === "detail") setMode(S.mode === "raw" ? "view" : "raw"); }
+  else if (e.key === "e") { if (S.view === "detail") { e.preventDefault(); toggleEdit(); } }
+  else if (e.key === "b") toggleSidebar();
+});
+
+$("#loadBtn").onclick = () => { mountLoader($("#dialogLoader"), true); $("#loadDialog").showModal(); };
+$("#loadDialog").addEventListener("click", (e) => { if (e.target.id === "loadDialog") e.target.close(); });
+$("#addBtn").onclick = () => addRecord(false);
+$("#saveBtn").onclick = () => save(false);
+$("#saveAsBtn").onclick = () => save(true);
+
+window.addEventListener("beforeunload", (e) => { if (unsavedCount() > 0) { e.preventDefault(); e.returnValue = ""; return ""; } });
+
+// sidebar
+function setSidebar(collapsed) {
+  $("#app").classList.toggle("sb-off", collapsed);
+  $("#sbBtn").setAttribute("aria-expanded", String(!collapsed));
+  store.set(KEY_SB, collapsed ? "1" : "0");
+}
+function toggleSidebar() { setSidebar(!$("#app").classList.contains("sb-off")); }
+$("#sbBtn").onclick = toggleSidebar;
+setSidebar(store.get(KEY_SB) === "1");
+
+// font size
+let fs = 17;
+function setFs(n) { fs = Math.max(12, Math.min(28, n)); document.documentElement.style.setProperty("--fs", fs + "px"); $("#fsVal").textContent = String(fs); store.set(KEY_FS, String(fs)); if (S.mode === "edit") autosizeAll(document); }
+$("#fsDown").onclick = () => setFs(fs - 1);
+$("#fsUp").onclick = () => setFs(fs + 1);
+$("#fsVal").onclick = () => setFs(17);
+{ const v = parseInt(store.get(KEY_FS), 10); setFs(Number.isFinite(v) ? v : 17); }
+
+// theme
+const applyTheme = (t) => { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; };
+applyTheme(store.get("jsonlViewer.theme"));
+$("#themeBtn").onclick = () => {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const next = dark ? "light" : "dark"; applyTheme(next); store.set("jsonlViewer.theme", next);
+};
+
+// drag & drop
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types?.includes("Files")) { dragDepth++; document.body.classList.add("dropping"); } });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dropping"); } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", async (e) => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dropping");
+  const item = e.dataTransfer?.items?.[0];
+  const hp = item && typeof item.getAsFileSystemHandle === "function" ? item.getAsFileSystemHandle().catch(() => null) : null; // must start synchronously
+  const f = e.dataTransfer?.files?.[0]; if (!f) return;
+  if (S.fileOpen && !confirmDiscard()) return;
+  let h = hp ? await hp : null; if (h && h.kind !== "file") h = null;
+  const res = load(await f.text(), f.name, h);
+  if (!res.ok) toast(res.msg); else if ($("#loadDialog").open) $("#loadDialog").close();
+});
+
+// restore last session
+try {
+  const saved = JSON.parse(store.get(STORE) || "null");
+  if (saved?.text) { const res = load(saved.text, saved.source); if (!res.ok) render(); } else render();
+} catch { render(); }
+})();
+</script>
+</body>
+</html>

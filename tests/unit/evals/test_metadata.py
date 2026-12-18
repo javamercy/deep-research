@@ -1,6 +1,6 @@
 """Experiment metadata: git state, prompt hashes and per-node model settings.
 
-Baseline: APPROACH §7 metadata list; keys read by evals.tools.export_experiment.
+Baseline: existing behavior of `evals.metadata`; keys read by `evals.tools.export_experiment`.
 """
 
 from __future__ import annotations
@@ -132,7 +132,7 @@ def test_build_metadata_has_the_keys_the_export_reads(tmp_path: Path) -> None:
     assert meta["dataset_splits"] is None
     assert meta["provider_routing_constrained"] is True
     assert meta["configuration_hash"] == md.configuration_hash(Configuration())
-    assert meta["pipeline"] == {"research_review": True, "report_review": True}
+    assert meta["pipeline"] == {"research_review": False, "report_review": False}
     assert meta["judge"] is None
     assert meta["simulated_user"] is None
     assert meta["models"] == sorted({node["model"] for node in meta["agent_llm"].values()})
@@ -204,12 +204,18 @@ def test_build_metadata_records_the_simulated_user(tmp_path: Path) -> None:
 
 
 def test_switched_off_stages_are_readable_and_change_the_configuration_hash() -> None:
-    configuration = Configuration(enable_report_review=False)
+    configuration = Configuration()  # both reviewers are off by default
 
-    assert md.pipeline_switches(configuration) == {"research_review": True, "report_review": False}
+    assert md.pipeline_switches(configuration) == {
+        "research_review": False,
+        "report_review": False,
+    }
     assert md.pipeline_switches(None) is None
     assert md.disabled_stages({"pipeline": md.pipeline_switches(configuration)}) == [
-        "report_review"
+        "report_review",
+        "research_review",
     ]
     assert md.disabled_stages({}) == []
-    assert md.configuration_hash(configuration) != md.configuration_hash(Configuration())
+    assert md.configuration_hash(configuration) != md.configuration_hash(
+        Configuration(enable_report_review=True)
+    )

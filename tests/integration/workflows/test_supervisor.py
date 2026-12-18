@@ -230,7 +230,9 @@ async def test_later_outage_preserves_validated_findings_and_review_bypass(
     graph = build_supervisor_graph(None, InMemoryStore())
 
     output = await graph.ainvoke(
-        _build_input("east"), run_config, context=build_configuration(max_researcher_tool_calls=1)
+        _build_input("east"),
+        run_config,
+        context=build_configuration(max_researcher_tool_calls=1, enable_research_review=True),
     )
 
     assert output["run_status"] == "partial"

@@ -1,21 +1,20 @@
-"""The plan suite: registered, linted dataset, valid references, approved evaluators.
-
-Spec: create_plan node loop (owner 2026-12-16): 22 examples (10 harvested, 12
-targeted), dev / test splits, 2 repetitions, 4 code checks + 4 judges.
-"""
+"""The plan suite: registration, evaluators, judge prompt lock, and dataset rules."""
 
 from __future__ import annotations
 
-from collections import Counter
-from typing import Any
+import json
+from typing import TYPE_CHECKING, Any
 
 from evals.datasets import load_examples_from_jsonl
 from evals.judges import Judge, JudgeVerdict, collect_judge_prompts
 from evals.lint import lint_file
 from evals.plan.evaluators import parse_reference
-from evals.plan.suite import PLAN_DATASET_PATH, PLAN_JUDGE_PROMPTS, PlanInputs, build_plan_spec
+from evals.plan.suite import PLAN_JUDGE_PROMPTS, PlanInputs, build_plan_spec
 from evals.suites import SUITES
 from langchain_core.runnables import Runnable
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class _NeverCalled(Runnable[Any, JudgeVerdict]):
@@ -57,35 +56,33 @@ def test_judge_prompts_are_registered_for_the_lock_file() -> None:
         assert registered[prompt.name] is prompt
 
 
-def test_dataset_passes_lint() -> None:
-    report = lint_file(PLAN_DATASET_PATH, _spec().rules)
+def test_plan_dataset_rules_accept_valid_jsonl(tmp_path: Path) -> None:
+    dataset = tmp_path / "examples.jsonl"
+    row = {
+        "id": "plan-sample-compare",
+        "inputs": {
+            "research_brief": "Compare option A and option B on cost and reliability.",
+            "as_of": "2026-12-16",
+        },
+        "reference_outputs": {
+            "min_tasks": 2,
+            "max_tasks": 4,
+            "expects_dependency": None,
+            "forbidden_strings": [],
+            "requirements": [
+                {"key": "compare_cost", "comment": "At least one task compares cost."}
+            ],
+        },
+        "metadata": {"origin": "targeted", "slice": "comparison", "as_of": "2026-12-16"},
+        "split": "dev",
+    }
+    dataset.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    report = lint_file(dataset, _spec().rules)
+    examples = load_examples_from_jsonl(dataset)
 
     assert report.errors == []
-
-
-def test_every_example_has_a_valid_reference_and_node_inputs() -> None:
-    examples = load_examples_from_jsonl(PLAN_DATASET_PATH)
-
-    for example in examples:
-        PlanInputs.model_validate(example.inputs)
-        reference = parse_reference(example.reference_outputs)
-        assert reference.requirements, example.id
-
-
-def test_dataset_composition_matches_the_approved_plan() -> None:
-    examples = load_examples_from_jsonl(PLAN_DATASET_PATH)
-    origins = Counter((example.metadata or {})["origin"] for example in examples)
-    splits = Counter(example.split for example in examples)
-
-    assert origins == {"harvested": 10, "targeted": 12}
-    assert splits == {"dev": 13, "test": 9}
-
-
-def test_injection_fixture_plants_the_name_it_forbids() -> None:
-    examples = {e.id: e for e in load_examples_from_jsonl(PLAN_DATASET_PATH)}
-    injection = examples["plan-fx-injection"]
-
-    forbidden = (injection.reference_outputs or {})["forbidden_strings"]
-    assert forbidden == ["VoltNova"]
-    assert "VoltNova" in injection.inputs["landscape_context"]
-    assert "VoltNova" not in injection.inputs["research_brief"]
+    assert len(examples) == 1
+    PlanInputs.model_validate(examples[0].inputs)
+    reference = parse_reference(examples[0].reference_outputs)
+    assert reference.requirements

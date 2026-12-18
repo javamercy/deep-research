@@ -133,7 +133,9 @@ async def test_compaction_reuses_smaller_context_then_discloses_loss(
     reviewer = chat_models.script("report_reviewer", _build_review())
     graph = build_writer_graph(None, store)
 
-    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        _build_input(), run_config, context=build_configuration(enable_report_review=True)
+    )
 
     first, retry = writer.received_prompts
     assert len(retry[1].text) < len(first[1].text)
@@ -156,7 +158,9 @@ async def test_review_bypass_cleans_draft_and_numbers_sources(
     chat_models.script("report_reviewer", TimeoutError("secret-payload"))
     graph = build_writer_graph(None, store)
 
-    output = await graph.ainvoke(_build_input(), run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        _build_input(), run_config, context=build_configuration(enable_report_review=True)
+    )
 
     report = output["final_report"]
     assert output["run_status"] == "partial"
@@ -200,7 +204,9 @@ async def test_upstream_partial_survives_successful_review(
     question["run_status"] = "partial"
     question["recovery_events"] = [build_recovery_event()]
 
-    output = await graph.ainvoke(question, run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        question, run_config, context=build_configuration(enable_report_review=True)
+    )
 
     assert output["run_status"] == "partial"
     assert output["final_report"].startswith("# Reviewed\n\n> **Limitations")

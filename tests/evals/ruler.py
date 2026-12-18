@@ -1,4 +1,4 @@
-"""Ruler test harness (APPROACH §6, `docs/evals/agents/evaluator-tester.md`).
+"""Ruler test harness for eval evaluators (see `docs/evals.md`).
 
 Proves an evaluator measures what it claims before it scores real data:
 
@@ -16,8 +16,6 @@ Every evaluator call goes through LangSmith's `run_evaluator(...).aevaluate_run`
 the same path `aevaluate` uses, so a test cannot pass on a call style LangSmith
 would not make. Judge results can be cached (`VerdictCache`) so judge packs
 re-run for free until the prompt or model changes.
-
-Targets are proposals until the owner agrees them (APPROACH §6).
 """
 
 from __future__ import annotations
@@ -39,7 +37,7 @@ if TYPE_CHECKING:
 
     from tests.evals.report_changes import TextChange
 
-# Proposals (APPROACH §6), to be agreed with the owner.
+# Default readiness thresholds for code and judge ruler packs.
 CODE_MUTATION_TARGET: Final[float] = 0.90
 JUDGE_MUTATION_TARGET: Final[float] = 0.80
 CODE_MAX_FLIP_RATE: Final[float] = 0.0
@@ -198,7 +196,7 @@ class RulerReport:
         return lines
 
     def progress_row(self, *, min_mutation_score: float, max_flip_rate: float) -> str:
-        """The evaluator's row for the node's `PROGRESS.md` (evaluator-tester brief)."""
+        """Format a Markdown summary row for this evaluator's ruler run."""
         score = self.mutation_score
         held, total = self.invariance_held
         edge_ok, edge_total = self.edge_cases_ok

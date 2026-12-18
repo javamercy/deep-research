@@ -1,4 +1,4 @@
-"""Suite specification (APPROACH §7): everything the runner needs to start one experiment."""
+"""Suite specification: everything the runner needs to start one experiment."""
 
 from __future__ import annotations
 

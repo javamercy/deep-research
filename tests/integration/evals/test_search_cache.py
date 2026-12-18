@@ -1,6 +1,6 @@
 """The eval search cache stores every Tavily response and fetches live only on a miss.
 
-Baseline: APPROACH §9 Determinism and ROADMAP Phase 0 "Search cache".
+Baseline: existing behavior of `evals.e2e.search_cache` (see `docs/evals.md`).
 """
 
 from __future__ import annotations

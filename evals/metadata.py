@@ -1,4 +1,4 @@
-"""Experiment metadata (APPROACH §7): what makes a score traceable to the code that made it.
+"""Experiment metadata: what makes a score traceable to the code that made it.
 
 Every experiment the runner starts carries:
 - `git`: commit SHA, branch and a dirty flag (tracked changes or untracked files);
@@ -12,10 +12,10 @@ Every experiment the runner starts carries:
   (models, providers, limits); the pre-run cost estimate only uses past
   experiments with the same hash;
 - `provider_routing_constrained`: whether every node's OpenRouter routing is
-  constrained (APPROACH §9): pinned to one endpoint with fallbacks off, or
+  constrained: pinned to one endpoint with fallbacks off, or
   filtered to named quantizations under a completion price cap. False for
   suites with no agent and for non-OpenRouter nodes;
-- `judge`: judge model and prompt version (`None` until judge plumbing exists);
+- `judge`: judge model and prompt version (`None` for suites without a judge);
 - `simulated_user`: simulated-user model, provider and prompt hash (`None` for
   suites without one);
 - `dataset_name`, `dataset_version` (tag), `dataset_splits`, `num_repetitions`,

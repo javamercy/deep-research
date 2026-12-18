@@ -261,7 +261,9 @@ async def test_run_research_session_reports_partial_status_on_review_bypass(
 
     outcome = await run_research_session(
         question="Compare the rail routes.",
-        configuration=build_configuration(allow_clarification=False, max_researcher_tool_calls=1),
+        configuration=build_configuration(
+            allow_clarification=False, max_researcher_tool_calls=1, enable_report_review=True
+        ),
     )
 
     assert outcome.run_status == "partial"

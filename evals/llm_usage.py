@@ -1,6 +1,6 @@
 """Calls, tokens and OpenRouter cost of eval-side LLM calls (judge, simulated user).
 
-Kept apart from agent cost (APPROACH §7). `UsageCallback` is passed in the
+Kept apart from agent cost. `UsageCallback` is passed in the
 `callbacks` of one logical call (a verdict, a simulated-user turn) and sees every
 model attempt inside it, retries included. `ChatOpenRouter` puts OpenRouter's
 `usage.cost` in `response_metadata["cost"]` (`langchain-openrouter` 0.3.0 source).

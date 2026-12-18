@@ -1,6 +1,6 @@
 [project]
 name = "delve-anything"
-version = "0.1.0"
+version = "0.2.0"
 description = "Multi-agent deep research CLI that plans, searches the web, and writes cited reports"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -10,7 +10,7 @@ authors = [{ name = "Emre Kurşun" }]
 keywords = ["agents", "cli", "deep-research", "langchain", "langgraph", "llm", "web-search"]
 classifiers = [
     "Private :: Do Not Upload", # Distributed through Git only; PyPI rejects this classifier
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",

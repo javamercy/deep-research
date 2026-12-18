@@ -1,4 +1,4 @@
-"""Ruler packs for the E2E code evaluators (APPROACH §6, owner 2026-12-16).
+"""Ruler packs for the E2E code evaluators.
 
 Scored evaluators (`citation_integrity`, `run_completed`, `clarification_decision`)
 must be `ready`: both outcomes, mutation score >= the code target, every

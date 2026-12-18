@@ -1,6 +1,6 @@
 """trace_digest: every node in order, LLM calls on the step that made them, fixed cut rule.
 
-Baseline: langsmith-engineer §2 (trace_digest) and §3 (complete, deterministic, loud gaps).
+Baseline: existing behavior of `evals.tools.trace_digest` (complete, deterministic, loud gaps).
 """
 
 from __future__ import annotations
@@ -241,7 +241,7 @@ def test_crashed_run_is_reported_by_its_error(
     )
 
 
-# Split digest for two-pass trace analysis (owner, 2026-12-16).
+# Split digest for two-pass trace analysis.
 
 
 def _writer_run(**overrides: Any) -> dict:

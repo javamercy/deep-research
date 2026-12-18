@@ -1,4 +1,4 @@
-"""Simulated user (APPROACH §2, data-steward brief): answers the agent's clarification questions.
+"""Simulated user: answers the agent's clarification questions during E2E runs.
 
 - Model: Tencent Hy4 Flash on OpenRouter, pinned to the Pearl Research fp8
   endpoint with fallbacks off (cheapest non-spot endpoint, the same fp8 precision

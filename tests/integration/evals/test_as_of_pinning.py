@@ -1,8 +1,7 @@
 """`as_of` reaches every date-aware prompt, and the real clock reaches none.
 
-Baseline: ROADMAP Phase 0, "`as_of` date pinning reaches every date-aware prompt".
 Runs the whole graph on scripted models with a far-future `as_of`, so a prompt
-that silently used today's date would show up.
+that silently used today's date would show up (see `docs/evals.md`).
 """
 
 from __future__ import annotations

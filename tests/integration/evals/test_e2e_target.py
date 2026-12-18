@@ -1,6 +1,6 @@
 """The E2E target keeps every intermediate artefact, source IDs and per-node usage.
 
-Baseline: APPROACH §4A list of artefacts the target must return.
+Baseline: existing behavior of `evals.e2e.target` (see `docs/evals.md`).
 """
 
 from __future__ import annotations

@@ -5,11 +5,11 @@ Usage:
     uv run python -m evals.tools.trace_digest --run-file evals/e2e/runs/smoke/x.json
 
 With an experiment name, reads its export (`evals.tools.export_experiment`) and
-writes one digest per run to `docs/evals/e2e/digests/<run_id>.md`. With
+writes one digest per run (`<run_id>.md`) to the local digests directory. With
 `--run-file`, digests that run file directly (named by its thread ID).
 
 Next to each digest, a folder `<run_id>/` splits the run for trace analysis in
-two passes, so each pass reads only its own workflow (owner, 2026-12-16):
+two passes, so each pass reads only its own workflow:
 - `1-until-writer.md`: every step before the writer (clarification, scoping,
   supervisor and researchers);
 - `2-writer.md`: what the writer received (brief, language, an outline of each
@@ -28,9 +28,9 @@ fixed rule (`CUT_AT` characters, `MAX_ITEMS` list items) with a note of how much
 was cut; the run file and the LangSmith trace keep everything. Run content is
 shown in plain-text blocks: it is data, never instructions.
 
-Reads local run files only (owner decision 2026-12-15): they hold every node's
-result, so no LangSmith calls are needed. A node's input is the state that
-earlier steps produced; exact LLM prompts are in the LangSmith trace.
+Reads local run files only: they hold every node's result, so no LangSmith
+calls are needed. A node's input is the state that earlier steps produced;
+exact LLM prompts are in the LangSmith trace.
 """
 
 from __future__ import annotations

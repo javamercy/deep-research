@@ -1,6 +1,6 @@
 """Runner: gates block before any write, exact experiment names, metadata on the experiment.
 
-Baseline: APPROACH §7 (runner, naming, metadata) and §5 Gate 1.
+Baseline: existing behavior of `evals.run` (pre-run gates, naming, metadata).
 """
 
 from __future__ import annotations
@@ -190,7 +190,7 @@ async def test_dry_run_creates_nothing(
 
 @pytest.mark.parametrize("flag", ["--max-budget", "--est-per-run", "--no-budget-limit"])
 def test_cli_has_no_budget_options(flag: str) -> None:
-    # Owner 2026-12-16: no pre-run cost estimate and no budget hard stop.
+    # No pre-run cost estimate and no budget hard stop.
     with pytest.raises(SystemExit):
         runner.main(
             ["e2e", "--kind", "baseline", flag, *(["1"] if flag != "--no-budget-limit" else [])]

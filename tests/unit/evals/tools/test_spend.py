@@ -1,6 +1,6 @@
 """spend: agent cost from exports, judge and simulated user kept apart, gaps never filled in.
 
-Baseline: langsmith-engineer §2 (spend) and §3 (separated costs, completeness).
+Baseline: existing behavior of `evals.tools.spend` (separated costs and completeness).
 """
 
 from __future__ import annotations

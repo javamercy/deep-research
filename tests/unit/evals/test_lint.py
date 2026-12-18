@@ -1,6 +1,6 @@
-"""Dataset lint (Gate 1): every rule blocks or warns as APPROACH §5 says.
+"""Dataset lint: every rule blocks or warns according to its contract.
 
-Baseline: evals.lint.lint_lines / lint_file.
+Baseline: existing behavior of `evals.lint.lint_lines` and `evals.lint.lint_file`.
 """
 
 from __future__ import annotations

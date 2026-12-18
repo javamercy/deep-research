@@ -1,4 +1,4 @@
-"""Ruler test packs (APPROACH §6). Judge packs cost money, so they run only on request.
+"""Ruler test packs. Judge packs cost money, so they run only on request.
 
 `RUN_JUDGE_TESTS=1 uv run pytest tests/evals -m judge` runs them; outcomes are
 cached in `tests/evals/.judge_cache/` (git-ignored), keyed by judge prompt label,

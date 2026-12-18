@@ -73,7 +73,9 @@ async def test_sparse_review_edits_are_applied_before_citation_numbering(
         compressed_researches=[("Timetables", "Daily rail [abcd1234], weekday ferry [deadbeef].")],
     )
 
-    output = await graph.ainvoke(question, run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        question, run_config, context=build_configuration(enable_report_review=True)
+    )
 
     assert output["run_status"] == "completed"
     assert output["final_report"] == (
@@ -144,7 +146,9 @@ async def test_sparse_review_resolves_conflicts_before_compiling_the_report(
         compressed_researches=[("East", "- Daily departures [abcd1234].")],
     )
 
-    output = await graph.ainvoke(question, run_config, context=build_configuration())
+    output = await graph.ainvoke(
+        question, run_config, context=build_configuration(enable_report_review=True)
+    )
 
     assert output["final_report"] == (
         "# Rail\n\n## Eastbound\n\nDaily [1].\n\n"

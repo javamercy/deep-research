@@ -1,8 +1,7 @@
 """Regression test pack for the `no_task_overlap` judge (`evals.plan.evaluators`).
 
-Spec: `docs/evals/plan/RESULTS-AUDIT-v1.md` (APPROACH §4C / §6). Built after the
-`plan-baseline-v1` results audit found 3 real false passes where `no_task_overlap`
-v2 missed sub-item overlap across task pairs.
+Built after auditing `plan-baseline-v1` outputs found 3 real false passes where
+`no_task_overlap` v2 missed sub-item overlap across task pairs.
 
 Cases come from real `plan-baseline-v1` outputs stored in
 `tests/evals/fixtures/plan_no_task_overlap_cases.json`:

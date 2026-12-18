@@ -1,6 +1,6 @@
 # AGENTS.md
 
-read README.md.
+Read README.md and CONTRIBUTING.md.
 
 ## LangSmith / LangChain Development
 

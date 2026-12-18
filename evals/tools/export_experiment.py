@@ -11,7 +11,7 @@ Output: `evals/exports/<experiment>.jsonl` (git-ignored), sorted by example ID t
   tokens / cost / latency split by node (from the E2E target's outputs);
 - `missing_run`: an example that has fewer runs than expected;
 - `summary`: counts, mean score per feedback key, agent cost, latency, and the
-  summary evaluators' results — the source for a row in `e2e/EXPERIMENTS.md`.
+  summary evaluators' results — the source for an experiment registry row.
 
 Exporting the same data twice leaves the file byte-identical (only `exported_at`
 would differ, so the old file is kept). Exits 2 when runs, outputs or feedback are

@@ -4,7 +4,7 @@ A report looks like the writer's output: a `# Title`, `## Section`s, inline
 citations such as `[3]` or `[1][2]`, Markdown tables, and a final `## Sources`
 list of `- [n] [title](<url>)` lines.
 
-Two kinds of change (APPROACH §6, evaluator-tester brief):
+Two kinds of change:
 - **mutations** inject exactly one defect; a good evaluator must flip to `fail`;
 - **invariances** keep the meaning; a good evaluator must stay `pass`.
 
@@ -12,8 +12,6 @@ Every change is a pure `str -> str` function. It raises `ChangeNotApplicable`
 when the report has nothing to change (no year, no second section, ...), and
 the ruler refuses a change that leaves the text identical, so a test can never
 pass because a mutation silently did nothing.
-
-Categories follow the evaluator-tester brief's mutation table.
 """
 
 from __future__ import annotations
@@ -64,7 +62,7 @@ class TextChange:
     Attributes:
         name: Short description, used in reports (`change_first_year`).
         kind: `mutation` (must make the evaluator fail) or `invariance` (must not).
-        category: Mutation category from the brief; `None` for invariances.
+        category: Mutation category (`MutationCategory`), or `None` for invariances.
         apply: The change itself.
     """
 

@@ -80,6 +80,13 @@ def _isolate_environment(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
         "DELVE_ANYTHING_LLM_MAX_CONCURRENCY",
         "DELVE_ANYTHING_LLM_SUMMARIZATION_MAX_CONCURRENCY",
         "DELVE_ANYTHING_TAVILY_MAX_CONCURRENCY",
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
     ):
         monkeypatch.delenv(variable_name, raising=False)
     for variable_name in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"):

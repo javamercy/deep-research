@@ -1,6 +1,6 @@
 """Run once, score many: the experiment target stores full runs locally and returns compact outputs.
 
-Baseline: APPROACH §2 "Run once, score many" and ROADMAP Phase 0 "Scoring on stored outputs".
+Baseline: existing behavior of `evals.e2e.experiment` (see `docs/evals.md`).
 """
 
 from __future__ import annotations

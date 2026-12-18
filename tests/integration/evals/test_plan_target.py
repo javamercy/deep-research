@@ -1,8 +1,8 @@
 """The plan target runs the real create_plan node on frozen inputs.
 
-Spec: create_plan node loop (owner 2026-12-16): inputs are exactly what the node
-reads (`research_brief`, `landscape_context`) plus `as_of`; outputs carry the plan,
-the agent cost and an `error` when the node fails cleanly.
+Inputs are exactly what the node reads (`research_brief`, `landscape_context`)
+plus `as_of`; outputs carry the plan, the agent cost and an `error` when the
+node fails cleanly.
 """
 
 from __future__ import annotations

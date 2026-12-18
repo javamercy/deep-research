@@ -178,8 +178,9 @@ class Configuration(BaseAppModel):
             findings with an LLM. When false, compressed findings pass
             through unreviewed without a recovery event.
         enable_report_review: Whether `review_report` audits the draft with
-            an LLM. When false, the draft is only cleaned and its citations
-            formatted, without a recovery event.
+            an LLM. Off by default: in the writer evals the reviewer changed
+            few words for about half the writer cost. When false, the draft is
+            only cleaned and its citations formatted, without a recovery event.
         max_concurrent_researchers: Maximum number of parallel researchers
             dispatched per supervisor iteration (advertised in the prompt and
             enforced in `delegate_research`).
@@ -221,9 +222,9 @@ class Configuration(BaseAppModel):
     default_model: str | None = None
     max_structured_output_retries: int = Field(default=3, ge=1)
     allow_clarification: bool = True
-    enable_research_review: bool = True
-    enable_report_review: bool = True
-    max_concurrent_researchers: int = Field(default=5, ge=1)
+    enable_research_review: bool = False
+    enable_report_review: bool = False
+    max_concurrent_researchers: int = Field(default=4, ge=1)
     max_concurrent_llm_calls: int = Field(default=DEFAULT_LLM_MAX_CONCURRENCY, ge=1)
     max_concurrent_summarizations: int = Field(
         default=DEFAULT_LLM_SUMMARIZATION_MAX_CONCURRENCY, ge=1
@@ -231,7 +232,7 @@ class Configuration(BaseAppModel):
     max_concurrent_tavily_calls: int = Field(default=DEFAULT_TAVILY_MAX_CONCURRENCY, ge=1)
     max_supervisor_iterations: int = Field(default=5, ge=1)
     max_added_plan_tasks: int = Field(default=1, ge=1)
-    max_researcher_tool_calls: int = Field(default=5, ge=1)
+    max_researcher_tool_calls: int = Field(default=6, ge=1)
     max_researcher_tool_calls_per_turn: int = Field(default=2, ge=1)
     max_content_length: int = Field(default=20_000, ge=1)
     circuit_breaker_failure_threshold: int = Field(default=3, ge=1)
@@ -272,7 +273,7 @@ class Configuration(BaseAppModel):
         default_factory=partial(
             _build_default_llm_config,
             reasoning_effort="low",
-            max_output_tokens=16_000,
+            max_output_tokens=32_000,
         )
     )
     summarization_llm_config: LLMModelConfig = Field(
@@ -287,7 +288,7 @@ class Configuration(BaseAppModel):
         default_factory=partial(
             _build_default_llm_config,
             reasoning_effort="low",
-            max_output_tokens=32_000,
+            max_output_tokens=64_000,
             is_structured=True,
         )
     )
@@ -310,7 +311,7 @@ class Configuration(BaseAppModel):
         default_factory=partial(
             _build_default_llm_config,
             reasoning_effort="high",
-            max_output_tokens=64_000,
+            max_output_tokens=80_000,
         )
     )
     report_reviewer_llm_config: LLMModelConfig = Field(

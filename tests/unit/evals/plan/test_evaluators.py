@@ -1,7 +1,7 @@
 """Plan suite evaluators: code checks, reference validation, judge wiring.
 
-Spec: create_plan node loop (owner 2026-12-16), APPROACH §6 (one criterion per
-judge, fail loudly on missing inputs, 1 = good).
+Covers the `evals.plan.evaluators` contract: one criterion per judge, fail
+loudly on missing inputs, and uniform score direction (`1` = good).
 """
 
 from __future__ import annotations
